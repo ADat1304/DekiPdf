@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { KeyRound, X } from 'lucide-react';
 import type { AiProvider, AiRuntimeSettings } from '../types/erd';
 
@@ -24,16 +24,36 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
     settings.preserveEditedOnRescan,
   );
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-backdrop" role="presentation">
+      <button
+        type="button"
+        className="modal-backdrop-btn"
+        aria-label="Đóng hộp thoại cấu hình AI"
+        onClick={onClose}
+      />
+      <div
+        className="modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ai-settings-title"
+      >
         <div className="modal-header">
-          <h3>
+          <h3 id="ai-settings-title">
             <KeyRound size={17} /> Cấu hình AI Trích Xuất
           </h3>
-          <button type="button" className="btn-icon" onClick={onClose}>
+          <button type="button" className="btn-icon" aria-label="Đóng" onClick={onClose}>
             <X size={16} />
           </button>
         </div>
@@ -46,8 +66,12 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
         </p>
 
         <div className="form-field">
-          <label>AI Provider</label>
-          <select value={provider} onChange={(e) => setProvider(e.target.value as AiProvider)}>
+          <label htmlFor="ai-provider-select">AI Provider</label>
+          <select
+            id="ai-provider-select"
+            value={provider}
+            onChange={(e) => setProvider(e.target.value as AiProvider)}
+          >
             <option value="auto">Tự động (Auto detect từ key / .env)</option>
             <option value="openai">OpenAI / OpenAI-Compatible</option>
             <option value="gemini">Google Gemini</option>
@@ -56,9 +80,11 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
         </div>
 
         <div className="form-field">
-          <label>API Key (tùy chọn — chỉ lưu trong session trình duyệt)</label>
+          <label htmlFor="ai-api-key-input">API Key (tùy chọn — chỉ lưu trong session trình duyệt)</label>
           <input
+            id="ai-api-key-input"
             type="password"
+            aria-label="API Key"
             placeholder="sk-... hoặc AIza..."
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
@@ -66,10 +92,12 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
         </div>
 
         <div className="form-field">
-          <label>Tên Model (tùy chọn)</label>
+          <label htmlFor="ai-model-input">Tên Model (tùy chọn)</label>
           <input
+            id="ai-model-input"
             type="text"
-            placeholder="VD: gpt-4o-mini hoặc gemini-2.0-flash"
+            aria-label="Tên Model AI"
+            placeholder="VD: gemini-3.5-flash-lite hoặc gpt-4o-mini"
             value={aiModel}
             onChange={(e) => setAiModel(e.target.value)}
           />

@@ -1,6 +1,9 @@
+# Environment secrets
+.env
+backend/.env
+
 # Python / Backend
 backend/.venv/
-backend/.env
 backend/storage/
 backend/__pycache__/
 backend/**/__pycache__/
@@ -10,3 +13,5 @@ backend/.pytest_cache/
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
+
+docs\superpowers

@@ -1,58 +1,79 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { matchPath, useLocation, useNavigate } from 'react-router';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
+  ArrowLeft,
   BookOpen,
   Cloud,
-  Database,
   FileSpreadsheet,
   FileText,
   FolderOpen,
+  GraduationCap,
   HardDrive,
   Home,
+  LogOut,
   Settings,
-  Sparkles,
   Trash2,
   Upload,
+  User as UserIcon,
 } from 'lucide-react';
 import { DEFAULT_PRESETS } from './db/dekidb';
 import {
   checkBackendHealth,
+  clearAuthToken,
+  clearPageInkStrokesApi,
   createAnnotationApi,
+  createInkStrokeApi,
   createManualFlashcardApi,
   createPresetApi,
+  createVocabFileApi,
+  createVocabFolderApi,
   deleteAnnotationApi,
   deleteDocument,
   deleteFlashcardApi,
+  deleteInkStrokeApi,
   downloadExportFile,
+  fetchCurrentUser,
   fetchDocumentPdfBuffer,
   fetchDocumentWorkspace,
   listDocuments,
   listPresetsApi,
+  listVocabFoldersApi,
+  runDocumentOcr,
   runFlaggedExtraction,
   toggleAllFlashcardsApi,
   updateAnnotationApi,
   updateDocument,
   updateFlashcardApi,
+  updateInkStrokeApi,
   updatePresetApi,
   uploadDocument,
 } from './services/api';
+import { exportPdfWithInkStrokes, triggerPdfDownload } from './services/pdfInkExport';
 import { loadPdfFromBuffer } from './services/pdfService';
 import type {
   AiRuntimeSettings,
   AnnotationItem,
+  AuthUser,
   DocumentSummary,
   ExportPreset,
   ExtractionBatch,
   FlashcardDraft,
+  InkPoint,
+  InkStroke,
+  InkTool,
   ItemType,
   NormalizedRect,
   PdfDocument,
+  VocabFolder,
 } from './types/erd';
 import { PdfWorkspace } from './components/PdfWorkspace';
 import { ReviewExportView } from './components/ReviewExportView';
-import { AiSettingsModal } from './components/AiSettingsModal';
+import { StudyFlashcardsView } from './components/StudyFlashcardsView';
+import { SettingsView, type AppPreferences } from './components/SettingsView';
+import { AuthView } from './components/AuthView';
 
-type AppTab = 'reader' | 'review';
+type AppTab = 'reader' | 'review' | 'study' | 'settings';
 
 interface ToastMessage {
   id: number;
@@ -62,14 +83,108 @@ interface ToastMessage {
 
 export const App: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const location = useLocation();
+  const navigate = useNavigate();
 
-  const [activeTab, setActiveTab] = useState<AppTab>('reader');
+  const readerMatch = matchPath('/reader/:docId', location.pathname);
+  const reviewMatch = matchPath('/review/:docId', location.pathname);
+  const routeDocId = readerMatch?.params.docId || reviewMatch?.params.docId || null;
+
+  const activeTab: AppTab = location.pathname.startsWith('/settings')
+    ? 'settings'
+    : location.pathname.startsWith('/study')
+      ? 'study'
+      : location.pathname.startsWith('/review')
+        ? 'review'
+        : 'reader';
+
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+
   const [recentDocs, setRecentDocs] = useState<DocumentSummary[]>([]);
   const [currentDoc, setCurrentDoc] = useState<PdfDocument | null>(null);
   const [pdfProxy, setPdfProxy] = useState<PDFDocumentProxy | null>(null);
   const [pageTextCache, setPageTextCache] = useState<Map<number, string>>(() => new Map());
 
+  const goBackOrFallback = useCallback(
+    (fallbackPath: string) => {
+      const idx =
+        typeof window !== 'undefined' &&
+        window.history.state &&
+        typeof window.history.state.idx === 'number'
+          ? window.history.state.idx
+          : 0;
+      if (idx > 0) {
+        navigate(-1);
+      } else {
+        navigate(fallbackPath);
+      }
+    },
+    [navigate],
+  );
+
+  const setActiveTab = useCallback(
+    (tab: AppTab, docIdOverride?: string | null) => {
+      if (tab === 'settings') {
+        navigate('/settings');
+        return;
+      }
+      if (tab === 'study') {
+        navigate(docIdOverride ? `/study/doc/${docIdOverride}` : '/study');
+        return;
+      }
+      const targetDocId = docIdOverride === undefined ? currentDoc?.id : docIdOverride;
+      if (tab === 'review') {
+        navigate(targetDocId ? `/review/${targetDocId}` : '/library');
+        return;
+      }
+      navigate(targetDocId ? `/reader/${targetDocId}` : '/library');
+    },
+    [currentDoc?.id, navigate],
+  );
+
+  const isStudyLearnMode = Boolean(
+    location.pathname === '/study/all/learn' ||
+      matchPath('/study/file/:fileId/learn', location.pathname) ||
+      matchPath('/study/doc/:docId/learn', location.pathname),
+  );
+
+  // Never allow an empty "/" or unknown path; always normalize to explicit page URLs
+  useEffect(() => {
+    if (!authChecked) return;
+    const p = location.pathname;
+    const isAuthPath = p === '/login' || p === '/register';
+    if (!currentUser) {
+      if (!isAuthPath) {
+        navigate('/login', { replace: true });
+      }
+      return;
+    }
+    if (isAuthPath) {
+      navigate('/library', { replace: true });
+      return;
+    }
+    const valid =
+      p === '/library' ||
+      Boolean(matchPath('/reader/:docId', p)) ||
+      Boolean(matchPath('/review/:docId', p)) ||
+      p === '/study' ||
+      p === '/study/all' ||
+      p === '/study/all/learn' ||
+      p === '/study/library' ||
+      p === '/study/create' ||
+      Boolean(matchPath('/study/file/:fileId', p)) ||
+      Boolean(matchPath('/study/file/:fileId/learn', p)) ||
+      Boolean(matchPath('/study/doc/:docId', p)) ||
+      Boolean(matchPath('/study/doc/:docId/learn', p)) ||
+      p === '/settings';
+    if (!valid) {
+      navigate('/library', { replace: true });
+    }
+  }, [authChecked, currentUser, location.pathname, navigate]);
+
   const [annotations, setAnnotations] = useState<AnnotationItem[]>([]);
+  const [inkStrokes, setInkStrokes] = useState<InkStroke[]>([]);
   const [drafts, setDrafts] = useState<FlashcardDraft[]>([]);
   const [latestBatch, setLatestBatch] = useState<ExtractionBatch | null>(null);
   const [presets, setPresets] = useState<ExportPreset[]>(DEFAULT_PRESETS);
@@ -78,10 +193,33 @@ export const App: React.FC = () => {
   const [isLoadingPdf, setIsLoadingPdf] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [isRunningOcr, setIsRunningOcr] = useState(false);
+
+  // Save current PDF flashcards to a VocabFolder
+  const [showSaveFolderModal, setShowSaveFolderModal] = useState(false);
+  const [saveFolders, setSaveFolders] = useState<VocabFolder[]>([]);
+  const [saveFolderId, setSaveFolderId] = useState('');
+  const [saveNewFolderName, setSaveNewFolderName] = useState('');
+  const [saveDeckName, setSaveDeckName] = useState('');
+  const [isSavingToFolder, setIsSavingToFolder] = useState(false);
+  const [preferences, setPreferences] = useState<AppPreferences>(() => {
+    try {
+      const ctrl = localStorage.getItem('dekipdf_ctrl_wheel_zoom');
+      const ocr = localStorage.getItem('dekipdf_auto_ocr');
+      const front = localStorage.getItem('dekipdf_flashcard_front');
+      return {
+        ctrlWheelZoom: ctrl === null ? true : ctrl === 'true',
+        autoOcrOnUpload: ocr === null ? true : ocr === 'true',
+        flashcardFront: front === 'vi' ? 'vi' : 'en',
+      };
+    } catch {
+      return { ctrlWheelZoom: true, autoOcrOnUpload: true, flashcardFront: 'en' };
+    }
+  });
 
   const [backendDefaultProvider, setBackendDefaultProvider] = useState('heuristic');
-  const [backendInfo, setBackendInfo] = useState<{ db: string; storage: string } | null>(null);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [backendInfo, setBackendInfo] = useState<{ db: string; storage: string; ocr: boolean } | null>(null);
   const [aiSettings, setAiSettings] = useState<AiRuntimeSettings>(() => {
     try {
       const saved = sessionStorage.getItem('dekipdf_ai_settings');
@@ -120,52 +258,105 @@ export const App: React.FC = () => {
     const ws = await fetchDocumentWorkspace(documentId);
     setCurrentDoc(ws.document);
     setAnnotations(ws.annotations);
+    setInkStrokes(ws.ink_strokes || []);
     setDrafts(ws.drafts);
     setLatestBatch(ws.latest_batch);
   }, []);
 
+  const handleLogout = useCallback(() => {
+    clearAuthToken();
+    setCurrentUser(null);
+    setCurrentDoc(null);
+    setPdfProxy(null);
+    setPageTextCache(new Map());
+    setRecentDocs([]);
+    setAnnotations([]);
+    setInkStrokes([]);
+    setDrafts([]);
+    setLatestBatch(null);
+    navigate('/login', { replace: true });
+  }, [navigate]);
+
   useEffect(() => {
-    async function init() {
-      const [health, loadedPresets, docs] = await Promise.all([
+    const onUnauthorized = () => {
+      handleLogout();
+      pushToast('info', 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
+    };
+    window.addEventListener('dekipdf:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('dekipdf:unauthorized', onUnauthorized);
+  }, [handleLogout, pushToast]);
+
+  useEffect(() => {
+    async function bootAuth() {
+      const [health, me] = await Promise.all([
         checkBackendHealth(),
-        listPresetsApi().catch(() => DEFAULT_PRESETS),
-        listDocuments().catch(() => [] as DocumentSummary[]),
+        fetchCurrentUser(),
       ]);
-      setPresets(loadedPresets.length > 0 ? loadedPresets : DEFAULT_PRESETS);
-      setRecentDocs(docs);
       if (health) {
         setBackendDefaultProvider(health.default_provider);
         setBackendInfo({
           db: health.db_dialect || 'mysql',
           storage: health.storage_mode || 'local',
+          ocr: Boolean(health.ocr_available),
         });
       }
+      setCurrentUser(me);
+      setAuthChecked(true);
     }
-    init();
+    bootAuth();
   }, []);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    async function loadUserData() {
+      const [loadedPresets, docs] = await Promise.all([
+        listPresetsApi().catch(() => DEFAULT_PRESETS),
+        listDocuments().catch(() => [] as DocumentSummary[]),
+      ]);
+      setPresets(loadedPresets.length > 0 ? loadedPresets : DEFAULT_PRESETS);
+      setRecentDocs(docs);
+    }
+    loadUserData();
+  }, [currentUser]);
 
   const openPdfBuffer = useCallback(
     async (buffer: ArrayBuffer, fileName: string) => {
       setIsLoadingPdf(true);
       try {
-        const loaded = await loadPdfFromBuffer(buffer);
-        const { document: savedDoc, is_restored } = await uploadDocument({
+        let loaded = await loadPdfFromBuffer(buffer);
+        if (!loaded.hasTextLayer && preferences.autoOcrOnUpload && backendInfo?.ocr) {
+          pushToast('info', 'Phát hiện PDF scan ảnh — đang chạy OCR tạo text layer (vui lòng đợi vài giây)...');
+        }
+
+        const { document: savedDoc, is_restored, ocr_applied } = await uploadDocument({
           buffer,
           fileName,
           totalPages: loaded.totalPages,
           hasTextLayer: loaded.hasTextLayer,
+          autoOcr: preferences.autoOcrOnUpload,
         });
+
+        // If backend OCR'd the PDF (or restored a previously OCR'd copy), reload the OCR'd binary
+        if (ocr_applied || (is_restored && !loaded.hasTextLayer && savedDoc.has_text_layer)) {
+          const ocrBuffer = await fetchDocumentPdfBuffer(savedDoc.id);
+          loaded = await loadPdfFromBuffer(ocrBuffer);
+        }
 
         setPdfProxy(loaded.pdfDoc);
         setPageTextCache(loaded.pageTextCache);
-        setActiveTab('reader');
+        setActiveTab('reader', savedDoc.id);
         setFocusedPage(1);
 
         await refreshWorkspace(savedDoc.id);
         await refreshRecentDocs();
 
         const storageLabel = savedDoc.storage_type === 'gdrive' ? 'Google Drive' : 'Server Disk';
-        if (is_restored) {
+        if (ocr_applied) {
+          pushToast(
+            'success',
+            `Đã OCR xong "${savedDoc.title}" (${savedDoc.total_pages} trang) và lưu lên ${storageLabel}. Bạn có thể bôi đen chữ ngay!`,
+          );
+        } else if (is_restored) {
           pushToast('info', `Đã nhận diện & khôi phục dữ liệu đã lưu cho "${savedDoc.title}".`);
         } else {
           pushToast(
@@ -183,10 +374,43 @@ export const App: React.FC = () => {
         setIsLoadingPdf(false);
       }
     },
-    [pushToast, refreshRecentDocs, refreshWorkspace],
+    [preferences.autoOcrOnUpload, backendInfo?.ocr, pushToast, refreshRecentDocs, refreshWorkspace],
   );
 
+  const handleRunOcrOnCurrentDoc = useCallback(async () => {
+    if (!currentDoc) return;
+    setIsRunningOcr(true);
+    pushToast('info', 'Đang chạy OCR nhận diện chữ cho tài liệu (có thể mất vài giây)...');
+    try {
+      const { document: updatedDoc, ocr_applied } = await runDocumentOcr(currentDoc.id);
+      if (ocr_applied) {
+        const ocrBuffer = await fetchDocumentPdfBuffer(updatedDoc.id);
+        const loaded = await loadPdfFromBuffer(ocrBuffer);
+        setPdfProxy(loaded.pdfDoc);
+        setPageTextCache(loaded.pageTextCache);
+        setCurrentDoc(updatedDoc);
+        await refreshRecentDocs();
+        pushToast('success', 'OCR hoàn tất! Bây giờ bạn có thể bôi đen chữ trực tiếp trên trang PDF.');
+      } else {
+        pushToast('info', 'Tài liệu này đã có text layer hoặc chưa chạy được OCR.');
+      }
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Lỗi chạy OCR');
+    } finally {
+      setIsRunningOcr(false);
+    }
+  }, [currentDoc, pushToast, refreshRecentDocs]);
+
+  const isManualDeckDoc = (doc: Pick<PdfDocument, 'file_hash' | 'storage_ref'> | null | undefined) =>
+    Boolean(doc && (doc.file_hash === 'manual-deck-default' || doc.storage_ref === 'manual'));
+
   const handleOpenSavedDocument = async (docSummary: DocumentSummary, targetTab: AppTab = 'reader') => {
+    if (targetTab === 'reader' && isManualDeckDoc(docSummary)) {
+      setPdfProxy(null);
+      setActiveTab('reader', null);
+      pushToast('info', 'Bộ thẻ tự tạo không có file PDF — hãy chọn một file PDF bên dưới để mở.');
+      return;
+    }
     setIsLoadingPdf(true);
     try {
       if (targetTab === 'reader') {
@@ -199,9 +423,10 @@ export const App: React.FC = () => {
         setPageTextCache(loaded.pageTextCache);
         setCurrentDoc(ws.document);
         setAnnotations(ws.annotations);
+        setInkStrokes(ws.ink_strokes || []);
         setDrafts(ws.drafts);
         setLatestBatch(ws.latest_batch);
-        setActiveTab('reader');
+        setActiveTab('reader', ws.document.id);
         setFocusedPage(1);
       } else {
         const ws = await fetchDocumentWorkspace(docSummary.id);
@@ -209,9 +434,10 @@ export const App: React.FC = () => {
         setPageTextCache(new Map());
         setCurrentDoc(ws.document);
         setAnnotations(ws.annotations);
+        setInkStrokes(ws.ink_strokes || []);
         setDrafts(ws.drafts);
         setLatestBatch(ws.latest_batch);
-        setActiveTab('review');
+        setActiveTab(targetTab, ws.document.id);
       }
       await refreshRecentDocs();
     } catch (err) {
@@ -230,6 +456,7 @@ export const App: React.FC = () => {
       if (currentDoc?.id === docSummary.id) {
         setCurrentDoc(null);
         setPdfProxy(null);
+        navigate('/library', { replace: true });
       }
       await refreshRecentDocs();
       pushToast('info', `Đã xóa tài liệu "${docSummary.title}".`);
@@ -261,8 +488,50 @@ export const App: React.FC = () => {
     setCurrentDoc(null);
     setPdfProxy(null);
     setPageTextCache(new Map());
+    navigate('/library');
     await refreshRecentDocs();
   };
+
+  // Hydrate document automatically on direct URL visit or browser refresh (/reader/:docId, /review/:docId)
+  const routeLoadingRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!currentUser || !routeDocId) return;
+    const targetMode = activeTab === 'review' ? 'review' : 'reader';
+    const key = `${targetMode}:${routeDocId}`;
+    const alreadyLoaded =
+      currentDoc?.id === routeDocId && (targetMode === 'review' || Boolean(pdfProxy));
+    if (alreadyLoaded || routeLoadingRef.current === key) return;
+
+    routeLoadingRef.current = key;
+    setIsLoadingPdf(true);
+    (async () => {
+      try {
+        const ws = await fetchDocumentWorkspace(routeDocId);
+        if (targetMode === 'reader' && isManualDeckDoc(ws.document)) {
+          setPdfProxy(null);
+          navigate('/library', { replace: true });
+          return;
+        }
+        if (targetMode === 'reader') {
+          const buffer = await fetchDocumentPdfBuffer(routeDocId);
+          const loaded = await loadPdfFromBuffer(buffer);
+          setPdfProxy(loaded.pdfDoc);
+          setPageTextCache(loaded.pageTextCache);
+        }
+        setCurrentDoc(ws.document);
+        setAnnotations(ws.annotations);
+        setInkStrokes(ws.ink_strokes || []);
+        setDrafts(ws.drafts);
+        setLatestBatch(ws.latest_batch);
+      } catch (err) {
+        pushToast('error', `Không tải được tài liệu từ URL: ${err instanceof Error ? err.message : 'Lỗi'}`);
+        navigate('/library', { replace: true });
+      } finally {
+        setIsLoadingPdf(false);
+        routeLoadingRef.current = null;
+      }
+    })();
+  }, [activeTab, currentDoc?.id, currentUser, navigate, pdfProxy, pushToast, routeDocId]);
 
   const handleCreateAnnotation = async (payload: {
     pageNumber: number;
@@ -311,6 +580,133 @@ export const App: React.FC = () => {
     if (!currentDoc) return;
     await deleteAnnotationApi(id);
     await refreshWorkspace(currentDoc.id);
+  };
+
+  const handleCreateInkStroke = async (payload: {
+    page_number: number;
+    tool: InkTool;
+    color: string;
+    stroke_width: number;
+    opacity: number;
+    points_json: InkPoint[];
+    text_content?: string | null;
+  }): Promise<InkStroke | null> => {
+    if (!currentDoc) return null;
+    try {
+      const created = await createInkStrokeApi(currentDoc.id, payload);
+      setInkStrokes((prev) => [...prev, created]);
+      return created;
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Lỗi lưu nét vẽ');
+      return null;
+    }
+  };
+
+  const handleUpdateInkStroke = async (
+    strokeId: string,
+    patch: Partial<Pick<InkStroke, 'text_content' | 'color' | 'stroke_width'>>,
+  ) => {
+    try {
+      const updated = await updateInkStrokeApi(strokeId, patch);
+      setInkStrokes((prev) => prev.map((s) => (s.id === strokeId ? updated : s)));
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Lỗi cập nhật nét vẽ');
+    }
+  };
+
+  const handleDeleteInkStroke = async (strokeId: string) => {
+    setInkStrokes((prev) => prev.filter((s) => s.id !== strokeId));
+    try {
+      await deleteInkStrokeApi(strokeId);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Lỗi xóa nét vẽ');
+      if (currentDoc) await refreshWorkspace(currentDoc.id);
+    }
+  };
+
+  const handleClearPageInkStrokes = async (pageNumber: number) => {
+    if (!currentDoc) return;
+    setInkStrokes((prev) => prev.filter((s) => s.page_number !== pageNumber));
+    try {
+      await clearPageInkStrokesApi(currentDoc.id, pageNumber);
+      pushToast('info', `Đã xóa toàn bộ nét vẽ ở trang ${pageNumber}.`);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Lỗi xóa nét vẽ của trang');
+      await refreshWorkspace(currentDoc.id);
+    }
+  };
+
+  const handleDownloadAnnotatedPdf = async () => {
+    if (!currentDoc) return;
+    setIsExportingPdf(true);
+    try {
+      const rawPdf = await fetchDocumentPdfBuffer(currentDoc.id);
+      const annotatedBytes = await exportPdfWithInkStrokes(rawPdf, inkStrokes);
+      triggerPdfDownload(annotatedBytes, `${currentDoc.title}-annotated.pdf`);
+      pushToast(
+        'success',
+        `Đã xuất file "${currentDoc.title}-annotated.pdf" kèm ${inkStrokes.length} nét vẽ/ghi chú.`,
+      );
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Không thể xuất file PDF đã vẽ');
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
+  const handleOpenSaveToFolder = async () => {
+    if (!currentDoc) return;
+    setSaveDeckName(currentDoc.title);
+    setSaveNewFolderName('');
+    setShowSaveFolderModal(true);
+    try {
+      const list = await listVocabFoldersApi();
+      setSaveFolders(list);
+      setSaveFolderId(list[0]?.id || '');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Lỗi tải danh sách thư mục');
+    }
+  };
+
+  const handleConfirmSaveToFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentDoc || !saveDeckName.trim() || isSavingToFolder) return;
+    setIsSavingToFolder(true);
+    try {
+      let targetFolderId = saveFolderId;
+      let targetFolderName = saveFolders.find((f) => f.id === targetFolderId)?.name || '';
+      if (!targetFolderId) {
+        const folderName = saveNewFolderName.trim() || 'Từ tài liệu PDF';
+        const existing = saveFolders.find(
+          (f) => f.name.trim().toLowerCase() === folderName.toLowerCase(),
+        );
+        if (existing) {
+          targetFolderId = existing.id;
+          targetFolderName = existing.name;
+        } else {
+          const created = await createVocabFolderApi({ name: folderName });
+          targetFolderId = created.id;
+          targetFolderName = created.name;
+        }
+      }
+
+      const res = await createVocabFileApi(targetFolderId, {
+        name: saveDeckName.trim(),
+        document_id: currentDoc.id,
+      });
+      setShowSaveFolderModal(false);
+      pushToast(
+        'success',
+        `Đã lưu bộ thẻ "${res.file.name}" (${res.imported_count} thẻ) vào thư mục "${targetFolderName}".`,
+      );
+      if (res.drive_warning) {
+        pushToast('info', res.drive_warning);
+      }
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Lỗi lưu bộ thẻ vào thư mục');
+    } finally {
+      setIsSavingToFolder(false);
+    }
   };
 
   const handleScanFlagged = async () => {
@@ -459,10 +855,41 @@ export const App: React.FC = () => {
     }
   };
 
+  const hasSelectedPdf = Boolean(currentDoc && !isManualDeckDoc(currentDoc));
   const flaggedCount = annotations.filter((a) => a.is_flagged).length;
+  const totalSavedFlashcards = recentDocs.reduce((sum, d) => sum + d.draft_count, 0);
+  const canGoBack =
+    typeof window !== 'undefined' &&
+    window.history.state &&
+    typeof window.history.state.idx === 'number' &&
+    window.history.state.idx > 0;
+
+  if (!authChecked) {
+    return (
+      <div className="auth-page">
+        <div className="auth-loading-card">Đang kiểm tra phiên đăng nhập...</div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    const authMode = location.pathname === '/register' ? 'register' : 'login';
+    return (
+      <AuthView
+        mode={authMode}
+        onSwitchMode={(nextMode) => navigate(nextMode === 'register' ? '/register' : '/login')}
+        onAuthenticated={(user) => {
+          setCurrentUser(user);
+          navigate('/library', { replace: true });
+          pushToast('success', `Chào mừng ${user.display_name}!`);
+        }}
+      />
+    );
+  }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${isStudyLearnMode ? 'focus-mode' : ''}`}>
+      {!isStudyLearnMode && (
       <header className="top-navbar">
         <div className="brand-block">
           <div className="brand-logo">DP</div>
@@ -476,37 +903,37 @@ export const App: React.FC = () => {
           </div>
         </div>
 
-        {currentDoc && (
-          <nav className="main-tabs">
-            <button
-              type="button"
-              className={`main-tab-btn ${activeTab === 'reader' ? 'active' : ''}`}
-              onClick={async () => {
-                if (!pdfProxy) {
-                  await handleOpenSavedDocument(
-                    { ...currentDoc, annotation_count: 0, flagged_count: 0, draft_count: 0 },
-                    'reader',
-                  );
-                } else {
-                  setActiveTab('reader');
-                }
-              }}
-            >
-              <BookOpen size={15} />
-              Đọc PDF & Đánh dấu
-              <span className="tab-badge">{flaggedCount} cờ</span>
-            </button>
-            <button
-              type="button"
-              className={`main-tab-btn ${activeTab === 'review' ? 'active' : ''}`}
-              onClick={() => setActiveTab('review')}
-            >
-              <FileSpreadsheet size={15} />
-              Review & Xuất thẻ
-              <span className="tab-badge">{drafts.length}</span>
-            </button>
-          </nav>
-        )}
+        <nav className="main-tabs">
+          <button
+            type="button"
+            className={`main-tab-btn ${activeTab === 'reader' ? 'active' : ''}`}
+            onClick={async () => {
+              if (currentDoc && !pdfProxy && !isManualDeckDoc(currentDoc)) {
+                await handleOpenSavedDocument(
+                  { ...currentDoc, annotation_count: 0, flagged_count: 0, draft_count: 0 },
+                  'reader',
+                );
+              } else if (isManualDeckDoc(currentDoc)) {
+                setActiveTab('reader', null);
+              } else {
+                setActiveTab('reader');
+              }
+            }}
+          >
+            <BookOpen size={15} />
+            Đọc PDF & Đánh dấu
+            {hasSelectedPdf && <span className="tab-badge">{flaggedCount} cờ</span>}
+          </button>
+          <button
+            type="button"
+            className={`main-tab-btn ${activeTab === 'study' ? 'active' : ''}`}
+            onClick={() => setActiveTab('study')}
+          >
+            <GraduationCap size={15} />
+            Học Flashcard
+            <span className="tab-badge">{currentDoc ? drafts.length : totalSavedFlashcards}</span>
+          </button>
+        </nav>
 
         <div className="header-actions">
           {currentDoc && (
@@ -541,48 +968,143 @@ export const App: React.FC = () => {
           </button>
           <button
             type="button"
-            className="btn-icon"
-            title="Cấu hình AI"
-            onClick={() => setIsSettingsOpen(true)}
+            className={`btn-icon ${activeTab === 'settings' ? 'active' : ''}`}
+            aria-label="Cài đặt"
+            title="Cài đặt ứng dụng"
+            onClick={() => {
+              if (activeTab === 'settings') {
+                goBackOrFallback('/library');
+              } else {
+                setActiveTab('settings');
+              }
+            }}
           >
             <Settings size={16} />
           </button>
+          <span className="user-account-pill" title={currentUser.email}>
+            {currentUser.avatar_url ? (
+              <img src={currentUser.avatar_url} alt="" className="user-avatar-img" />
+            ) : (
+              <UserIcon size={13} />
+            )}
+            <span className="user-account-name">{currentUser.display_name}</span>
+          </span>
+          <button
+            type="button"
+            className="btn-icon"
+            aria-label="Đăng xuất"
+            title="Đăng xuất"
+            onClick={handleLogout}
+          >
+            <LogOut size={15} />
+          </button>
         </div>
       </header>
+      )}
 
-      <main className="app-main">
-        {!currentDoc || (activeTab === 'reader' && !pdfProxy) ? (
+      {!isStudyLearnMode && canGoBack && (
+        <div className="sub-back-bar">
+          <button
+            type="button"
+            className="sub-back-btn"
+            aria-label="Quay lại trang trước"
+            title="Quay lại trang trước"
+            onClick={() => goBackOrFallback('/library')}
+          >
+            <ArrowLeft size={14} />
+            <span>Quay lại</span>
+          </button>
+        </div>
+      )}
+
+      <main className={`app-main ${isStudyLearnMode ? 'app-main-focus' : ''}`}>
+        {activeTab === 'settings' ? (
+          <SettingsView
+            aiSettings={aiSettings}
+            preferences={preferences}
+            backendDefaultProvider={backendDefaultProvider}
+            backendInfo={backendInfo}
+            onSaveAll={(nextAi, nextPrefs) => {
+              setAiSettings(nextAi);
+              setPreferences(nextPrefs);
+              try {
+                sessionStorage.setItem('dekipdf_ai_settings', JSON.stringify(nextAi));
+                localStorage.setItem('dekipdf_ctrl_wheel_zoom', String(nextPrefs.ctrlWheelZoom));
+                localStorage.setItem('dekipdf_auto_ocr', String(nextPrefs.autoOcrOnUpload));
+                localStorage.setItem('dekipdf_flashcard_front', nextPrefs.flashcardFront);
+              } catch {
+                // ignore
+              }
+              pushToast('success', 'Đã lưu cài đặt.');
+              goBackOrFallback('/library');
+            }}
+            onBack={() => goBackOrFallback('/library')}
+          />
+        ) : activeTab === 'study' ? (
+          <StudyFlashcardsView
+            doc={currentDoc}
+            recentDocs={recentDocs}
+            reverseDirection={preferences.flashcardFront === 'vi'}
+            onJumpToPdfPage={async (docId, p) => {
+              const target =
+                recentDocs.find((d) => d.id === docId) ||
+                (currentDoc && currentDoc.id === docId
+                  ? { ...currentDoc, annotation_count: 0, flagged_count: 0, draft_count: 0 }
+                  : null);
+              if (target && target.file_hash !== 'manual-deck-default' && (!pdfProxy || currentDoc?.id !== docId)) {
+                await handleOpenSavedDocument(target, 'reader');
+              }
+              if (target?.file_hash !== 'manual-deck-default') {
+                setFocusedPage(p);
+                setActiveTab('reader');
+              }
+            }}
+            onGoToReview={async () => {
+              if (!currentDoc && recentDocs.length > 0) {
+                await handleOpenSavedDocument(recentDocs[0], 'review');
+              } else if (currentDoc) {
+                setActiveTab('review');
+              } else {
+                setActiveTab('reader');
+              }
+            }}
+            onCardCreated={async (docId) => {
+              await refreshRecentDocs();
+              if (currentDoc && currentDoc.id === docId) {
+                await refreshWorkspace(docId);
+              }
+              pushToast('success', 'Đã thêm thẻ Flashcard mới.');
+            }}
+            onNotify={pushToast}
+          />
+        ) : !currentDoc || (activeTab === 'reader' && (!pdfProxy || !routeDocId)) ? (
           <div className="welcome-screen">
-            <div className="welcome-hero">
-              <div className="hero-badge">
-                <Database size={14} /> MySQL +{' '}
-                {backendInfo?.storage === 'gdrive' ? 'Google Drive' : 'Server Storage'} + FastAPI AI
+            <div className="workspace-home-header">
+              <div className="workspace-home-title">
+                <h1>Thư viện PDF & Sổ từ vựng</h1>
+                <p>
+                  Mở file PDF để đánh dấu từ mới, cắm cờ chuẩn hóa flashcard hoặc mở lại tài liệu đã lưu bên dưới.
+                </p>
               </div>
-              <h1>Học tiếng Anh từ tài liệu PDF & Xuất Flashcard tức thì</h1>
-              <p>
-                Tải file PDF có text layer để lưu lên hệ thống, bôi đen từ vựng để{' '}
-                <strong>Highlight</strong> kèm nghĩa hoặc tạo <strong>Note</strong> cấu trúc câu,
-                cắm cờ và dùng AI xuất ra <code>.xlsx</code>, <code>.txt</code> hoặc{' '}
-                <code>.csv</code> cho Quizlet / Anki.
-              </p>
-
-              <div className="hero-cta-row">
-                <button
-                  type="button"
-                  className="btn-primary-lg"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={isLoadingPdf}
-                >
-                  <FolderOpen size={18} /> Chọn file PDF từ máy tính
-                </button>
-                <button
-                  type="button"
-                  className="btn-secondary-lg"
-                  onClick={handleLoadSamplePdf}
-                  disabled={isLoadingPdf}
-                >
-                  <BookOpen size={18} /> Dùng thử PDF tiếng Anh mẫu
-                </button>
+              <div className="workspace-home-actions">
+                <div className="workspace-home-buttons">
+                  <button
+                    type="button"
+                    className="btn-primary-sm"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={isLoadingPdf}
+                  >
+                    <FolderOpen size={15} /> Chọn file PDF
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary-sm"
+                    onClick={handleLoadSamplePdf}
+                    disabled={isLoadingPdf}
+                  >
+                    <BookOpen size={15} /> Mở PDF mẫu
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -622,13 +1144,23 @@ export const App: React.FC = () => {
                         </div>
                       </div>
                       <div className="recent-doc-actions">
+                        {d.file_hash !== 'manual-deck-default' && (
+                          <button
+                            type="button"
+                            className="btn-primary-sm"
+                            disabled={isLoadingPdf}
+                            onClick={() => handleOpenSavedDocument(d, 'reader')}
+                          >
+                            <BookOpen size={13} /> Mở lại PDF
+                          </button>
+                        )}
                         <button
                           type="button"
-                          className="btn-primary-sm"
+                          className="btn-secondary-sm"
                           disabled={isLoadingPdf}
-                          onClick={() => handleOpenSavedDocument(d, 'reader')}
+                          onClick={() => handleOpenSavedDocument(d, 'study')}
                         >
-                          <BookOpen size={13} /> Mở lại PDF
+                          <GraduationCap size={13} /> Học thẻ
                         </button>
                         <button
                           type="button"
@@ -636,7 +1168,7 @@ export const App: React.FC = () => {
                           disabled={isLoadingPdf}
                           onClick={() => handleOpenSavedDocument(d, 'review')}
                         >
-                          <Sparkles size={13} /> Mở Review
+                          <FileSpreadsheet size={13} /> Review
                         </button>
                         <button
                           type="button"
@@ -659,12 +1191,23 @@ export const App: React.FC = () => {
             pdfDoc={pdfProxy}
             pageTextCache={pageTextCache}
             annotations={annotations}
+            inkStrokes={inkStrokes}
             focusedPage={focusedPage}
+            ctrlWheelZoom={preferences.ctrlWheelZoom}
             isScanning={isScanning}
+            isRunningOcr={isRunningOcr}
+            isExportingPdf={isExportingPdf}
             onCreateAnnotation={handleCreateAnnotation}
             onUpdateAnnotation={handleUpdateAnnotation}
             onDeleteAnnotation={handleDeleteAnnotation}
+            onCreateInkStroke={handleCreateInkStroke}
+            onUpdateInkStroke={handleUpdateInkStroke}
+            onDeleteInkStroke={handleDeleteInkStroke}
+            onClearPageInkStrokes={handleClearPageInkStrokes}
+            onDownloadAnnotatedPdf={handleDownloadAnnotatedPdf}
+            onSaveToFolder={handleOpenSaveToFolder}
             onScanFlagged={handleScanFlagged}
+            onRunOcr={handleRunOcrOnCurrentDoc}
           />
         ) : (
           <ReviewExportView
@@ -682,7 +1225,13 @@ export const App: React.FC = () => {
             onUpdateActivePreset={handleUpdateActivePreset}
             onSaveAsNewPreset={handleSaveAsNewPreset}
             onDownloadExport={handleDownloadExport}
+            onSaveToFolder={handleOpenSaveToFolder}
             onJumpToPdfPage={async (p) => {
+              if (isManualDeckDoc(currentDoc)) {
+                setActiveTab('reader');
+                pushToast('info', 'Bộ thẻ tự tạo không có file PDF — hãy chọn một file PDF trong thư viện.');
+                return;
+              }
               if (!pdfProxy) {
                 await handleOpenSavedDocument(
                   { ...currentDoc, annotation_count: 0, flagged_count: 0, draft_count: 0 },
@@ -693,6 +1242,10 @@ export const App: React.FC = () => {
               setActiveTab('reader');
             }}
             onBackToPdf={async () => {
+              if (isManualDeckDoc(currentDoc)) {
+                goBackOrFallback('/library');
+                return;
+              }
               if (!pdfProxy) {
                 await handleOpenSavedDocument(
                   { ...currentDoc, annotation_count: 0, flagged_count: 0, draft_count: 0 },
@@ -706,21 +1259,134 @@ export const App: React.FC = () => {
         )}
       </main>
 
-      <AiSettingsModal
-        isOpen={isSettingsOpen}
-        settings={aiSettings}
-        backendDefaultProvider={backendDefaultProvider}
-        onClose={() => setIsSettingsOpen(false)}
-        onSave={(next) => {
-          setAiSettings(next);
-          try {
-            sessionStorage.setItem('dekipdf_ai_settings', JSON.stringify(next));
-          } catch {
-            // ignore
-          }
-          pushToast('success', 'Đã cập nhật cấu hình AI cho phiên làm việc.');
-        }}
-      />
+      {showSaveFolderModal && currentDoc && (
+        <div
+          className="modal-backdrop"
+          onClick={() => !isSavingToFolder && setShowSaveFolderModal(false)}
+        >
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Lưu bộ thẻ vào thư mục</h3>
+              <button
+                type="button"
+                className="btn-icon"
+                aria-label="Đóng"
+                onClick={() => setShowSaveFolderModal(false)}
+              >
+                ✕
+              </button>
+            </div>
+            <p className="modal-desc">
+              Tạo 1 bộ thẻ ghi nhớ từ tài liệu <strong>{currentDoc.title}</strong> ({drafts.length} thẻ) và lưu vào thư mục để xuất hiện trong <strong>Thư viện của bạn</strong>.
+            </p>
+            <form onSubmit={handleConfirmSaveToFolder} className="settings-form">
+              <label className="form-field">
+                <span>Tên bộ thẻ ghi nhớ</span>
+                <input
+                  type="text"
+                  value={saveDeckName}
+                  onChange={(e) => setSaveDeckName(e.target.value)}
+                  placeholder="Nhập tên bộ thẻ..."
+                  autoFocus
+                  required
+                />
+              </label>
+              <label className="form-field">
+                <span>Chọn thư mục</span>
+                <select
+                  value={saveFolderId}
+                  onChange={(e) => setSaveFolderId(e.target.value)}
+                >
+                  <option value="">+ Tạo thư mục mới</option>
+                  {saveFolders.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name} ({f.files.length} bộ thẻ)
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {!saveFolderId && (
+                <label className="form-field">
+                  <span>Tên thư mục mới</span>
+                  <input
+                    type="text"
+                    value={saveNewFolderName}
+                    onChange={(e) => setSaveNewFolderName(e.target.value)}
+                    placeholder="Mặc định: Từ tài liệu PDF"
+                  />
+                </label>
+              )}
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn-ghost-sm"
+                  onClick={() => setShowSaveFolderModal(false)}
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  className="btn-primary-sm"
+                  disabled={!saveDeckName.trim() || isSavingToFolder}
+                >
+                  {isSavingToFolder ? 'Đang lưu...' : 'Lưu vào thư mục'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {!isStudyLearnMode && (
+      <nav className="mobile-bottom-nav" aria-label="Điều hướng chính">
+        <button
+          type="button"
+          className={`mobile-nav-btn ${activeTab === 'reader' || activeTab === 'review' ? 'active' : ''}`}
+          onClick={async () => {
+            if (currentDoc && !pdfProxy && !isManualDeckDoc(currentDoc)) {
+              await handleOpenSavedDocument(
+                { ...currentDoc, annotation_count: 0, flagged_count: 0, draft_count: 0 },
+                'reader',
+              );
+            } else if (isManualDeckDoc(currentDoc)) {
+              setActiveTab('reader', null);
+            } else {
+              setActiveTab('reader');
+            }
+          }}
+        >
+          <BookOpen size={18} />
+          <span>Đọc PDF</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${activeTab === 'study' ? 'active' : ''}`}
+          onClick={() => setActiveTab('study')}
+        >
+          <GraduationCap size={18} />
+          <span>Flashcard</span>
+          {(currentDoc ? drafts.length : totalSavedFlashcards) > 0 && (
+            <span className="mobile-nav-badge">
+              {currentDoc ? drafts.length : totalSavedFlashcards}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${activeTab === 'settings' ? 'active' : ''}`}
+          onClick={() => {
+            if (activeTab === 'settings') {
+              goBackOrFallback('/library');
+            } else {
+              setActiveTab('settings');
+            }
+          }}
+        >
+          <Settings size={18} />
+          <span>Cài đặt</span>
+        </button>
+      </nav>
+      )}
 
       <div className="toast-container">
         {toasts.map((t) => (

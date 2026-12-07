@@ -3,6 +3,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 ItemType = Literal["highlight", "note"]
+InkTool = Literal["pencil", "highlighter", "rectangle", "typewriter"]
 SourceType = Literal["highlight", "note", "manual"]
 ExportFormat = Literal["xlsx", "txt", "csv"]
 EscapeStrategy = Literal["quote", "replace", "warn_only"]
@@ -114,6 +115,12 @@ class DocumentSummaryOut(PdfDocumentOut):
 class DocumentUploadOut(BaseModel):
     document: PdfDocumentOut
     is_restored: bool
+    ocr_applied: bool = False
+
+
+class DocumentOcrOut(BaseModel):
+    document: PdfDocumentOut
+    ocr_applied: bool
 
 
 class DocumentUpdateIn(BaseModel):
@@ -207,11 +214,50 @@ class SelectAllFlashcardsIn(BaseModel):
     is_selected: bool
 
 
+class InkPoint(BaseModel):
+    x: float = Field(..., ge=0.0, le=1.0)
+    y: float = Field(..., ge=0.0, le=1.0)
+
+
+class InkStrokeCreateIn(BaseModel):
+    page_number: int = Field(..., ge=1)
+    tool: InkTool = "pencil"
+    color: str = Field(default="#1c1917", min_length=1, max_length=20)
+    stroke_width: float = Field(default=2.5, gt=0.0, le=80.0)
+    opacity: float = Field(default=1.0, gt=0.0, le=1.0)
+    points_json: list[InkPoint] = Field(..., min_length=1)
+    text_content: str | None = None
+
+
+class InkStrokeUpdateIn(BaseModel):
+    color: str | None = Field(default=None, min_length=1, max_length=20)
+    stroke_width: float | None = Field(default=None, gt=0.0, le=80.0)
+    opacity: float | None = Field(default=None, gt=0.0, le=1.0)
+    points_json: list[InkPoint] | None = None
+    text_content: str | None = None
+
+
+class InkStrokeOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    document_id: str
+    page_number: int
+    tool: InkTool
+    color: str
+    stroke_width: float
+    opacity: float
+    points_json: list[dict[str, float]]
+    text_content: str | None = None
+    created_at: datetime
+
+
 class DocumentWorkspaceOut(BaseModel):
     document: PdfDocumentOut
     annotations: list[AnnotationOut]
     drafts: list[FlashcardDraftOut]
     latest_batch: ExtractionBatchOut | None = None
+    ink_strokes: list[InkStrokeOut] = Field(default_factory=list)
 
 
 class ExportPresetOut(BaseModel):
@@ -246,3 +292,240 @@ class ExportPresetUpdateIn(BaseModel):
     include_header: bool | None = None
     escape_strategy: EscapeStrategy | None = None
     is_default: bool | None = None
+
+
+# --- Study / Flashcard Memorization (Quizlet-style Phase 1) ---
+
+MasteryLevel = Literal["new", "learning", "mastered"]
+StudyRating = Literal["again", "hard", "good", "easy"]
+StudyMode = Literal["flip", "quiz", "write"]
+
+
+class CardStudyProgressOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    card_id: str
+    mastery_level: MasteryLevel
+    ease_factor: float
+    interval_days: int
+    repetitions: int
+    lapses: int
+    last_reviewed_at: datetime | None = None
+    next_review_at: datetime | None = None
+
+
+class StudyCardOut(BaseModel):
+    id: str
+    document_id: str
+    term: str
+    definition: str
+    page_number: int | None = None
+    source_type: SourceType
+    context_text: str | None = None
+    mastery_level: MasteryLevel = "new"
+    ease_factor: float = 2.5
+    interval_days: int = 0
+    repetitions: int = 0
+    lapses: int = 0
+    last_reviewed_at: datetime | None = None
+    next_review_at: datetime | None = None
+    is_due: bool = True
+
+
+class StudySummaryOut(BaseModel):
+    total: int
+    due: int
+    new_count: int
+    learning: int
+    mastered: int
+
+
+class DocumentStudyDeckOut(BaseModel):
+    document_id: str
+    summary: StudySummaryOut
+    cards: list[StudyCardOut]
+
+
+class CardReviewIn(BaseModel):
+    rating: StudyRating
+
+
+class StudyCardCreateIn(BaseModel):
+    document_id: str | None = None
+    term: str = Field(..., min_length=1)
+    definition: str = Field(..., min_length=1)
+    page_number: int | None = Field(default=None, ge=1)
+
+
+class StudySessionCreateIn(BaseModel):
+    document_id: str | None = None
+    mode: StudyMode = "flip"
+    total_cards: int = Field(..., ge=0)
+    known_count: int = Field(..., ge=0)
+
+
+class StudySessionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    document_id: str | None = None
+    mode: StudyMode
+    total_cards: int
+    known_count: int
+    started_at: datetime
+    completed_at: datetime | None = None
+
+
+class PronunciationOut(BaseModel):
+    term: str
+    ipa_uk: str | None = None
+    ipa_us: str | None = None
+    audio_uk: str | None = None
+    audio_us: str | None = None
+    source: Literal["dictionaryapi", "browser_tts"] = "browser_tts"
+
+
+# --- Vocab Folders & Files (MySQL + Google Drive JSON Sync) ---
+
+
+class VocabFileOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    folder_id: str
+    document_id: str | None = None
+    name: str
+    drive_file_id: str | None = None
+    last_synced_at: datetime | None = None
+    last_opened_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+    card_count: int = 0
+
+
+class VocabFolderOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    description: str | None = None
+    drive_folder_id: str | None = None
+    created_at: datetime
+    updated_at: datetime
+    files: list[VocabFileOut] = Field(default_factory=list)
+    drive_warning: str | None = None
+
+
+class VocabFolderCreateIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    description: str | None = None
+
+
+class VocabFileCreateIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=150)
+    document_id: str | None = None
+
+
+class VocabFileActionOut(BaseModel):
+    file: VocabFileOut
+    drive_warning: str | None = None
+    imported_count: int = 0
+
+
+class VocabFileCardCreateIn(BaseModel):
+    term: str = Field(..., min_length=1)
+    definition: str = Field(..., min_length=1)
+    page_number: int | None = Field(default=None, ge=1)
+
+
+class VocabFileCardCreateOut(BaseModel):
+    card: FlashcardDraftOut
+    drive_file_id: str | None = None
+    drive_warning: str | None = None
+
+
+class StudyDeckProgressOut(BaseModel):
+    kind: Literal["vocab_file", "doc"]
+    id: str
+    title: str
+    subtitle: str
+    total_cards: int = 0
+    mastered_count: int = 0
+    learning_count: int = 0
+    new_count: int = 0
+    due_count: int = 0
+    progress_pct: int = 0
+    last_opened_at: datetime | None = None
+    drive_synced: bool = False
+    folder_id: str | None = None
+    folder_name: str | None = None
+
+
+class VocabFileProgressOut(VocabFileOut):
+    mastered_count: int = 0
+    learning_count: int = 0
+    new_count: int = 0
+    due_count: int = 0
+    progress_pct: int = 0
+
+
+class VocabFolderWithProgressOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    description: str | None = None
+    drive_folder_id: str | None = None
+    created_at: datetime
+    updated_at: datetime
+    files: list[VocabFileProgressOut] = Field(default_factory=list)
+
+
+class StudyOverviewOut(BaseModel):
+    recent_decks: list[StudyDeckProgressOut] = Field(default_factory=list)
+    folders: list[VocabFolderWithProgressOut] = Field(default_factory=list)
+    pdf_decks: list[StudyDeckProgressOut] = Field(default_factory=list)
+    total_cards: int = 0
+    total_mastered: int = 0
+    total_due: int = 0
+
+
+# --- Authentication & Multi-User ---
+
+
+class AuthConfigOut(BaseModel):
+    google_client_id: str | None = None
+    google_enabled: bool = False
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    email: str
+    display_name: str
+    avatar_url: str | None = None
+    auth_provider: Literal["local", "google", "both"] = "local"
+    created_at: datetime
+    last_login_at: datetime | None = None
+
+
+class AuthRegisterIn(BaseModel):
+    email: str = Field(..., min_length=3, max_length=255)
+    password: str = Field(..., min_length=6, max_length=128)
+    display_name: str = Field(..., min_length=1, max_length=120)
+
+
+class AuthLoginIn(BaseModel):
+    email: str = Field(..., min_length=3, max_length=255)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class GoogleAuthIn(BaseModel):
+    id_token: str = Field(..., min_length=10)
+
+
+class AuthTokenOut(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserOut

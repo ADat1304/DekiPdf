@@ -1,9 +1,8 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { NormalizedRect } from '../types/erd';
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.js?v=4.10.38';
 
 export interface LoadedPdfInfo {
   pdfDoc: PDFDocumentProxy;

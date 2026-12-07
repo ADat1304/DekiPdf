@@ -1,0 +1,142 @@
+import base64
+from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
+import json
+import secrets
+from typing import Any
+
+import httpx
+
+from app.config import get_settings
+
+
+def _b64url_encode(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _b64url_decode(data: str) -> bytes:
+    padding = "=" * (-len(data) % 4)
+    return base64.urlsafe_b64decode(data + padding)
+
+
+def hash_password(password: str) -> str:
+    """Hash a password using Python stdlib scrypt with a random 16-byte salt."""
+    salt = secrets.token_bytes(16)
+    derived = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1, dklen=32)
+    return f"scrypt${_b64url_encode(salt)}${_b64url_encode(derived)}"
+
+
+def verify_password(password: str, stored_hash: str | None) -> bool:
+    """Verify a plaintext password against a stored scrypt hash."""
+    if not stored_hash or not stored_hash.startswith("scrypt$"):
+        return False
+    parts = stored_hash.split("$")
+    if len(parts) != 3:
+        return False
+    try:
+        salt = _b64url_decode(parts[1])
+        expected = _b64url_decode(parts[2])
+        derived = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1, dklen=len(expected))
+        return hmac.compare_digest(derived, expected)
+    except Exception:
+        return False
+
+
+def create_access_token(
+    user_id: str,
+    email: str,
+    *,
+    secret_key: str | None = None,
+    expires_hours: int | None = None,
+) -> str:
+    """Create a standard HS256 JWT access token."""
+    settings = get_settings()
+    key = (secret_key or settings.auth_secret_key).encode("utf-8")
+    ttl_hours = expires_hours if expires_hours is not None else settings.auth_token_expire_hours
+    now = datetime.now(timezone.utc)
+    exp = now + timedelta(hours=ttl_hours)
+
+    header = {"alg": "HS256", "typ": "JWT"}
+    payload = {
+        "sub": user_id,
+        "email": email,
+        "iat": int(now.timestamp()),
+        "exp": int(exp.timestamp()),
+    }
+
+    header_b64 = _b64url_encode(json.dumps(header, separators=(",", ":")).encode("utf-8"))
+    payload_b64 = _b64url_encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+    signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
+    sig = hmac.new(key, signing_input, hashlib.sha256).digest()
+    return f"{header_b64}.{payload_b64}.{_b64url_encode(sig)}"
+
+
+def decode_access_token(token: str, *, secret_key: str | None = None) -> dict[str, Any]:
+    """Decode and verify an HS256 JWT access token. Raises ValueError on invalid/expired token."""
+    settings = get_settings()
+    key = (secret_key or settings.auth_secret_key).encode("utf-8")
+
+    parts = token.strip().split(".")
+    if len(parts) != 3:
+        raise ValueError("Token không hợp lệ.")
+    header_b64, payload_b64, sig_b64 = parts
+    signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
+    expected_sig = hmac.new(key, signing_input, hashlib.sha256).digest()
+    try:
+        actual_sig = _b64url_decode(sig_b64)
+    except Exception as exc:
+        raise ValueError("Chữ ký token không hợp lệ.") from exc
+
+    if not hmac.compare_digest(expected_sig, actual_sig):
+        raise ValueError("Chữ ký token không hợp lệ.")
+
+    try:
+        payload = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+    except Exception as exc:
+        raise ValueError("Payload token không hợp lệ.") from exc
+
+    exp = payload.get("exp")
+    if not isinstance(exp, (int, float)) or datetime.now(timezone.utc).timestamp() >= exp:
+        raise ValueError("Phiên đăng nhập đã hết hạn.")
+
+    if not payload.get("sub"):
+        raise ValueError("Token thiếu thông tin người dùng.")
+    return payload
+
+
+async def verify_google_id_token(id_token: str, expected_client_id: str) -> dict[str, str | None]:
+    """Verify a Google Identity Services ID token via Google's tokeninfo endpoint."""
+    if not expected_client_id.strip():
+        raise ValueError("Đăng nhập Google chưa được cấu hình (thiếu GOOGLE_AUTH_CLIENT_ID).")
+
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(
+                "https://oauth2.googleapis.com/tokeninfo",
+                params={"id_token": id_token},
+            )
+    except Exception as exc:
+        raise ValueError(f"Không thể kết nối xác thực Google: {exc}") from exc
+
+    if resp.status_code != 200:
+        raise ValueError("Google ID Token không hợp lệ hoặc đã hết hạn.")
+
+    data = resp.json()
+    if data.get("aud") != expected_client_id.strip():
+        raise ValueError("Google Client ID không khớp.")
+
+    email_verified = str(data.get("email_verified", "")).lower() == "true"
+    email = str(data.get("email") or "").strip().lower()
+    sub = str(data.get("sub") or "").strip()
+    if not email or not sub or not email_verified:
+        raise ValueError("Tài khoản Google chưa xác minh email.")
+
+    name = str(data.get("name") or email.split("@")[0]).strip()
+    picture = str(data.get("picture") or "").strip() or None
+    return {
+        "sub": sub,
+        "email": email,
+        "name": name,
+        "picture": picture,
+    }

@@ -7,12 +7,14 @@ from sqlalchemy import (
     Column,
     DateTime,
     Enum as SqlEnum,
+    Float,
     ForeignKey,
     Index,
     Integer,
     JSON,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import relationship
 
@@ -27,10 +29,60 @@ def new_uuid() -> str:
     return str(uuid.uuid4())
 
 
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(String(36), primary_key=True, default=new_uuid)
+    email = Column(String(255), unique=True, nullable=False, index=True)
+    password_hash = Column(String(255), nullable=True)
+    google_sub = Column(String(255), unique=True, nullable=True, index=True)
+    display_name = Column(String(120), nullable=False)
+    avatar_url = Column(String(512), nullable=True)
+    auth_provider = Column(
+        SqlEnum("local", "google", "both", name="auth_provider_enum"),
+        nullable=False,
+        default="local",
+    )
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+    last_login_at = Column(DateTime, nullable=True)
+
+    documents = relationship(
+        "PdfDocument",
+        back_populates="owner",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    vocab_folders = relationship(
+        "VocabFolder",
+        back_populates="owner",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    export_presets = relationship(
+        "ExportPreset",
+        back_populates="owner",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    study_sessions = relationship(
+        "StudySession",
+        back_populates="owner",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
 class ExportPreset(Base):
     __tablename__ = "export_presets"
 
     id = Column(String(36), primary_key=True, default=new_uuid)
+    user_id = Column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
     name = Column(String(100), nullable=False)
     export_format = Column(SqlEnum("xlsx", "txt", "csv", name="export_format_enum"), nullable=False, default="txt")
     term_def_delimiter = Column(String(16), nullable=False, default="\t")
@@ -40,12 +92,23 @@ class ExportPreset(Base):
     is_default = Column(Boolean, nullable=False, default=False)
     updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
+    owner = relationship("User", back_populates="export_presets")
+
 
 class PdfDocument(Base):
     __tablename__ = "pdf_documents"
+    __table_args__ = (
+        UniqueConstraint("user_id", "file_hash", name="uq_pdf_user_file_hash"),
+    )
 
     id = Column(String(36), primary_key=True, default=new_uuid)
-    file_hash = Column(String(64), unique=True, nullable=False, index=True)
+    user_id = Column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    file_hash = Column(String(64), nullable=False, index=True)
     file_name = Column(String(255), nullable=False)
     title = Column(String(255), nullable=False)
     file_size_bytes = Column(BigInteger, nullable=False)
@@ -61,6 +124,7 @@ class PdfDocument(Base):
     created_at = Column(DateTime, nullable=False, default=utcnow)
     last_opened_at = Column(DateTime, nullable=False, default=utcnow, index=True)
 
+    owner = relationship("User", back_populates="documents")
     annotations = relationship(
         "AnnotationItem",
         back_populates="document",
@@ -75,6 +139,12 @@ class PdfDocument(Base):
     )
     drafts = relationship(
         "FlashcardDraft",
+        back_populates="document",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    ink_strokes = relationship(
+        "PdfInkStroke",
         back_populates="document",
         cascade="all, delete-orphan",
         passive_deletes=True,
@@ -107,6 +177,28 @@ class AnnotationItem(Base):
     updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
     document = relationship("PdfDocument", back_populates="annotations")
+
+
+class PdfInkStroke(Base):
+    __tablename__ = "pdf_ink_strokes"
+    __table_args__ = (Index("ix_ink_doc_page", "document_id", "page_number"),)
+
+    id = Column(String(36), primary_key=True, default=new_uuid)
+    document_id = Column(
+        String(36),
+        ForeignKey("pdf_documents.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    page_number = Column(Integer, nullable=False)
+    tool = Column(String(20), nullable=False, default="pencil")
+    color = Column(String(20), nullable=False, default="#1c1917")
+    stroke_width = Column(Float, nullable=False, default=2.5)
+    opacity = Column(Float, nullable=False, default=1.0)
+    points_json = Column(JSON, nullable=False)
+    text_content = Column(Text, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+
+    document = relationship("PdfDocument", back_populates="ink_strokes")
 
 
 class ExtractionBatch(Base):
@@ -176,3 +268,139 @@ class FlashcardDraft(Base):
     updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
     document = relationship("PdfDocument", back_populates="drafts")
+    study_progress = relationship(
+        "CardStudyProgress",
+        back_populates="card",
+        uselist=False,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class CardStudyProgress(Base):
+    __tablename__ = "card_study_progress"
+    __table_args__ = (Index("ix_study_next_review", "next_review_at"),)
+
+    card_id = Column(
+        String(36),
+        ForeignKey("flashcard_drafts.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    mastery_level = Column(
+        SqlEnum("new", "learning", "mastered", name="mastery_level_enum"),
+        nullable=False,
+        default="new",
+    )
+    ease_factor = Column(Float, nullable=False, default=2.5)
+    interval_days = Column(Integer, nullable=False, default=0)
+    repetitions = Column(Integer, nullable=False, default=0)
+    lapses = Column(Integer, nullable=False, default=0)
+    last_reviewed_at = Column(DateTime, nullable=True)
+    next_review_at = Column(DateTime, nullable=True)
+
+    card = relationship("FlashcardDraft", back_populates="study_progress")
+
+
+class StudySession(Base):
+    __tablename__ = "study_sessions"
+    __table_args__ = (Index("ix_study_session_doc", "document_id", "started_at"),)
+
+    id = Column(String(36), primary_key=True, default=new_uuid)
+    user_id = Column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    document_id = Column(
+        String(36),
+        ForeignKey("pdf_documents.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    mode = Column(
+        SqlEnum("flip", "quiz", "write", name="study_mode_enum"),
+        nullable=False,
+        default="flip",
+    )
+    total_cards = Column(Integer, nullable=False, default=0)
+    known_count = Column(Integer, nullable=False, default=0)
+    started_at = Column(DateTime, nullable=False, default=utcnow)
+    completed_at = Column(DateTime, nullable=True)
+
+    owner = relationship("User", back_populates="study_sessions")
+
+
+class VocabFolder(Base):
+    __tablename__ = "vocab_folders"
+
+    id = Column(String(36), primary_key=True, default=new_uuid)
+    user_id = Column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name = Column(String(120), nullable=False)
+    description = Column(Text, nullable=True)
+    drive_folder_id = Column(String(255), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+    owner = relationship("User", back_populates="vocab_folders")
+    files = relationship(
+        "VocabFile",
+        back_populates="folder",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class VocabFile(Base):
+    __tablename__ = "vocab_files"
+    __table_args__ = (Index("ix_vocab_file_folder", "folder_id", "updated_at"),)
+
+    id = Column(String(36), primary_key=True, default=new_uuid)
+    folder_id = Column(
+        String(36),
+        ForeignKey("vocab_folders.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    document_id = Column(
+        String(36),
+        ForeignKey("pdf_documents.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    name = Column(String(150), nullable=False)
+    drive_file_id = Column(String(255), nullable=True)
+    last_synced_at = Column(DateTime, nullable=True)
+    last_opened_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+    folder = relationship("VocabFolder", back_populates="files")
+    card_links = relationship(
+        "VocabFileCard",
+        back_populates="vocab_file",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class VocabFileCard(Base):
+    __tablename__ = "vocab_file_cards"
+    __table_args__ = (Index("ix_vocab_file_card_order", "vocab_file_id", "sort_order"),)
+
+    vocab_file_id = Column(
+        String(36),
+        ForeignKey("vocab_files.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    card_id = Column(
+        String(36),
+        ForeignKey("flashcard_drafts.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    sort_order = Column(Integer, nullable=False, default=1)
+    added_at = Column(DateTime, nullable=False, default=utcnow)
+
+    vocab_file = relationship("VocabFile", back_populates="card_links")
