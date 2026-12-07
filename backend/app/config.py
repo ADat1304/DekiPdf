@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote_plus
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -16,7 +17,12 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
 
-    database_url: str = f"sqlite:///{(BACKEND_DIR / 'storage' / 'dekipdf_local.db').as_posix()}"
+    database_url: str = ""
+    db_host: str = ""
+    db_port: int = 3306
+    db_user: str = ""
+    db_password: str = ""
+    db_name: str = ""
 
     storage_mode: str = "auto"
     local_storage_dir: str = str(BACKEND_DIR / "storage")
@@ -28,11 +34,28 @@ class Settings(BaseSettings):
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
+    # Authentication & Multi-User
+    auth_secret_key: str = "dekipdf-dev-secret-change-in-production-2026"
+    auth_token_expire_hours: int = 168
+    google_auth_client_id: str = ""
+    default_owner_email: str = "owner@dekipdf.local"
+    default_owner_password: str = "dekipdf123"
+
     model_config = SettingsConfigDict(
         env_file=BACKEND_DIR / ".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @property
+    def resolved_database_url(self) -> str:
+        if self.database_url.strip():
+            return self.database_url.strip()
+        if self.db_host.strip() and self.db_name.strip():
+            user = quote_plus(self.db_user.strip())
+            password = quote_plus(self.db_password)
+            return f"mysql+pymysql://{user}:{password}@{self.db_host.strip()}:{self.db_port}/{self.db_name.strip()}?charset=utf8mb4"
+        return f"sqlite:///{(BACKEND_DIR / 'storage' / 'dekipdf_local.db').as_posix()}"
 
     @property
     def cors_origin_list(self) -> list[str]:

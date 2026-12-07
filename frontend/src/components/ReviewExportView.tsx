@@ -4,10 +4,11 @@ import {
   Check,
   CheckSquare,
   Copy,
+  Cpu,
   Download,
+  FolderPlus,
   Plus,
   Search,
-  Sparkles,
   Square,
   Trash2,
 } from 'lucide-react';
@@ -41,6 +42,7 @@ interface ReviewExportViewProps {
   onUpdateActivePreset: (patch: Partial<ExportPreset>) => Promise<void>;
   onSaveAsNewPreset: (name: string) => Promise<void>;
   onDownloadExport: () => Promise<void>;
+  onSaveToFolder?: () => void;
   onJumpToPdfPage: (pageNumber: number) => void;
   onBackToPdf: () => void;
 }
@@ -76,6 +78,7 @@ export const ReviewExportView: React.FC<ReviewExportViewProps> = ({
   onUpdateActivePreset,
   onSaveAsNewPreset,
   onDownloadExport,
+  onSaveToFolder,
   onJumpToPdfPage,
   onBackToPdf,
 }) => {
@@ -157,7 +160,7 @@ export const ReviewExportView: React.FC<ReviewExportViewProps> = ({
               {latestBatch ? (
                 <>
                   <span className="meta-chip">
-                    <Sparkles size={12} /> Model: <strong>{latestBatch.ai_model}</strong>
+                    <Cpu size={12} /> Model: <strong>{latestBatch.ai_model}</strong>
                   </span>
                   <span className={`status-chip ${latestBatch.status}`}>
                     Batch: {latestBatch.status} ({latestBatch.flagged_count} mục)
@@ -173,6 +176,16 @@ export const ReviewExportView: React.FC<ReviewExportViewProps> = ({
             <button type="button" className="btn-ghost-sm" onClick={onBackToPdf}>
               ← Quay lại đọc PDF
             </button>
+            {onSaveToFolder && (
+              <button
+                type="button"
+                className="btn-primary-sm"
+                onClick={onSaveToFolder}
+                title="Lưu bộ thẻ từ tài liệu PDF này vào thư mục"
+              >
+                <FolderPlus size={14} /> Lưu vào thư mục
+              </button>
+            )}
             <button
               type="button"
               className="btn-secondary-sm"
@@ -188,6 +201,7 @@ export const ReviewExportView: React.FC<ReviewExportViewProps> = ({
             <div className="manual-form-grid">
               <input
                 type="text"
+                aria-label="Thuật ngữ hoặc cấu trúc"
                 placeholder="Term (Từ vựng / Cấu trúc)"
                 value={manualTerm}
                 onChange={(e) => setManualTerm(e.target.value)}
@@ -195,6 +209,7 @@ export const ReviewExportView: React.FC<ReviewExportViewProps> = ({
               />
               <input
                 type="text"
+                aria-label="Định nghĩa hoặc giải thích"
                 placeholder="Definition (Nghĩa / Giải thích)"
                 value={manualDef}
                 onChange={(e) => setManualDef(e.target.value)}
@@ -204,6 +219,7 @@ export const ReviewExportView: React.FC<ReviewExportViewProps> = ({
                 type="number"
                 min={1}
                 max={doc.total_pages}
+                aria-label="Số trang nguồn"
                 placeholder="Trang"
                 value={manualPage}
                 onChange={(e) => setManualPage(e.target.value)}
@@ -249,6 +265,7 @@ export const ReviewExportView: React.FC<ReviewExportViewProps> = ({
               <Search size={14} />
               <input
                 type="text"
+                aria-label="Lọc thuật ngữ"
                 placeholder="Lọc thuật ngữ..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -397,6 +414,7 @@ export const ReviewExportView: React.FC<ReviewExportViewProps> = ({
             <div className="save-preset-inline">
               <input
                 type="text"
+                aria-label="Tên preset mới"
                 placeholder="Tên preset mới..."
                 value={newPresetName}
                 onChange={(e) => setNewPresetName(e.target.value)}
@@ -452,6 +470,7 @@ export const ReviewExportView: React.FC<ReviewExportViewProps> = ({
               <input
                 type="text"
                 className="custom-delim-input"
+                aria-label="Ký tự phân tách thuật ngữ và định nghĩa tùy chọn"
                 placeholder="Hoặc nhập ký tự phân tách tùy chọn..."
                 value={
                   activePreset.term_def_delimiter === '\t'
@@ -479,6 +498,7 @@ export const ReviewExportView: React.FC<ReviewExportViewProps> = ({
               <input
                 type="text"
                 className="custom-delim-input"
+                aria-label="Ký tự phân tách giữa các thẻ tùy chọn"
                 placeholder="Hoặc nhập ký tự phân tách thẻ tùy chọn..."
                 value={
                   activePreset.card_delimiter === '\n' ? '\\n' : activePreset.card_delimiter

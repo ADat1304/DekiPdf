@@ -1,0 +1,243 @@
+import React, { useState } from 'react';
+import { ArrowLeft, Cpu, FileText, KeyRound, Save, SlidersHorizontal } from 'lucide-react';
+import type { AiProvider, AiRuntimeSettings } from '../types/erd';
+
+export interface AppPreferences {
+  ctrlWheelZoom: boolean;
+  autoOcrOnUpload: boolean;
+  flashcardFront: 'en' | 'vi';
+}
+
+interface SettingsViewProps {
+  aiSettings: AiRuntimeSettings;
+  preferences: AppPreferences;
+  backendDefaultProvider: string;
+  backendInfo: { db: string; storage: string; ocr: boolean } | null;
+  onSaveAll: (nextAi: AiRuntimeSettings, nextPrefs: AppPreferences) => void;
+  onBack: () => void;
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  aiSettings,
+  preferences,
+  backendDefaultProvider,
+  backendInfo,
+  onSaveAll,
+  onBack,
+}) => {
+  const [ctrlWheelZoom, setCtrlWheelZoom] = useState(preferences.ctrlWheelZoom);
+  const [autoOcrOnUpload, setAutoOcrOnUpload] = useState(preferences.autoOcrOnUpload);
+  const [flashcardFront, setFlashcardFront] = useState<'en' | 'vi'>(preferences.flashcardFront);
+
+  const [provider, setProvider] = useState<AiProvider>(aiSettings.provider);
+  const [apiKey, setApiKey] = useState(aiSettings.apiKey);
+  const [aiModel, setAiModel] = useState(aiSettings.aiModel);
+  const [preserveEditedOnRescan, setPreserveEditedOnRescan] = useState(
+    aiSettings.preserveEditedOnRescan,
+  );
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onSaveAll(
+      { provider, apiKey, aiModel, preserveEditedOnRescan },
+      { ctrlWheelZoom, autoOcrOnUpload, flashcardFront },
+    );
+  };
+
+  return (
+    <div className="settings-page">
+      <div className="settings-container">
+        <div className="settings-page-header">
+          <div>
+            <h1>Cài đặt ứng dụng</h1>
+            <p>Quản lý thao tác đọc PDF, tự động OCR và cấu hình AI trích xuất thẻ.</p>
+          </div>
+          <button type="button" className="btn-secondary-sm" onClick={onBack}>
+            <ArrowLeft size={14} /> Quay lại
+          </button>
+        </div>
+
+        <form className="settings-form" onSubmit={handleSubmit}>
+          {/* Section 1: PDF Reader & OCR */}
+          <section className="settings-section-card">
+            <div className="settings-section-head">
+              <FileText size={16} />
+              <div>
+                <h2>Đọc PDF & Nhận diện chữ (OCR)</h2>
+                <p>Tùy chỉnh thao tác xem tài liệu và xử lý PDF scan ảnh.</p>
+              </div>
+            </div>
+
+            <div className="settings-toggle-list">
+              <label className="setting-toggle-row" htmlFor="pref-ctrl-wheel-zoom">
+                <div className="setting-toggle-copy">
+                  <strong>Giữ Ctrl + Cuộn chuột để phóng to / thu nhỏ PDF</strong>
+                  <span>
+                    Khi bật, giữ phím Ctrl (hoặc pinch trackpad) trên trang PDF sẽ zoom riêng tài
+                    liệu mà không làm zoom toàn bộ giao diện web.
+                  </span>
+                </div>
+                <input
+                  id="pref-ctrl-wheel-zoom"
+                  type="checkbox"
+                  checked={ctrlWheelZoom}
+                  onChange={(e) => setCtrlWheelZoom(e.target.checked)}
+                />
+              </label>
+
+              <label className="setting-toggle-row" htmlFor="pref-auto-ocr">
+                <div className="setting-toggle-copy">
+                  <strong>Tự động chạy OCR (Tesseract) khi mở PDF scan ảnh</strong>
+                  <span>
+                    Tự động gắn lớp chữ thật cho file PDF chỉ có ảnh khi upload để bạn có thể bôi
+                    đen tạo Highlight và lấy ngữ cảnh.
+                  </span>
+                </div>
+                <input
+                  id="pref-auto-ocr"
+                  type="checkbox"
+                  checked={autoOcrOnUpload}
+                  onChange={(e) => setAutoOcrOnUpload(e.target.checked)}
+                />
+              </label>
+
+              <div className="setting-toggle-row">
+                <div className="setting-toggle-copy">
+                  <strong>Mặt trước của thẻ Flashcard</strong>
+                  <span>
+                    Chọn hiển thị Tiếng Anh hay Tiếng Việt ở mặt trước khi lật thẻ học.
+                  </span>
+                </div>
+                <select
+                  id="pref-flashcard-front"
+                  aria-label="Mặt trước của thẻ Flashcard"
+                  value={flashcardFront}
+                  onChange={(e) => setFlashcardFront(e.target.value as 'en' | 'vi')}
+                >
+                  <option value="en">Tiếng Anh (Anh → Việt)</option>
+                  <option value="vi">Tiếng Việt (Việt → Anh)</option>
+                </select>
+              </div>
+            </div>
+          </section>
+
+          {/* Section 2: AI Extraction */}
+          <section className="settings-section-card">
+            <div className="settings-section-head">
+              <KeyRound size={16} />
+              <div>
+                <h2>AI Trích xuất & Chuẩn hóa Flashcard</h2>
+                <p>
+                  Mặc định Backend đang cấu hình provider:{' '}
+                  <strong>{backendDefaultProvider}</strong>.
+                </p>
+              </div>
+            </div>
+
+            <div className="settings-fields-grid">
+              <div className="form-field">
+                <label htmlFor="settings-ai-provider">AI Provider</label>
+                <select
+                  id="settings-ai-provider"
+                  value={provider}
+                  onChange={(e) => setProvider(e.target.value as AiProvider)}
+                >
+                  <option value="auto">Tự động (Auto detect từ key / .env)</option>
+                  <option value="gemini">Google Gemini</option>
+                  <option value="openai">OpenAI / OpenAI-Compatible</option>
+                  <option value="heuristic">Offline Local (Heuristic — không tốn token)</option>
+                </select>
+              </div>
+
+              <div className="form-field">
+                <label htmlFor="settings-ai-model">Tên Model (tùy chọn)</label>
+                <input
+                  id="settings-ai-model"
+                  type="text"
+                  aria-label="Tên Model AI"
+                  placeholder="VD: gemini-3.5-flash-lite hoặc gpt-4o-mini"
+                  value={aiModel}
+                  onChange={(e) => setAiModel(e.target.value)}
+                />
+              </div>
+
+              <div className="form-field settings-field-full">
+                <label htmlFor="settings-ai-key">
+                  API Key tạm thời cho phiên trình duyệt (tùy chọn)
+                </label>
+                <input
+                  id="settings-ai-key"
+                  type="password"
+                  aria-label="API Key tạm thời"
+                  placeholder="Để trống để dùng key trong backend/.env"
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="settings-toggle-list">
+              <label className="setting-toggle-row" htmlFor="pref-preserve-edited">
+                <div className="setting-toggle-copy">
+                  <strong>Giữ nguyên các thẻ đã tự chỉnh sửa khi quét AI lại</strong>
+                  <span>
+                    Các thẻ có trạng thái <code>edited</code> sẽ không bị ghi đè khi bạn chạy lại
+                    lượt quét AI cho các mục cắm cờ.
+                  </span>
+                </div>
+                <input
+                  id="pref-preserve-edited"
+                  type="checkbox"
+                  checked={preserveEditedOnRescan}
+                  onChange={(e) => setPreserveEditedOnRescan(e.target.checked)}
+                />
+              </label>
+            </div>
+          </section>
+
+          {/* Section 3: System status */}
+          <section className="settings-section-card subtle">
+            <div className="settings-section-head">
+              <SlidersHorizontal size={16} />
+              <div>
+                <h2>Trạng thái kết nối hệ thống</h2>
+                <p>Thông số hiện tại từ Backend FastAPI.</p>
+              </div>
+            </div>
+            <div className="system-status-grid">
+              <div className="system-stat-item">
+                <span>Cơ sở dữ liệu</span>
+                <strong>{backendInfo?.db ? backendInfo.db.toUpperCase() : 'Chưa kết nối'}</strong>
+              </div>
+              <div className="system-stat-item">
+                <span>Lưu trữ PDF & Thư mục</span>
+                <strong>
+                  {backendInfo?.storage === 'gdrive' ? 'Google Drive' : 'Local Server'}
+                </strong>
+              </div>
+              <div className="system-stat-item">
+                <span>Bộ máy OCR</span>
+                <strong>{backendInfo?.ocr ? 'OCRmyPDF + Tesseract' : 'Chưa bật'}</strong>
+              </div>
+              <div className="system-stat-item">
+                <span>AI mặc định (.env)</span>
+                <strong>
+                  <Cpu size={12} className="inline-icon" /> {backendDefaultProvider}
+                </strong>
+              </div>
+            </div>
+          </section>
+
+          <div className="settings-save-bar">
+            <button type="button" className="btn-ghost-sm" onClick={onBack}>
+              Hủy
+            </button>
+            <button type="submit" className="btn-primary-sm">
+              <Save size={14} /> Lưu cài đặt
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};

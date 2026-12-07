@@ -5,16 +5,16 @@ services:
     restart: unless-stopped
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     environment:
-      MYSQL_DATABASE: dekipdf
-      MYSQL_USER: dekipdf
-      MYSQL_PASSWORD: dekipdf_password
-      MYSQL_ROOT_PASSWORD: dekipdf_root_password
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-dekipdf}
+      MYSQL_USER: ${MYSQL_USER:-dekipdf}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in root .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in root .env}
     ports:
-      - "3306:3306"
+      - "${MYSQL_PORT:-3306}:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-pdekipdf_root_password"]
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p\"$$MYSQL_ROOT_PASSWORD\""]
       interval: 5s
       timeout: 5s
       retries: 15
@@ -29,11 +29,11 @@ services:
     env_file:
       - ./backend/.env
     environment:
-      DATABASE_URL: mysql+pymysql://dekipdf:dekipdf_password@db:3306/dekipdf?charset=utf8mb4
+      DATABASE_URL: mysql+pymysql://${MYSQL_USER:-dekipdf}:${MYSQL_PASSWORD}@db:3306/${MYSQL_DATABASE:-dekipdf}?charset=utf8mb4
       LOCAL_STORAGE_DIR: /app/storage
-      CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000
+      CORS_ORIGINS: http://localhost:${FRONTEND_PORT:-5173},http://127.0.0.1:${FRONTEND_PORT:-5173},http://localhost:3000
     ports:
-      - "8000:8000"
+      - "${BACKEND_PORT:-8000}:8000"
     volumes:
       - backend_storage:/app/storage
     depends_on:
@@ -47,7 +47,7 @@ services:
     container_name: dekipdf-frontend
     restart: unless-stopped
     ports:
-      - "5173:80"
+      - "${FRONTEND_PORT:-5173}:80"
     depends_on:
       - backend
 

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "targets": [
+    "frontend/src/styles.css"
+  ],
+  "items": [
+    {
+      "kind": "file",
+      "value": "frontend/src/styles.css",
+      "file": "frontend/src/styles.css",
+      "line": 1
+    }
+  ]
+}

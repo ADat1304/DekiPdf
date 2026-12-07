@@ -20,8 +20,10 @@ class PdfStorageService:
         self.base_dir = Path(settings.local_storage_dir)
         self.local_pdf_dir = self.base_dir / "pdfs"
         self.cache_dir = self.base_dir / "cache"
+        self.vocab_dir = self.base_dir / "vocab_files"
         self.local_pdf_dir.mkdir(parents=True, exist_ok=True)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.vocab_dir.mkdir(parents=True, exist_ok=True)
 
     def _get_drive_access_token(self) -> str:
         if not self.settings.has_gdrive_credentials:
@@ -38,7 +40,20 @@ class PdfStorageService:
             },
             timeout=20.0,
         )
-        resp.raise_for_status()
+        if resp.is_error:
+            try:
+                err_data = resp.json()
+                err_code = err_data.get("error", "")
+                err_desc = err_data.get("error_description", "")
+            except Exception:
+                err_code = str(resp.status_code)
+                err_desc = resp.text[:200]
+            if err_code == "unauthorized_client":
+                raise RuntimeError(
+                    "Google OAuth báo 'unauthorized_client': Refresh Token không khớp với Client ID / Client Secret "
+                    "(trên OAuth Playground nhớ tick 'Use your own OAuth credentials' và nhập Client ID/Secret TRƯỚC khi bấm Authorize APIs)."
+                )
+            raise RuntimeError(f"Google OAuth lỗi ({err_code}): {err_desc}")
         token = resp.json().get("access_token")
         if not token:
             raise RuntimeError("Không lấy được access_token từ Google OAuth2.")
@@ -152,3 +167,129 @@ class PdfStorageService:
         path = Path(storage_ref)
         if path.exists():
             path.unlink(missing_ok=True)
+
+    # --- Google Drive Folder & Vocab JSON Sync ---
+
+    def create_drive_folder(self, name: str, parent_folder_id: str | None = None) -> str | None:
+        """Create a subfolder in Google Drive when gdrive mode is active. Returns drive_folder_id or None."""
+        if self.settings.resolved_storage_mode != "gdrive" or not self.settings.has_gdrive_credentials:
+            return None
+
+        token = self._get_drive_access_token()
+        metadata: dict[str, object] = {
+            "name": name,
+            "mimeType": "application/vnd.google-apps.folder",
+        }
+        parent = (parent_folder_id or self.settings.google_drive_folder_id).strip()
+        if parent:
+            metadata["parents"] = [parent]
+
+        resp = httpx.post(
+            GOOGLE_DRIVE_FILES_URL,
+            params={"fields": "id"},
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+            },
+            json=metadata,
+            timeout=20.0,
+        )
+        resp.raise_for_status()
+        return str(resp.json()["id"])
+
+    def sync_vocab_file_json(
+        self,
+        *,
+        vocab_file_id: str,
+        file_name: str,
+        payload: dict[str, object],
+        parent_drive_folder_id: str | None = None,
+        existing_drive_file_id: str | None = None,
+    ) -> tuple[str | None, str | None]:
+        """Save vocab list JSON locally and sync to Google Drive if configured.
+
+        Returns (drive_file_id, warning_message).
+        """
+        raw_bytes = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+        (self.vocab_dir / f"{vocab_file_id}.json").write_bytes(raw_bytes)
+
+        if self.settings.resolved_storage_mode != "gdrive" or not self.settings.has_gdrive_credentials:
+            return (existing_drive_file_id, None)
+
+        try:
+            token = self._get_drive_access_token()
+            safe_name = f"{file_name.strip() or 'vocab'}.json"
+
+            if existing_drive_file_id:
+                resp = httpx.patch(
+                    f"{GOOGLE_DRIVE_UPLOAD_URL}/{existing_drive_file_id}",
+                    params={"uploadType": "media", "fields": "id"},
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Content-Type": "application/json; charset=UTF-8",
+                    },
+                    content=raw_bytes,
+                    timeout=30.0,
+                )
+                if resp.status_code == 200:
+                    return (str(resp.json().get("id", existing_drive_file_id)), None)
+                # If file was deleted on Drive (404), fall through to recreate it
+                if resp.status_code != 404:
+                    resp.raise_for_status()
+
+            metadata: dict[str, object] = {"name": safe_name}
+            parent = (parent_drive_folder_id or self.settings.google_drive_folder_id).strip()
+            if parent:
+                metadata["parents"] = [parent]
+
+            boundary = f"dekipdf_vocab_{uuid.uuid4().hex}"
+            meta_bytes = json.dumps(metadata, ensure_ascii=False).encode("utf-8")
+            body = (
+                f"--{boundary}\r\n"
+                "Content-Type: application/json; charset=UTF-8\r\n\r\n"
+            ).encode("utf-8") + meta_bytes + (
+                f"\r\n--{boundary}\r\n"
+                "Content-Type: application/json; charset=UTF-8\r\n\r\n"
+            ).encode("utf-8") + raw_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+
+            resp = httpx.post(
+                GOOGLE_DRIVE_UPLOAD_URL,
+                params={"uploadType": "multipart", "fields": "id"},
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": f"multipart/related; boundary={boundary}",
+                },
+                content=body,
+                timeout=30.0,
+            )
+            resp.raise_for_status()
+            return (str(resp.json()["id"]), None)
+        except Exception as exc:
+            return (existing_drive_file_id, f"Đã lưu vào MySQL nhưng chưa đồng bộ được Google Drive: {exc}")
+
+    def delete_vocab_file_storage(self, vocab_file_id: str, drive_file_id: str | None) -> None:
+        local_json = self.vocab_dir / f"{vocab_file_id}.json"
+        if local_json.exists():
+            local_json.unlink(missing_ok=True)
+        if drive_file_id and self.settings.has_gdrive_credentials:
+            try:
+                token = self._get_drive_access_token()
+                httpx.delete(
+                    f"{GOOGLE_DRIVE_FILES_URL}/{drive_file_id}",
+                    headers={"Authorization": f"Bearer {token}"},
+                    timeout=20.0,
+                )
+            except Exception:
+                pass
+
+    def delete_drive_folder(self, drive_folder_id: str | None) -> None:
+        if drive_folder_id and self.settings.has_gdrive_credentials:
+            try:
+                token = self._get_drive_access_token()
+                httpx.delete(
+                    f"{GOOGLE_DRIVE_FILES_URL}/{drive_folder_id}",
+                    headers={"Authorization": f"Bearer {token}"},
+                    timeout=20.0,
+                )
+            except Exception:
+                pass

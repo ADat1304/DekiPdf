@@ -2,7 +2,7 @@ from collections.abc import Generator
 from pathlib import Path
 import time
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
 from app.config import get_settings
@@ -12,7 +12,7 @@ Base = declarative_base()
 
 def _create_db_engine():
     settings = get_settings()
-    url = settings.database_url
+    url = settings.resolved_database_url
     connect_args = {}
     if url.startswith("sqlite"):
         db_path = url.replace("sqlite:///", "", 1)
@@ -57,6 +57,105 @@ def init_db_with_retry(max_attempts: int = 12, delay_seconds: float = 2.0) -> No
 
     if last_exc and attempt == max_attempts:
         raise last_exc
+
+    # Safe additive column migrations for existing databases
+    inspector = inspect(engine)
+    table_names = set(inspector.get_table_names())
+    if "vocab_files" in table_names:
+        vf_cols = {c["name"] for c in inspector.get_columns("vocab_files")}
+        if "last_opened_at" not in vf_cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE vocab_files ADD COLUMN last_opened_at DATETIME NULL"))
+
+    # Multi-user user_id additive migration & backfill
+    user_scoped_tables = ["pdf_documents", "vocab_folders", "export_presets", "study_sessions"]
+    for tbl in user_scoped_tables:
+        if tbl in table_names:
+            cols = {c["name"] for c in inspector.get_columns(tbl)}
+            if "user_id" not in cols:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE {tbl} ADD COLUMN user_id VARCHAR(36) NULL"))
+
+    # Ensure a default owner exists if any legacy records lack user_id
+    from app.models import User, utcnow
+    from app.services.auth_service import hash_password
+
+    settings = get_settings()
+    with SessionLocal() as db:
+        needs_backfill = False
+        for tbl in ("pdf_documents", "vocab_folders", "study_sessions"):
+            if tbl in table_names:
+                cnt = db.execute(text(f"SELECT COUNT(*) FROM {tbl} WHERE user_id IS NULL")).scalar() or 0
+                if cnt > 0:
+                    needs_backfill = True
+                    break
+
+        if needs_backfill:
+            owner_email = settings.default_owner_email.strip().lower()
+            default_user = db.query(User).filter(User.email == owner_email).first()
+            if not default_user:
+                default_user = User(
+                    email=owner_email,
+                    password_hash=hash_password(settings.default_owner_password),
+                    display_name="Owner",
+                    auth_provider="local",
+                    is_active=True,
+                    created_at=utcnow(),
+                )
+                db.add(default_user)
+                db.commit()
+                db.refresh(default_user)
+
+            for tbl in ("pdf_documents", "vocab_folders", "study_sessions"):
+                if tbl in table_names:
+                    db.execute(
+                        text(f"UPDATE {tbl} SET user_id = :uid WHERE user_id IS NULL"),
+                        {"uid": default_user.id},
+                    )
+            db.commit()
+
+    # On MySQL, replace legacy single-column unique index on pdf_documents.file_hash with composite (user_id, file_hash)
+    if engine.dialect.name == "mysql" and "pdf_documents" in table_names:
+        inspector = inspect(engine)
+        indexes = inspector.get_indexes("pdf_documents")
+        unique_constraints = inspector.get_unique_constraints("pdf_documents")
+        has_composite = any(
+            idx.get("name") == "uq_pdf_user_file_hash" for idx in indexes
+        ) or any(
+            uc.get("name") == "uq_pdf_user_file_hash" for uc in unique_constraints
+        )
+        with engine.begin() as conn:
+            for idx in indexes:
+                if idx.get("unique") and idx.get("column_names") == ["file_hash"]:
+                    idx_name = idx["name"]
+                    if idx_name:
+                        conn.execute(text(f"ALTER TABLE pdf_documents DROP INDEX `{idx_name}`"))
+            if not has_composite:
+                conn.execute(
+                    text("ALTER TABLE pdf_documents ADD UNIQUE INDEX uq_pdf_user_file_hash (user_id, file_hash)")
+                )
+
+            # Ensure FK constraints on user_id for existing MySQL tables
+            fk_specs = [
+                ("pdf_documents", "fk_pdf_documents_user_id"),
+                ("vocab_folders", "fk_vocab_folders_user_id"),
+                ("export_presets", "fk_export_presets_user_id"),
+                ("study_sessions", "fk_study_sessions_user_id"),
+            ]
+            for tbl, fk_name in fk_specs:
+                if tbl in table_names:
+                    fks = inspector.get_foreign_keys(tbl)
+                    has_user_fk = any(
+                        fk.get("referred_table") == "users" and "user_id" in (fk.get("constrained_columns") or [])
+                        for fk in fks
+                    )
+                    if not has_user_fk:
+                        conn.execute(
+                            text(
+                                f"ALTER TABLE {tbl} ADD CONSTRAINT {fk_name} "
+                                f"FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+                            )
+                        )
 
     with SessionLocal() as db:
         existing_count = db.query(ExportPreset).count()

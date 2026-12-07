@@ -1,26 +1,42 @@
+import asyncio
 from contextlib import asynccontextmanager
 import hashlib
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import engine, get_db, init_db_with_retry
 from app.models import (
     AnnotationItem,
+    CardStudyProgress,
     ExportPreset,
     ExtractionBatch,
     FlashcardDraft,
     PdfDocument,
+    PdfInkStroke,
+    StudySession,
+    User,
+    VocabFile,
+    VocabFileCard,
+    VocabFolder,
     utcnow,
 )
 from app.schemas import (
     AnnotationCreateIn,
     AnnotationOut,
     AnnotationUpdateIn,
+    AuthConfigOut,
+    AuthLoginIn,
+    AuthRegisterIn,
+    AuthTokenOut,
+    CardReviewIn,
+    CardStudyProgressOut,
+    DocumentOcrOut,
+    DocumentStudyDeckOut,
     DocumentSummaryOut,
     DocumentUpdateIn,
     DocumentUploadOut,
@@ -33,13 +49,44 @@ from app.schemas import (
     ExtractionResponse,
     FlashcardDraftOut,
     FlashcardUpdateIn,
+    GoogleAuthIn,
+    InkStrokeCreateIn,
+    InkStrokeOut,
+    InkStrokeUpdateIn,
     ManualFlashcardCreateIn,
     PdfDocumentOut,
+    PronunciationOut,
     SelectAllFlashcardsIn,
+    StudyCardCreateIn,
+    StudyCardOut,
+    StudyDeckProgressOut,
+    StudyOverviewOut,
+    StudySessionCreateIn,
+    StudySessionOut,
+    StudySummaryOut,
+    UserOut,
+    VocabFileActionOut,
+    VocabFileCardCreateIn,
+    VocabFileCardCreateOut,
+    VocabFileCreateIn,
+    VocabFileOut,
+    VocabFileProgressOut,
+    VocabFolderCreateIn,
+    VocabFolderOut,
+    VocabFolderWithProgressOut,
 )
 from app.services.ai_extractor import extract_flagged_items
+from app.services.auth_service import (
+    create_access_token,
+    decode_access_token,
+    hash_password,
+    verify_google_id_token,
+    verify_password,
+)
 from app.services.exporter import compile_export
+from app.services.ocr_service import is_ocr_available, run_ocr_on_pdf_bytes
 from app.services.storage_service import PdfStorageService
+from app.services.study_service import apply_sm2_review, compute_deck_progress, lookup_pronunciation
 
 settings = get_settings()
 
@@ -71,8 +118,192 @@ def _get_storage() -> PdfStorageService:
     return PdfStorageService(settings)
 
 
+def get_current_user(
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> User:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Vui lòng đăng nhập để tiếp tục.")
+    token = authorization.split(" ", 1)[1].strip()
+    try:
+        payload = decode_access_token(token)
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+    user = db.query(User).filter(User.id == payload["sub"], User.is_active.is_(True)).first()
+    if not user:
+        raise HTTPException(status_code=401, detail="Tài khoản không tồn tại hoặc đã bị khóa.")
+    return user
+
+
+def _get_owned_doc(db: Session, doc_id: str, user_id: str) -> PdfDocument:
+    doc = db.query(PdfDocument).filter(PdfDocument.id == doc_id, PdfDocument.user_id == user_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài liệu.")
+    return doc
+
+
+def _get_owned_folder(db: Session, folder_id: str, user_id: str) -> VocabFolder:
+    folder = db.query(VocabFolder).filter(VocabFolder.id == folder_id, VocabFolder.user_id == user_id).first()
+    if not folder:
+        raise HTTPException(status_code=404, detail="Không tìm thấy thư mục.")
+    return folder
+
+
+def _get_owned_vocab_file(db: Session, file_id: str, user_id: str) -> VocabFile:
+    vf = (
+        db.query(VocabFile)
+        .join(VocabFolder, VocabFolder.id == VocabFile.folder_id)
+        .filter(VocabFile.id == file_id, VocabFolder.user_id == user_id)
+        .first()
+    )
+    if not vf:
+        raise HTTPException(status_code=404, detail="Không tìm thấy file từ vựng.")
+    return vf
+
+
+def _get_owned_draft(db: Session, draft_id: str, user_id: str) -> FlashcardDraft:
+    draft = (
+        db.query(FlashcardDraft)
+        .join(PdfDocument, PdfDocument.id == FlashcardDraft.document_id)
+        .filter(FlashcardDraft.id == draft_id, PdfDocument.user_id == user_id)
+        .first()
+    )
+    if not draft:
+        raise HTTPException(status_code=404, detail="Không tìm thấy thẻ flashcard.")
+    return draft
+
+
+def _get_or_create_manual_deck_doc(db: Session, user_id: str) -> PdfDocument:
+    target_doc = (
+        db.query(PdfDocument)
+        .filter(PdfDocument.user_id == user_id, PdfDocument.file_hash == "manual-deck-default")
+        .first()
+    )
+    if target_doc is None:
+        now = utcnow()
+        target_doc = PdfDocument(
+            user_id=user_id,
+            file_hash="manual-deck-default",
+            file_name="manual-deck.pdf",
+            title="Bộ thẻ tự tạo",
+            file_size_bytes=0,
+            total_pages=1,
+            has_text_layer=True,
+            storage_type="local",
+            storage_ref="manual",
+            last_export_preset_id="preset-quizlet-tab",
+            created_at=now,
+            last_opened_at=now,
+        )
+        db.add(target_doc)
+        db.flush()
+    return target_doc
+
+
+# --- Authentication Endpoints ---
+
+
+@app.get("/api/v1/auth/config", response_model=AuthConfigOut)
+def get_auth_config() -> AuthConfigOut:
+    cfg = get_settings()
+    cid = cfg.google_auth_client_id.strip() or None
+    return AuthConfigOut(google_client_id=cid, google_enabled=bool(cid))
+
+
+@app.post("/api/v1/auth/register", response_model=AuthTokenOut)
+def register_user(payload: AuthRegisterIn, db: Session = Depends(get_db)) -> AuthTokenOut:
+    email = payload.email.strip().lower()
+    if "@" not in email or "." not in email.split("@")[-1]:
+        raise HTTPException(status_code=422, detail="Địa chỉ email không hợp lệ.")
+    existing = db.query(User).filter(User.email == email).first()
+    if existing:
+        raise HTTPException(status_code=409, detail="Email này đã được đăng ký.")
+
+    now = utcnow()
+    user = User(
+        email=email,
+        password_hash=hash_password(payload.password),
+        display_name=payload.display_name.strip(),
+        auth_provider="local",
+        is_active=True,
+        created_at=now,
+        last_login_at=now,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    token = create_access_token(user.id, user.email)
+    return AuthTokenOut(access_token=token, user=UserOut.model_validate(user))
+
+
+@app.post("/api/v1/auth/login", response_model=AuthTokenOut)
+def login_user(payload: AuthLoginIn, db: Session = Depends(get_db)) -> AuthTokenOut:
+    email = payload.email.strip().lower()
+    user = db.query(User).filter(User.email == email, User.is_active.is_(True)).first()
+    if not user or not verify_password(payload.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Email hoặc mật khẩu không đúng.")
+
+    user.last_login_at = utcnow()
+    db.commit()
+    db.refresh(user)
+    token = create_access_token(user.id, user.email)
+    return AuthTokenOut(access_token=token, user=UserOut.model_validate(user))
+
+
+@app.post("/api/v1/auth/google", response_model=AuthTokenOut)
+async def login_with_google(payload: GoogleAuthIn, db: Session = Depends(get_db)) -> AuthTokenOut:
+    cfg = get_settings()
+    try:
+        info = await verify_google_id_token(payload.id_token, cfg.google_auth_client_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+    sub = str(info["sub"])
+    email = str(info["email"]).lower()
+    display_name = str(info["name"] or email.split("@")[0])
+    picture = info.get("picture")
+    now = utcnow()
+
+    user = db.query(User).filter(User.google_sub == sub).first()
+    if not user:
+        user = db.query(User).filter(User.email == email).first()
+        if user:
+            user.google_sub = sub
+            user.auth_provider = "both" if user.password_hash else "google"
+            if picture and not user.avatar_url:
+                user.avatar_url = picture
+        else:
+            user = User(
+                email=email,
+                password_hash=None,
+                google_sub=sub,
+                display_name=display_name,
+                avatar_url=picture,
+                auth_provider="google",
+                is_active=True,
+                created_at=now,
+                last_login_at=now,
+            )
+            db.add(user)
+
+    if not user.is_active:
+        raise HTTPException(status_code=401, detail="Tài khoản đã bị khóa.")
+
+    user.last_login_at = now
+    db.commit()
+    db.refresh(user)
+    token = create_access_token(user.id, user.email)
+    return AuthTokenOut(access_token=token, user=UserOut.model_validate(user))
+
+
+@app.get("/api/v1/auth/me", response_model=UserOut)
+def get_me(current_user: User = Depends(get_current_user)) -> UserOut:
+    return UserOut.model_validate(current_user)
+
+
 @app.get("/api/v1/health")
-def health_check() -> dict[str, str]:
+def health_check() -> dict[str, object]:
     configured_provider = "heuristic"
     if settings.openai_api_key.strip():
         configured_provider = "openai"
@@ -83,6 +314,7 @@ def health_check() -> dict[str, str]:
         "default_provider": configured_provider,
         "db_dialect": engine.dialect.name,
         "storage_mode": settings.resolved_storage_mode,
+        "ocr_available": is_ocr_available(),
     }
 
 
@@ -90,25 +322,35 @@ def health_check() -> dict[str, str]:
 
 
 @app.get("/api/v1/documents", response_model=list[DocumentSummaryOut])
-def list_documents(db: Session = Depends(get_db)) -> list[DocumentSummaryOut]:
-    docs = db.query(PdfDocument).order_by(PdfDocument.last_opened_at.desc()).all()
+def list_documents(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[DocumentSummaryOut]:
+    docs = (
+        db.query(PdfDocument)
+        .filter(PdfDocument.user_id == current_user.id)
+        .order_by(PdfDocument.last_opened_at.desc())
+        .all()
+    )
     if not docs:
         return []
+    doc_ids = [d.id for d in docs]
 
     ann_counts = dict(
         db.query(AnnotationItem.document_id, func.count(AnnotationItem.id))
+        .filter(AnnotationItem.document_id.in_(doc_ids))
         .group_by(AnnotationItem.document_id)
         .all()
     )
     flagged_counts = dict(
         db.query(AnnotationItem.document_id, func.count(AnnotationItem.id))
-        .filter(AnnotationItem.is_flagged.is_(True))
+        .filter(AnnotationItem.document_id.in_(doc_ids), AnnotationItem.is_flagged.is_(True))
         .group_by(AnnotationItem.document_id)
         .all()
     )
     draft_counts = dict(
         db.query(FlashcardDraft.document_id, func.count(FlashcardDraft.id))
-        .filter(FlashcardDraft.review_status != "superseded")
+        .filter(FlashcardDraft.document_id.in_(doc_ids), FlashcardDraft.review_status != "superseded")
         .group_by(FlashcardDraft.document_id)
         .all()
     )
@@ -132,7 +374,9 @@ async def upload_document(
     file: UploadFile = File(...),
     total_pages: int = Form(1),
     has_text_layer: bool = Form(True),
+    auto_ocr: bool = Form(True),
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ) -> DocumentUploadOut:
     content = await file.read()
     if not content:
@@ -140,37 +384,54 @@ async def upload_document(
 
     file_hash = hashlib.sha256(content).hexdigest()
     now = utcnow()
-    existing = db.query(PdfDocument).filter(PdfDocument.file_hash == file_hash).first()
+    existing = (
+        db.query(PdfDocument)
+        .filter(PdfDocument.user_id == current_user.id, PdfDocument.file_hash == file_hash)
+        .first()
+    )
 
     if existing:
         existing.last_opened_at = now
         existing.total_pages = max(1, total_pages)
-        existing.has_text_layer = has_text_layer
+        existing.has_text_layer = bool(existing.has_text_layer or has_text_layer)
         db.commit()
         db.refresh(existing)
         return DocumentUploadOut(
             document=PdfDocumentOut.model_validate(existing),
             is_restored=True,
+            ocr_applied=False,
         )
 
     file_name = Path(file.filename or "document.pdf").name
     title = Path(file_name).stem or "Untitled PDF"
 
+    final_content = content
+    ocr_applied = False
+    if not has_text_layer and auto_ocr and is_ocr_available():
+        try:
+            final_content, ocr_applied = await asyncio.to_thread(run_ocr_on_pdf_bytes, content)
+            if ocr_applied:
+                has_text_layer = True
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Lỗi OCR PDF scan: {exc}") from exc
+
     storage = _get_storage()
+    storage_key = f"{current_user.id[:8]}_{file_hash}"
     try:
         storage_type, storage_ref = storage.save_pdf(
-            file_hash=file_hash,
+            file_hash=storage_key,
             file_name=file_name,
-            content=content,
+            content=final_content,
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Lỗi lưu file PDF ({settings.resolved_storage_mode}): {exc}") from exc
 
     doc = PdfDocument(
+        user_id=current_user.id,
         file_hash=file_hash,
         file_name=file_name,
         title=title,
-        file_size_bytes=len(content),
+        file_size_bytes=len(final_content),
         total_pages=max(1, total_pages),
         has_text_layer=has_text_layer,
         storage_type=storage_type,
@@ -185,14 +446,78 @@ async def upload_document(
     return DocumentUploadOut(
         document=PdfDocumentOut.model_validate(doc),
         is_restored=False,
+        ocr_applied=ocr_applied,
+    )
+
+
+@app.post("/api/v1/documents/{doc_id}/ocr", response_model=DocumentOcrOut)
+async def ocr_existing_document(
+    doc_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DocumentOcrOut:
+    if not is_ocr_available():
+        raise HTTPException(
+            status_code=501,
+            detail="Máy chủ chưa cài đặt OCRmyPDF / Tesseract (chạy qua Docker để có sẵn OCR).",
+        )
+
+    doc = _get_owned_doc(db, doc_id, current_user.id)
+
+    storage = _get_storage()
+    try:
+        raw_bytes = storage.load_pdf(
+            file_hash=doc.file_hash,
+            storage_type=doc.storage_type,
+            storage_ref=doc.storage_ref,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Không thể tải PDF để OCR: {exc}") from exc
+
+    try:
+        ocr_bytes, ocr_applied = await asyncio.to_thread(run_ocr_on_pdf_bytes, raw_bytes)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Lỗi OCR PDF scan: {exc}") from exc
+
+    if ocr_applied:
+        old_type = doc.storage_type
+        old_ref = doc.storage_ref
+        try:
+            new_type, new_ref = storage.save_pdf(
+                file_hash=doc.file_hash,
+                file_name=doc.file_name,
+                content=ocr_bytes,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Lỗi lưu PDF sau khi OCR: {exc}") from exc
+
+        if old_type == "gdrive" and old_ref != new_ref:
+            storage.delete_pdf(
+                file_hash="__skip_cache_delete__",
+                storage_type=old_type,
+                storage_ref=old_ref,
+            )
+
+        doc.storage_type = new_type
+        doc.storage_ref = new_ref
+        doc.file_size_bytes = len(ocr_bytes)
+        doc.has_text_layer = True
+        db.commit()
+        db.refresh(doc)
+
+    return DocumentOcrOut(
+        document=PdfDocumentOut.model_validate(doc),
+        ocr_applied=ocr_applied,
     )
 
 
 @app.get("/api/v1/documents/{doc_id}", response_model=DocumentWorkspaceOut)
-def get_document_workspace(doc_id: str, db: Session = Depends(get_db)) -> DocumentWorkspaceOut:
-    doc = db.query(PdfDocument).filter(PdfDocument.id == doc_id).first()
-    if not doc:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài liệu.")
+def get_document_workspace(
+    doc_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DocumentWorkspaceOut:
+    doc = _get_owned_doc(db, doc_id, current_user.id)
 
     doc.last_opened_at = utcnow()
     db.commit()
@@ -219,12 +544,19 @@ def get_document_workspace(doc_id: str, db: Session = Depends(get_db)) -> Docume
         .order_by(ExtractionBatch.created_at.desc())
         .first()
     )
+    ink_strokes = (
+        db.query(PdfInkStroke)
+        .filter(PdfInkStroke.document_id == doc_id)
+        .order_by(PdfInkStroke.page_number.asc(), PdfInkStroke.created_at.asc())
+        .all()
+    )
 
     return DocumentWorkspaceOut(
         document=PdfDocumentOut.model_validate(doc),
         annotations=[AnnotationOut.model_validate(a) for a in annotations],
         drafts=[FlashcardDraftOut.model_validate(d) for d in drafts],
         latest_batch=latest_batch,
+        ink_strokes=[InkStrokeOut.model_validate(s) for s in ink_strokes],
     )
 
 
@@ -233,10 +565,9 @@ def update_document(
     doc_id: str,
     payload: DocumentUpdateIn,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ) -> PdfDocumentOut:
-    doc = db.query(PdfDocument).filter(PdfDocument.id == doc_id).first()
-    if not doc:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài liệu.")
+    doc = _get_owned_doc(db, doc_id, current_user.id)
 
     data = payload.model_dump(exclude_unset=True)
     for k, v in data.items():
@@ -247,10 +578,12 @@ def update_document(
 
 
 @app.get("/api/v1/documents/{doc_id}/file")
-def download_document_pdf(doc_id: str, db: Session = Depends(get_db)) -> Response:
-    doc = db.query(PdfDocument).filter(PdfDocument.id == doc_id).first()
-    if not doc:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài liệu.")
+def download_document_pdf(
+    doc_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> Response:
+    doc = _get_owned_doc(db, doc_id, current_user.id)
 
     storage = _get_storage()
     try:
@@ -272,14 +605,16 @@ def download_document_pdf(doc_id: str, db: Session = Depends(get_db)) -> Respons
 
 
 @app.delete("/api/v1/documents/{doc_id}")
-def delete_document(doc_id: str, db: Session = Depends(get_db)) -> dict[str, bool]:
-    doc = db.query(PdfDocument).filter(PdfDocument.id == doc_id).first()
-    if not doc:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài liệu.")
+def delete_document(
+    doc_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, bool]:
+    doc = _get_owned_doc(db, doc_id, current_user.id)
 
     storage = _get_storage()
     storage.delete_pdf(
-        file_hash=doc.file_hash,
+        file_hash=f"{current_user.id[:8]}_{doc.file_hash}",
         storage_type=doc.storage_type,
         storage_ref=doc.storage_ref,
     )
@@ -296,10 +631,9 @@ def create_annotation(
     doc_id: str,
     payload: AnnotationCreateIn,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ) -> AnnotationOut:
-    doc = db.query(PdfDocument).filter(PdfDocument.id == doc_id).first()
-    if not doc:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài liệu.")
+    _get_owned_doc(db, doc_id, current_user.id)
 
     now = utcnow()
     ann = AnnotationItem(
@@ -326,8 +660,14 @@ def update_annotation(
     ann_id: str,
     payload: AnnotationUpdateIn,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ) -> AnnotationOut:
-    ann = db.query(AnnotationItem).filter(AnnotationItem.id == ann_id).first()
+    ann = (
+        db.query(AnnotationItem)
+        .join(PdfDocument, PdfDocument.id == AnnotationItem.document_id)
+        .filter(AnnotationItem.id == ann_id, PdfDocument.user_id == current_user.id)
+        .first()
+    )
     if not ann:
         raise HTTPException(status_code=404, detail="Không tìm thấy mục đánh dấu.")
 
@@ -341,8 +681,17 @@ def update_annotation(
 
 
 @app.delete("/api/v1/annotations/{ann_id}")
-def delete_annotation(ann_id: str, db: Session = Depends(get_db)) -> dict[str, bool]:
-    ann = db.query(AnnotationItem).filter(AnnotationItem.id == ann_id).first()
+def delete_annotation(
+    ann_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, bool]:
+    ann = (
+        db.query(AnnotationItem)
+        .join(PdfDocument, PdfDocument.id == AnnotationItem.document_id)
+        .filter(AnnotationItem.id == ann_id, PdfDocument.user_id == current_user.id)
+        .first()
+    )
     if not ann:
         raise HTTPException(status_code=404, detail="Không tìm thấy mục đánh dấu.")
 
@@ -356,6 +705,98 @@ def delete_annotation(ann_id: str, db: Session = Depends(get_db)) -> dict[str, b
     return {"deleted": True}
 
 
+# --- Ink Strokes / Drawings / Shapes / Typewriter ---
+
+
+@app.post("/api/v1/documents/{doc_id}/ink-strokes", response_model=InkStrokeOut)
+def create_ink_stroke(
+    doc_id: str,
+    payload: InkStrokeCreateIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> InkStrokeOut:
+    _get_owned_doc(db, doc_id, current_user.id)
+
+    stroke = PdfInkStroke(
+        document_id=doc_id,
+        page_number=payload.page_number,
+        tool=payload.tool,
+        color=payload.color,
+        stroke_width=payload.stroke_width,
+        opacity=payload.opacity,
+        points_json=[p.model_dump() for p in payload.points_json],
+        text_content=payload.text_content,
+        created_at=utcnow(),
+    )
+    db.add(stroke)
+    db.commit()
+    db.refresh(stroke)
+    return InkStrokeOut.model_validate(stroke)
+
+
+@app.patch("/api/v1/ink-strokes/{stroke_id}", response_model=InkStrokeOut)
+def update_ink_stroke(
+    stroke_id: str,
+    payload: InkStrokeUpdateIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> InkStrokeOut:
+    stroke = (
+        db.query(PdfInkStroke)
+        .join(PdfDocument, PdfDocument.id == PdfInkStroke.document_id)
+        .filter(PdfInkStroke.id == stroke_id, PdfDocument.user_id == current_user.id)
+        .first()
+    )
+    if not stroke:
+        raise HTTPException(status_code=404, detail="Không tìm thấy nét vẽ.")
+
+    data = payload.model_dump(exclude_unset=True)
+    if "points_json" in data and data["points_json"] is not None:
+        data["points_json"] = [p.model_dump() if hasattr(p, "model_dump") else p for p in data["points_json"]]
+    for k, v in data.items():
+        setattr(stroke, k, v)
+    db.commit()
+    db.refresh(stroke)
+    return InkStrokeOut.model_validate(stroke)
+
+
+@app.delete("/api/v1/ink-strokes/{stroke_id}")
+def delete_ink_stroke(
+    stroke_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, bool]:
+    stroke = (
+        db.query(PdfInkStroke)
+        .join(PdfDocument, PdfDocument.id == PdfInkStroke.document_id)
+        .filter(PdfInkStroke.id == stroke_id, PdfDocument.user_id == current_user.id)
+        .first()
+    )
+    if not stroke:
+        raise HTTPException(status_code=404, detail="Không tìm thấy nét vẽ.")
+
+    db.delete(stroke)
+    db.commit()
+    return {"deleted": True}
+
+
+@app.delete("/api/v1/documents/{doc_id}/pages/{page_number}/ink-strokes")
+def clear_page_ink_strokes(
+    doc_id: str,
+    page_number: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, int]:
+    _get_owned_doc(db, doc_id, current_user.id)
+    deleted_count = (
+        db.query(PdfInkStroke)
+        .filter(PdfInkStroke.document_id == doc_id, PdfInkStroke.page_number == page_number)
+        .delete(synchronize_session=False)
+    )
+    db.commit()
+    return {"deleted_count": int(deleted_count)}
+
+
 # --- AI Extraction + Persistence ---
 
 
@@ -363,12 +804,16 @@ def delete_annotation(ann_id: str, db: Session = Depends(get_db)) -> dict[str, b
 async def extract_flagged(
     payload: ExtractionRequest,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ) -> ExtractionResponse:
+    doc = None
+    if payload.document_id:
+        doc = _get_owned_doc(db, payload.document_id, current_user.id)
+
     result = await extract_flagged_items(payload, settings)
 
-    if payload.document_id:
-        doc = db.query(PdfDocument).filter(PdfDocument.id == payload.document_id).first()
-        if doc:
+    if doc is not None:
+        if True:
             now = utcnow()
             batch = ExtractionBatch(
                 id=result.batch_id,
@@ -456,10 +901,9 @@ def create_manual_flashcard(
     doc_id: str,
     payload: ManualFlashcardCreateIn,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ) -> FlashcardDraftOut:
-    doc = db.query(PdfDocument).filter(PdfDocument.id == doc_id).first()
-    if not doc:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài liệu.")
+    _get_owned_doc(db, doc_id, current_user.id)
 
     max_order = (
         db.query(func.max(FlashcardDraft.sort_order))
@@ -496,10 +940,9 @@ def update_flashcard(
     draft_id: str,
     payload: FlashcardUpdateIn,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ) -> FlashcardDraftOut:
-    draft = db.query(FlashcardDraft).filter(FlashcardDraft.id == draft_id).first()
-    if not draft:
-        raise HTTPException(status_code=404, detail="Không tìm thấy thẻ.")
+    draft = _get_owned_draft(db, draft_id, current_user.id)
 
     data = payload.model_dump(exclude_unset=True)
     for k, v in data.items():
@@ -515,7 +958,9 @@ def toggle_all_flashcards(
     doc_id: str,
     payload: SelectAllFlashcardsIn,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ) -> dict[str, bool]:
+    _get_owned_doc(db, doc_id, current_user.id)
     db.query(FlashcardDraft).filter(
         FlashcardDraft.document_id == doc_id,
         FlashcardDraft.review_status != "superseded",
@@ -531,10 +976,12 @@ def toggle_all_flashcards(
 
 
 @app.delete("/api/v1/flashcards/{draft_id}")
-def delete_flashcard(draft_id: str, db: Session = Depends(get_db)) -> dict[str, bool]:
-    draft = db.query(FlashcardDraft).filter(FlashcardDraft.id == draft_id).first()
-    if not draft:
-        raise HTTPException(status_code=404, detail="Không tìm thấy thẻ.")
+def delete_flashcard(
+    draft_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, bool]:
+    draft = _get_owned_draft(db, draft_id, current_user.id)
     db.delete(draft)
     db.commit()
     return {"deleted": True}
@@ -544,8 +991,16 @@ def delete_flashcard(draft_id: str, db: Session = Depends(get_db)) -> dict[str, 
 
 
 @app.get("/api/v1/presets", response_model=list[ExportPresetOut])
-def list_presets(db: Session = Depends(get_db)) -> list[ExportPresetOut]:
-    presets = db.query(ExportPreset).order_by(ExportPreset.is_default.desc(), ExportPreset.name.asc()).all()
+def list_presets(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[ExportPresetOut]:
+    presets = (
+        db.query(ExportPreset)
+        .filter(or_(ExportPreset.user_id.is_(None), ExportPreset.user_id == current_user.id))
+        .order_by(ExportPreset.is_default.desc(), ExportPreset.name.asc())
+        .all()
+    )
     return [ExportPresetOut.model_validate(p) for p in presets]
 
 
@@ -553,8 +1008,9 @@ def list_presets(db: Session = Depends(get_db)) -> list[ExportPresetOut]:
 def create_preset(
     payload: ExportPresetCreateIn,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ) -> ExportPresetOut:
-    preset = ExportPreset(**payload.model_dump(), updated_at=utcnow())
+    preset = ExportPreset(user_id=current_user.id, **payload.model_dump(), updated_at=utcnow())
     db.add(preset)
     db.commit()
     db.refresh(preset)
@@ -566,10 +1022,23 @@ def update_preset(
     preset_id: str,
     payload: ExportPresetUpdateIn,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ) -> ExportPresetOut:
-    preset = db.query(ExportPreset).filter(ExportPreset.id == preset_id).first()
+    preset = (
+        db.query(ExportPreset)
+        .filter(
+            ExportPreset.id == preset_id,
+            or_(ExportPreset.user_id.is_(None), ExportPreset.user_id == current_user.id),
+        )
+        .first()
+    )
     if not preset:
         raise HTTPException(status_code=404, detail="Không tìm thấy preset.")
+    if preset.user_id is None:
+        raise HTTPException(
+            status_code=403,
+            detail="Preset hệ thống không thể sửa trực tiếp — hãy lưu thành preset riêng.",
+        )
     for k, v in payload.model_dump(exclude_unset=True).items():
         setattr(preset, k, v)
     preset.updated_at = utcnow()
@@ -579,9 +1048,836 @@ def update_preset(
 
 
 @app.post("/api/v1/exports")
-def export_flashcards(payload: ExportRequest) -> Response:
+def export_flashcards(
+    payload: ExportRequest,
+    _current_user: User = Depends(get_current_user),
+) -> Response:
     content, media_type, disposition, conflicts = compile_export(payload)
     headers = {"Content-Disposition": disposition}
     if conflicts:
         headers["X-Delimiter-Conflicts"] = ",".join(str(i) for i in conflicts)
     return Response(content=content, media_type=media_type, headers=headers)
+
+
+# --- Flashcard Study & Spaced Repetition (Phase 1) ---
+
+
+def _build_study_deck(
+    db: Session,
+    user_id: str,
+    doc_id: str | None,
+    filter_mode: str,
+) -> DocumentStudyDeckOut:
+    query = (
+        db.query(FlashcardDraft, CardStudyProgress, AnnotationItem.context_text)
+        .join(PdfDocument, PdfDocument.id == FlashcardDraft.document_id)
+        .outerjoin(CardStudyProgress, CardStudyProgress.card_id == FlashcardDraft.id)
+        .outerjoin(AnnotationItem, AnnotationItem.id == FlashcardDraft.annotation_id)
+        .filter(
+            PdfDocument.user_id == user_id,
+            FlashcardDraft.review_status != "superseded",
+        )
+    )
+    if doc_id is not None:
+        query = query.filter(FlashcardDraft.document_id == doc_id)
+
+    rows = query.order_by(FlashcardDraft.sort_order.asc(), FlashcardDraft.created_at.desc()).all()
+
+    now = utcnow()
+    all_cards: list[StudyCardOut] = []
+    due_count = 0
+    new_count = 0
+    learning_count = 0
+    mastered_count = 0
+
+    for draft, prog, ctx_text in rows:
+        mastery = prog.mastery_level if prog else "new"
+        next_rev = prog.next_review_at if prog else None
+        is_due = (next_rev is None) or (next_rev <= now)
+
+        if is_due:
+            due_count += 1
+        if mastery == "new":
+            new_count += 1
+        elif mastery == "learning":
+            learning_count += 1
+        else:
+            mastered_count += 1
+
+        all_cards.append(
+            StudyCardOut(
+                id=draft.id,
+                document_id=draft.document_id,
+                term=draft.term,
+                definition=draft.definition,
+                page_number=draft.page_number,
+                source_type=draft.source_type,
+                context_text=ctx_text,
+                mastery_level=mastery,
+                ease_factor=prog.ease_factor if prog else 2.5,
+                interval_days=prog.interval_days if prog else 0,
+                repetitions=prog.repetitions if prog else 0,
+                lapses=prog.lapses if prog else 0,
+                last_reviewed_at=prog.last_reviewed_at if prog else None,
+                next_review_at=next_rev,
+                is_due=is_due,
+            )
+        )
+
+    if filter_mode == "due":
+        filtered = [c for c in all_cards if c.is_due]
+    elif filter_mode == "learning":
+        filtered = [c for c in all_cards if c.mastery_level != "mastered"]
+    elif filter_mode == "mastered":
+        filtered = [c for c in all_cards if c.mastery_level == "mastered"]
+    else:
+        filtered = all_cards
+
+    return DocumentStudyDeckOut(
+        document_id=doc_id or "all",
+        summary=StudySummaryOut(
+            total=len(all_cards),
+            due=due_count,
+            new_count=new_count,
+            learning=learning_count,
+            mastered=mastered_count,
+        ),
+        cards=filtered,
+    )
+
+
+@app.get("/api/v1/study/overview", response_model=StudyOverviewOut)
+def get_study_overview(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> StudyOverviewOut:
+    now = utcnow()
+    active_drafts = (
+        db.query(FlashcardDraft)
+        .join(PdfDocument, PdfDocument.id == FlashcardDraft.document_id)
+        .filter(
+            PdfDocument.user_id == current_user.id,
+            FlashcardDraft.review_status != "superseded",
+        )
+        .all()
+    )
+    active_card_ids: set[str] = {d.id for d in active_drafts}
+    progress_rows = (
+        db.query(CardStudyProgress).filter(CardStudyProgress.card_id.in_(active_card_ids)).all()
+        if active_card_ids
+        else []
+    )
+    progress_by_card = {p.card_id: p for p in progress_rows}
+
+    drafts_by_doc: dict[str, list[FlashcardDraft]] = {}
+    for d in active_drafts:
+        drafts_by_doc.setdefault(d.document_id, []).append(d)
+
+    all_stats = compute_deck_progress([progress_by_card.get(d.id) for d in active_drafts], now=now)
+
+    # 1. Folders & Vocab Files (batched, user-scoped)
+    folders = (
+        db.query(VocabFolder)
+        .filter(VocabFolder.user_id == current_user.id)
+        .order_by(VocabFolder.updated_at.desc())
+        .all()
+    )
+    folder_ids = [f.id for f in folders]
+    vocab_files = (
+        db.query(VocabFile)
+        .filter(VocabFile.folder_id.in_(folder_ids))
+        .order_by(VocabFile.updated_at.desc())
+        .all()
+        if folder_ids
+        else []
+    )
+    vf_ids = [vf.id for vf in vocab_files]
+    file_links = (
+        db.query(VocabFileCard).filter(VocabFileCard.vocab_file_id.in_(vf_ids)).all()
+        if vf_ids
+        else []
+    )
+
+    cards_by_file: dict[str, list[str]] = {}
+    for link in file_links:
+        if link.card_id in active_card_ids:
+            cards_by_file.setdefault(link.vocab_file_id, []).append(link.card_id)
+
+    files_by_folder: dict[str, list[VocabFile]] = {}
+    for vf in vocab_files:
+        files_by_folder.setdefault(vf.folder_id, []).append(vf)
+
+    folders_out: list[VocabFolderWithProgressOut] = []
+    recent_candidates: list[tuple[object, StudyDeckProgressOut]] = []
+
+    for folder in folders:
+        folder_files_out: list[VocabFileProgressOut] = []
+        for vf in files_by_folder.get(folder.id, []):
+            cids = cards_by_file.get(vf.id, [])
+            stats = compute_deck_progress([progress_by_card.get(cid) for cid in cids], now=now)
+            folder_files_out.append(
+                VocabFileProgressOut(
+                    id=vf.id,
+                    folder_id=vf.folder_id,
+                    document_id=vf.document_id,
+                    name=vf.name,
+                    drive_file_id=vf.drive_file_id,
+                    last_synced_at=vf.last_synced_at,
+                    last_opened_at=vf.last_opened_at,
+                    created_at=vf.created_at,
+                    updated_at=vf.updated_at,
+                    card_count=stats["total"],
+                    mastered_count=stats["mastered"],
+                    learning_count=stats["learning"],
+                    new_count=stats["new_count"],
+                    due_count=stats["due"],
+                    progress_pct=stats["progress_pct"],
+                )
+            )
+            if vf.last_opened_at is not None:
+                last_act = vf.last_opened_at
+                if stats["last_reviewed_at"] and stats["last_reviewed_at"] > last_act:
+                    last_act = stats["last_reviewed_at"]
+                recent_candidates.append(
+                    (
+                        last_act,
+                        StudyDeckProgressOut(
+                            kind="vocab_file",
+                            id=vf.id,
+                            title=vf.name,
+                            subtitle=f"Thư mục: {folder.name}",
+                            total_cards=stats["total"],
+                            mastered_count=stats["mastered"],
+                            learning_count=stats["learning"],
+                            new_count=stats["new_count"],
+                            due_count=stats["due"],
+                            progress_pct=stats["progress_pct"],
+                            last_opened_at=last_act,
+                            drive_synced=bool(vf.drive_file_id),
+                            folder_id=folder.id,
+                            folder_name=folder.name,
+                        ),
+                    )
+                )
+        folders_out.append(
+            VocabFolderWithProgressOut(
+                id=folder.id,
+                name=folder.name,
+                description=folder.description,
+                drive_folder_id=folder.drive_folder_id,
+                created_at=folder.created_at,
+                updated_at=folder.updated_at,
+                files=folder_files_out,
+            )
+        )
+
+    # 2. PDF / Document decks
+    docs = (
+        db.query(PdfDocument)
+        .filter(PdfDocument.user_id == current_user.id)
+        .order_by(PdfDocument.last_opened_at.desc())
+        .all()
+    )
+    pdf_decks_out: list[StudyDeckProgressOut] = []
+    for doc in docs:
+        doc_drafts = drafts_by_doc.get(doc.id, [])
+        stats = compute_deck_progress([progress_by_card.get(d.id) for d in doc_drafts], now=now)
+        is_manual = doc.file_hash == "manual-deck-default" or doc.storage_ref == "manual"
+        last_act = doc.last_opened_at
+        if stats["last_reviewed_at"] and (last_act is None or stats["last_reviewed_at"] > last_act):
+            last_act = stats["last_reviewed_at"]
+        deck_item = StudyDeckProgressOut(
+            kind="doc",
+            id=doc.id,
+            title=doc.title,
+            subtitle="Bộ thẻ tự tạo" if is_manual else "Tài liệu PDF",
+            total_cards=stats["total"],
+            mastered_count=stats["mastered"],
+            learning_count=stats["learning"],
+            new_count=stats["new_count"],
+            due_count=stats["due"],
+            progress_pct=stats["progress_pct"],
+            last_opened_at=last_act,
+            drive_synced=doc.storage_type == "gdrive",
+        )
+        pdf_decks_out.append(deck_item)
+        if stats["total"] > 0 and last_act is not None:
+            recent_candidates.append((last_act, deck_item))
+
+    recent_candidates.sort(key=lambda pair: pair[0], reverse=True)
+    recent_decks = [item for _, item in recent_candidates[:4]]
+
+    return StudyOverviewOut(
+        recent_decks=recent_decks,
+        folders=folders_out,
+        pdf_decks=pdf_decks_out,
+        total_cards=all_stats["total"],
+        total_mastered=all_stats["mastered"],
+        total_due=all_stats["due"],
+    )
+
+
+@app.get("/api/v1/study/cards", response_model=DocumentStudyDeckOut)
+def get_all_study_cards(
+    filter: str = "all",
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DocumentStudyDeckOut:
+    return _build_study_deck(db, current_user.id, None, filter)
+
+
+@app.post("/api/v1/study/cards", response_model=FlashcardDraftOut)
+def create_study_card(
+    payload: StudyCardCreateIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> FlashcardDraftOut:
+    target_doc: PdfDocument | None = None
+    if payload.document_id and payload.document_id not in ("all", "manual"):
+        target_doc = _get_owned_doc(db, payload.document_id, current_user.id)
+
+    if target_doc is None:
+        target_doc = _get_or_create_manual_deck_doc(db, current_user.id)
+
+    max_order = (
+        db.query(func.max(FlashcardDraft.sort_order))
+        .filter(
+            FlashcardDraft.document_id == target_doc.id,
+            FlashcardDraft.review_status != "superseded",
+        )
+        .scalar()
+        or 0
+    )
+    now = utcnow()
+    draft = FlashcardDraft(
+        document_id=target_doc.id,
+        batch_id=None,
+        annotation_id=None,
+        term=payload.term.strip(),
+        definition=payload.definition.strip(),
+        page_number=payload.page_number,
+        source_type="manual",
+        is_selected=True,
+        review_status="edited",
+        sort_order=max_order + 1,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(draft)
+    target_doc.last_opened_at = now
+    db.commit()
+    db.refresh(draft)
+    return FlashcardDraftOut.model_validate(draft)
+
+
+@app.get("/api/v1/documents/{doc_id}/study-cards", response_model=DocumentStudyDeckOut)
+def get_study_cards(
+    doc_id: str,
+    filter: str = "all",
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DocumentStudyDeckOut:
+    doc = _get_owned_doc(db, doc_id, current_user.id)
+    doc.last_opened_at = utcnow()
+    db.commit()
+    return _build_study_deck(db, current_user.id, doc_id, filter)
+
+
+@app.post("/api/v1/study/cards/{card_id}/review", response_model=CardStudyProgressOut)
+def review_study_card(
+    card_id: str,
+    payload: CardReviewIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> CardStudyProgressOut:
+    _get_owned_draft(db, card_id, current_user.id)
+
+    prog = db.query(CardStudyProgress).filter(CardStudyProgress.card_id == card_id).first()
+    if not prog:
+        prog = CardStudyProgress(card_id=card_id)
+        db.add(prog)
+
+    apply_sm2_review(prog, payload.rating)
+    db.commit()
+    db.refresh(prog)
+    return CardStudyProgressOut.model_validate(prog)
+
+
+@app.post("/api/v1/study/sessions", response_model=StudySessionOut)
+def create_study_session(
+    payload: StudySessionCreateIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> StudySessionOut:
+    if payload.document_id:
+        _get_owned_doc(db, payload.document_id, current_user.id)
+    now = utcnow()
+    session = StudySession(
+        user_id=current_user.id,
+        document_id=payload.document_id,
+        mode=payload.mode,
+        total_cards=payload.total_cards,
+        known_count=payload.known_count,
+        started_at=now,
+        completed_at=now,
+    )
+    db.add(session)
+    db.commit()
+    db.refresh(session)
+    return StudySessionOut.model_validate(session)
+
+
+@app.get("/api/v1/study/pronounce", response_model=PronunciationOut)
+async def pronounce_term(term: str) -> PronunciationOut:
+    if not term.strip():
+        raise HTTPException(status_code=400, detail="Thiếu từ cần phát âm.")
+    data = await lookup_pronunciation(term)
+    return PronunciationOut(**data)
+
+
+# --- Vocab Folders & Files (MySQL + Google Drive JSON Sync) ---
+
+
+def _build_vocab_file_out(db: Session, vf: VocabFile) -> VocabFileOut:
+    cnt = db.query(func.count(VocabFileCard.card_id)).filter(VocabFileCard.vocab_file_id == vf.id).scalar() or 0
+    base = VocabFileOut.model_validate(vf).model_dump()
+    base["card_count"] = cnt
+    return VocabFileOut(**base)
+
+
+def _sync_vocab_file_to_storage(db: Session, vf: VocabFile) -> str | None:
+    """Serialize all cards of a VocabFile and sync JSON to Google Drive (and local cache)."""
+    folder = db.query(VocabFolder).filter(VocabFolder.id == vf.folder_id).first()
+    storage = _get_storage()
+    warning: str | None = None
+
+    if folder and not folder.drive_folder_id and settings.resolved_storage_mode == "gdrive":
+        try:
+            folder.drive_folder_id = storage.create_drive_folder(folder.name)
+            db.flush()
+        except Exception as exc:
+            warning = f"Chưa tạo được thư mục trên Google Drive: {exc}"
+
+    rows = (
+        db.query(FlashcardDraft, CardStudyProgress)
+        .join(VocabFileCard, VocabFileCard.card_id == FlashcardDraft.id)
+        .outerjoin(CardStudyProgress, CardStudyProgress.card_id == FlashcardDraft.id)
+        .filter(VocabFileCard.vocab_file_id == vf.id)
+        .order_by(VocabFileCard.sort_order.asc())
+        .all()
+    )
+    now = utcnow()
+    payload: dict[str, object] = {
+        "vocab_file_id": vf.id,
+        "folder_name": folder.name if folder else "",
+        "file_name": vf.name,
+        "updated_at": now.isoformat(),
+        "cards": [
+            {
+                "id": card.id,
+                "term": card.term,
+                "definition": card.definition,
+                "source_type": card.source_type,
+                "page_number": card.page_number,
+                "mastery_level": prog.mastery_level if prog else "new",
+            }
+            for card, prog in rows
+        ],
+    }
+
+    drive_id, sync_warn = storage.sync_vocab_file_json(
+        vocab_file_id=vf.id,
+        file_name=vf.name,
+        payload=payload,
+        parent_drive_folder_id=folder.drive_folder_id if folder else None,
+        existing_drive_file_id=vf.drive_file_id,
+    )
+    if drive_id:
+        vf.drive_file_id = drive_id
+        vf.last_synced_at = now
+    vf.updated_at = now
+    db.commit()
+    db.refresh(vf)
+    return sync_warn or warning
+
+
+@app.get("/api/v1/vocab/folders", response_model=list[VocabFolderOut])
+def list_vocab_folders(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[VocabFolderOut]:
+    folders = (
+        db.query(VocabFolder)
+        .filter(VocabFolder.user_id == current_user.id)
+        .order_by(VocabFolder.created_at.desc())
+        .all()
+    )
+    if not folders:
+        return []
+    vf_ids = [vf.id for f in folders for vf in f.files]
+
+    counts = dict(
+        db.query(VocabFileCard.vocab_file_id, func.count(VocabFileCard.card_id))
+        .filter(VocabFileCard.vocab_file_id.in_(vf_ids))
+        .group_by(VocabFileCard.vocab_file_id)
+        .all()
+    ) if vf_ids else {}
+    result: list[VocabFolderOut] = []
+    for f in folders:
+        files_out = []
+        for vf in sorted(f.files, key=lambda item: item.updated_at, reverse=True):
+            base_f = VocabFileOut.model_validate(vf).model_dump()
+            base_f["card_count"] = counts.get(vf.id, 0)
+            files_out.append(VocabFileOut(**base_f))
+        result.append(
+            VocabFolderOut(
+                id=f.id,
+                name=f.name,
+                description=f.description,
+                drive_folder_id=f.drive_folder_id,
+                created_at=f.created_at,
+                updated_at=f.updated_at,
+                files=files_out,
+            )
+        )
+    return result
+
+
+@app.post("/api/v1/vocab/folders", response_model=VocabFolderOut)
+def create_vocab_folder(
+    payload: VocabFolderCreateIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> VocabFolderOut:
+    now = utcnow()
+    drive_folder_id: str | None = None
+    drive_warning: str | None = None
+
+    storage = _get_storage()
+    if settings.resolved_storage_mode == "gdrive" and settings.has_gdrive_credentials:
+        try:
+            drive_folder_id = storage.create_drive_folder(payload.name.strip())
+        except Exception as exc:
+            drive_warning = f"Đã tạo thư mục trong MySQL nhưng chưa tạo được trên Google Drive: {exc}"
+
+    folder = VocabFolder(
+        user_id=current_user.id,
+        name=payload.name.strip(),
+        description=(payload.description or "").strip() or None,
+        drive_folder_id=drive_folder_id,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(folder)
+    db.commit()
+    db.refresh(folder)
+    return VocabFolderOut(
+        id=folder.id,
+        name=folder.name,
+        description=folder.description,
+        drive_folder_id=folder.drive_folder_id,
+        created_at=folder.created_at,
+        updated_at=folder.updated_at,
+        files=[],
+        drive_warning=drive_warning,
+    )
+
+
+@app.delete("/api/v1/vocab/folders/{folder_id}")
+def delete_vocab_folder(
+    folder_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, bool]:
+    folder = _get_owned_folder(db, folder_id, current_user.id)
+
+    storage = _get_storage()
+    for vf in folder.files:
+        storage.delete_vocab_file_storage(vf.id, vf.drive_file_id)
+    storage.delete_drive_folder(folder.drive_folder_id)
+
+    db.delete(folder)
+    db.commit()
+    return {"deleted": True}
+
+
+@app.post("/api/v1/vocab/folders/{folder_id}/files", response_model=VocabFileActionOut)
+def create_vocab_file(
+    folder_id: str,
+    payload: VocabFileCreateIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> VocabFileActionOut:
+    _get_owned_folder(db, folder_id, current_user.id)
+    if payload.document_id:
+        _get_owned_doc(db, payload.document_id, current_user.id)
+
+    now = utcnow()
+    vf = VocabFile(
+        folder_id=folder_id,
+        document_id=payload.document_id or None,
+        name=payload.name.strip(),
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(vf)
+    db.flush()
+
+    imported_count = 0
+    if payload.document_id:
+        drafts = (
+            db.query(FlashcardDraft)
+            .filter(
+                FlashcardDraft.document_id == payload.document_id,
+                FlashcardDraft.review_status != "superseded",
+            )
+            .order_by(FlashcardDraft.sort_order.asc())
+            .all()
+        )
+        for idx, d in enumerate(drafts, start=1):
+            db.add(VocabFileCard(vocab_file_id=vf.id, card_id=d.id, sort_order=idx, added_at=now))
+            imported_count += 1
+
+    db.commit()
+    db.refresh(vf)
+    drive_warning = _sync_vocab_file_to_storage(db, vf)
+    return VocabFileActionOut(
+        file=_build_vocab_file_out(db, vf),
+        drive_warning=drive_warning,
+        imported_count=imported_count,
+    )
+
+
+@app.delete("/api/v1/vocab/files/{file_id}")
+def delete_vocab_file(
+    file_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, bool]:
+    vf = _get_owned_vocab_file(db, file_id, current_user.id)
+
+    storage = _get_storage()
+    storage.delete_vocab_file_storage(vf.id, vf.drive_file_id)
+    db.delete(vf)
+    db.commit()
+    return {"deleted": True}
+
+
+@app.get("/api/v1/vocab/files/{file_id}/study-cards", response_model=DocumentStudyDeckOut)
+def get_vocab_file_study_cards(
+    file_id: str,
+    filter: str = "all",
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DocumentStudyDeckOut:
+    vf = _get_owned_vocab_file(db, file_id, current_user.id)
+    vf.last_opened_at = utcnow()
+    db.commit()
+
+    rows = (
+        db.query(FlashcardDraft, CardStudyProgress, AnnotationItem.context_text)
+        .join(VocabFileCard, VocabFileCard.card_id == FlashcardDraft.id)
+        .outerjoin(CardStudyProgress, CardStudyProgress.card_id == FlashcardDraft.id)
+        .outerjoin(AnnotationItem, AnnotationItem.id == FlashcardDraft.annotation_id)
+        .filter(
+            VocabFileCard.vocab_file_id == file_id,
+            FlashcardDraft.review_status != "superseded",
+        )
+        .order_by(VocabFileCard.sort_order.asc())
+        .all()
+    )
+
+    now = utcnow()
+    all_cards: list[StudyCardOut] = []
+    due_count = new_count = learning_count = mastered_count = 0
+
+    for draft, prog, ctx_text in rows:
+        mastery = prog.mastery_level if prog else "new"
+        next_rev = prog.next_review_at if prog else None
+        is_due = (next_rev is None) or (next_rev <= now)
+        if is_due:
+            due_count += 1
+        if mastery == "new":
+            new_count += 1
+        elif mastery == "learning":
+            learning_count += 1
+        else:
+            mastered_count += 1
+
+        all_cards.append(
+            StudyCardOut(
+                id=draft.id,
+                document_id=draft.document_id,
+                term=draft.term,
+                definition=draft.definition,
+                page_number=draft.page_number,
+                source_type=draft.source_type,
+                context_text=ctx_text,
+                mastery_level=mastery,
+                ease_factor=prog.ease_factor if prog else 2.5,
+                interval_days=prog.interval_days if prog else 0,
+                repetitions=prog.repetitions if prog else 0,
+                lapses=prog.lapses if prog else 0,
+                last_reviewed_at=prog.last_reviewed_at if prog else None,
+                next_review_at=next_rev,
+                is_due=is_due,
+            )
+        )
+
+    if filter == "due":
+        filtered = [c for c in all_cards if c.is_due]
+    elif filter == "learning":
+        filtered = [c for c in all_cards if c.mastery_level != "mastered"]
+    elif filter == "mastered":
+        filtered = [c for c in all_cards if c.mastery_level == "mastered"]
+    else:
+        filtered = all_cards
+
+    return DocumentStudyDeckOut(
+        document_id=file_id,
+        summary=StudySummaryOut(
+            total=len(all_cards),
+            due=due_count,
+            new_count=new_count,
+            learning=learning_count,
+            mastered=mastered_count,
+        ),
+        cards=filtered,
+    )
+
+
+@app.post("/api/v1/vocab/files/{file_id}/cards", response_model=VocabFileCardCreateOut)
+def add_card_to_vocab_file(
+    file_id: str,
+    payload: VocabFileCardCreateIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> VocabFileCardCreateOut:
+    vf = _get_owned_vocab_file(db, file_id, current_user.id)
+
+    target_doc_id = vf.document_id or _get_or_create_manual_deck_doc(db, current_user.id).id
+    max_doc_order = (
+        db.query(func.max(FlashcardDraft.sort_order))
+        .filter(FlashcardDraft.document_id == target_doc_id)
+        .scalar()
+        or 0
+    )
+    max_file_order = (
+        db.query(func.max(VocabFileCard.sort_order))
+        .filter(VocabFileCard.vocab_file_id == file_id)
+        .scalar()
+        or 0
+    )
+
+    now = utcnow()
+    draft = FlashcardDraft(
+        document_id=target_doc_id,
+        batch_id=None,
+        annotation_id=None,
+        term=payload.term.strip(),
+        definition=payload.definition.strip(),
+        page_number=payload.page_number,
+        source_type="manual",
+        is_selected=True,
+        review_status="edited",
+        sort_order=max_doc_order + 1,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(draft)
+    db.flush()
+    db.add(VocabFileCard(vocab_file_id=file_id, card_id=draft.id, sort_order=max_file_order + 1, added_at=now))
+    db.commit()
+    db.refresh(draft)
+
+    drive_warning = _sync_vocab_file_to_storage(db, vf)
+    return VocabFileCardCreateOut(
+        card=FlashcardDraftOut.model_validate(draft),
+        drive_file_id=vf.drive_file_id,
+        drive_warning=drive_warning,
+    )
+
+
+@app.post("/api/v1/vocab/files/{file_id}/import-pdf/{doc_id}", response_model=VocabFileActionOut)
+def import_pdf_cards_to_vocab_file(
+    file_id: str,
+    doc_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> VocabFileActionOut:
+    vf = _get_owned_vocab_file(db, file_id, current_user.id)
+    _get_owned_doc(db, doc_id, current_user.id)
+
+    existing_ids = {
+        row[0]
+        for row in db.query(VocabFileCard.card_id)
+        .filter(VocabFileCard.vocab_file_id == file_id)
+        .all()
+    }
+    max_order = (
+        db.query(func.max(VocabFileCard.sort_order))
+        .filter(VocabFileCard.vocab_file_id == file_id)
+        .scalar()
+        or 0
+    )
+    drafts = (
+        db.query(FlashcardDraft)
+        .filter(
+            FlashcardDraft.document_id == doc_id,
+            FlashcardDraft.review_status != "superseded",
+        )
+        .order_by(FlashcardDraft.sort_order.asc())
+        .all()
+    )
+    now = utcnow()
+    imported = 0
+    for d in drafts:
+        if d.id in existing_ids:
+            continue
+        max_order += 1
+        db.add(VocabFileCard(vocab_file_id=file_id, card_id=d.id, sort_order=max_order, added_at=now))
+        imported += 1
+
+    db.commit()
+    drive_warning = _sync_vocab_file_to_storage(db, vf)
+    return VocabFileActionOut(
+        file=_build_vocab_file_out(db, vf),
+        drive_warning=drive_warning,
+        imported_count=imported,
+    )
+
+
+@app.delete("/api/v1/vocab/files/{file_id}/cards/{card_id}")
+def remove_card_from_vocab_file(
+    file_id: str,
+    card_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, object]:
+    vf = _get_owned_vocab_file(db, file_id, current_user.id)
+
+    link = (
+        db.query(VocabFileCard)
+        .filter(VocabFileCard.vocab_file_id == file_id, VocabFileCard.card_id == card_id)
+        .first()
+    )
+    if link:
+        db.delete(link)
+        db.commit()
+    drive_warning = _sync_vocab_file_to_storage(db, vf)
+    return {"deleted": True, "drive_warning": drive_warning}
+
+
+@app.post("/api/v1/vocab/files/{file_id}/sync-drive", response_model=VocabFileActionOut)
+def sync_vocab_file_drive(
+    file_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> VocabFileActionOut:
+    vf = _get_owned_vocab_file(db, file_id, current_user.id)
+
+    drive_warning = _sync_vocab_file_to_storage(db, vf)
+    return VocabFileActionOut(
+        file=_build_vocab_file_out(db, vf),
+        drive_warning=drive_warning,
+    )
