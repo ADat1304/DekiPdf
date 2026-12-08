@@ -597,10 +597,40 @@ button:disabled {
   .workspace-grid,
   .review-export-grid,
   .study-layout-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .annotation-sidebar,
+  .workspace-grid {
+    position: relative;
+    grid-template-rows: minmax(0, 1fr);
+    overflow: hidden;
+  }
+
+  .workspace-grid .pdf-scroll-container {
+    padding-bottom: 92px;
+  }
+
+  .annotation-sidebar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: min(62%, 480px);
+    z-index: 30;
+    border-left: none;
+    border-top: 1px solid var(--border);
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.36);
+    transform: translateY(105%);
+    pointer-events: none;
+    transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .annotation-sidebar.is-mobile-open {
+    transform: translateY(0);
+    pointer-events: auto;
+  }
+
   .export-sidebar {
     border-left: none;
     border-top: 1px solid var(--border);
@@ -611,4 +641,3 @@ button:disabled {
     border-bottom: 1px solid var(--border);
   }
 }
-

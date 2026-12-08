@@ -5,7 +5,6 @@ import {
   BookOpen,
   CheckCircle2,
   Eye,
-  Play,
   RotateCcw,
   Volume2,
 } from 'lucide-react';
@@ -48,7 +47,6 @@ interface FlashcardStageProps {
   onPrev: () => void;
   onNext: () => void;
   onRestartRound: () => void;
-  onEnterLearnMode: () => void;
   onExitLearnMode: () => void;
   onJumpToPdfPage: (docId: string, pageNumber: number) => void;
 }
@@ -79,7 +77,6 @@ export const FlashcardStage: React.FC<FlashcardStageProps> = ({
   onPrev,
   onNext,
   onRestartRound,
-  onEnterLearnMode,
   onExitLearnMode,
   onJumpToPdfPage,
 }) => {
@@ -361,39 +358,27 @@ export const FlashcardStage: React.FC<FlashcardStageProps> = ({
             </div>
           </>
         ) : (
-          <>
-            <div className="study-nav-row">
-              <button
-                type="button"
-                className="btn-secondary-sm"
-                disabled={currentIndex === 0}
-                onClick={onPrev}
-              >
-                <ArrowLeft size={15} /> Thẻ trước
-              </button>
-              <button type="button" className="btn-secondary-sm" onClick={onToggleFlip}>
-                {isFlipped ? 'Lật mặt trước (Space)' : 'Lật xem đáp án (Space)'}
-              </button>
-              <button
-                type="button"
-                className="btn-secondary-sm"
-                disabled={currentIndex + 1 >= deck.length}
-                onClick={onNext}
-              >
-                Thẻ sau <ArrowRight size={15} />
-              </button>
-            </div>
-            <div className="study-enter-learn-cta-wrap">
-              <button
-                type="button"
-                className="btn-primary-sm study-enter-learn-cta"
-                disabled={deck.length === 0}
-                onClick={onEnterLearnMode}
-              >
-                <Play size={15} /> Vào học ({deck.length} thẻ)
-              </button>
-            </div>
-          </>
+          <div className="study-nav-row">
+            <button
+              type="button"
+              className="btn-secondary-sm"
+              disabled={currentIndex === 0}
+              onClick={onPrev}
+            >
+              <ArrowLeft size={15} /> Thẻ trước
+            </button>
+            <button type="button" className="btn-secondary-sm" onClick={onToggleFlip}>
+              {isFlipped ? 'Lật mặt trước (Space)' : 'Lật xem đáp án (Space)'}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary-sm"
+              disabled={currentIndex + 1 >= deck.length}
+              onClick={onNext}
+            >
+              Thẻ sau <ArrowRight size={15} />
+            </button>
+          </div>
         )}
       </div>
     </div>

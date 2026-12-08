@@ -1,32 +1,10 @@
 {
   "version": 1,
   "targets": [
-    "frontend/index.html",
     "frontend/src/app/AppShell.tsx",
-    "frontend/src/app/providers/PreferencesProvider.tsx",
-    "frontend/src/features/settings/SettingsPage.tsx",
-    "frontend/src/features/auth/AuthPage.tsx",
-    "frontend/src/styles/tokens-and-shell.css",
-    "frontend/src/styles/reader.css",
-    "frontend/src/styles/review-and-primitives.css",
-    "frontend/src/styles/study-core.css",
-    "frontend/src/styles/settings-and-ink.css",
-    "frontend/src/styles/study-home-and-auth.css",
-    "frontend/src/styles/mobile-and-focus-learn.css"
+    "frontend/src/features/reader/components/PdfToolbar.tsx"
   ],
   "items": [
-    {
-      "kind": "file",
-      "value": "frontend/index.html",
-      "file": "frontend/index.html",
-      "line": 1
-    },
-    {
-      "kind": "id",
-      "value": "root",
-      "line": 9,
-      "file": "frontend/index.html"
-    },
     {
       "kind": "file",
       "value": "frontend/src/app/AppShell.tsx",
@@ -36,308 +14,182 @@
     {
       "kind": "link",
       "value": "/library",
-      "line": 64,
+      "line": 66,
       "file": "frontend/src/app/AppShell.tsx"
     },
     {
       "kind": "link",
       "value": "/library",
-      "line": 70,
+      "line": 72,
       "file": "frontend/src/app/AppShell.tsx"
     },
     {
       "kind": "link",
       "value": "/settings",
-      "line": 78,
+      "line": 80,
       "file": "frontend/src/app/AppShell.tsx"
     },
     {
       "kind": "link",
       "value": "/study",
-      "line": 113,
+      "line": 107,
       "file": "frontend/src/app/AppShell.tsx"
     },
     {
       "kind": "link",
       "value": "/study",
-      "line": 218,
+      "line": 229,
       "file": "frontend/src/app/AppShell.tsx"
     },
     {
       "kind": "handler",
-      "value": "onClick handleGoReader",
-      "line": 104,
-      "file": "frontend/src/app/AppShell.tsx"
-    },
-    {
-      "kind": "handler",
-      "value": "onClick navigate",
-      "line": 113,
+      "value": "onChange if",
+      "line": 106,
       "file": "frontend/src/app/AppShell.tsx"
     },
     {
       "kind": "handler",
       "value": "onClick handleGoHome",
-      "line": 129,
+      "line": 139,
       "file": "frontend/src/app/AppShell.tsx"
     },
     {
       "kind": "handler",
       "value": "onChange handleFileChange",
-      "line": 144,
+      "line": 154,
       "file": "frontend/src/app/AppShell.tsx"
     },
     {
       "kind": "handler",
       "value": "onClick fileInputRef.current.click",
-      "line": 149,
-      "file": "frontend/src/app/AppShell.tsx"
-    },
-    {
-      "kind": "handler",
-      "value": "onClick handleToggleSettings",
       "line": 159,
       "file": "frontend/src/app/AppShell.tsx"
     },
     {
       "kind": "handler",
+      "value": "onClick handleToggleSettings",
+      "line": 170,
+      "file": "frontend/src/app/AppShell.tsx"
+    },
+    {
+      "kind": "handler",
       "value": "onClick logout",
-      "line": 176,
+      "line": 187,
       "file": "frontend/src/app/AppShell.tsx"
     },
     {
       "kind": "handler",
       "value": "onClick goBackOrFallback",
-      "line": 191,
+      "line": 202,
       "file": "frontend/src/app/AppShell.tsx"
     },
     {
       "kind": "handler",
       "value": "onClick handleGoReader",
-      "line": 210,
+      "line": 221,
       "file": "frontend/src/app/AppShell.tsx"
     },
     {
       "kind": "handler",
       "value": "onClick navigate",
-      "line": 218,
+      "line": 229,
       "file": "frontend/src/app/AppShell.tsx"
     },
     {
       "kind": "handler",
       "value": "onClick handleToggleSettings",
-      "line": 231,
+      "line": 242,
       "file": "frontend/src/app/AppShell.tsx"
     },
     {
       "kind": "file",
-      "value": "frontend/src/app/providers/PreferencesProvider.tsx",
-      "file": "frontend/src/app/providers/PreferencesProvider.tsx",
-      "line": 1
-    },
-    {
-      "kind": "file",
-      "value": "frontend/src/features/settings/SettingsPage.tsx",
-      "file": "frontend/src/features/settings/SettingsPage.tsx",
+      "value": "frontend/src/features/reader/components/PdfToolbar.tsx",
+      "file": "frontend/src/features/reader/components/PdfToolbar.tsx",
       "line": 1
     },
     {
       "kind": "handler",
-      "value": "onClick goBackOrFallback",
-      "line": 47,
-      "file": "frontend/src/features/settings/SettingsPage.tsx"
+      "value": "onClick onChangeScale",
+      "line": 59,
+      "file": "frontend/src/features/reader/components/PdfToolbar.tsx"
     },
     {
       "kind": "handler",
-      "value": "onSubmit handleSubmit",
-      "line": 53,
-      "file": "frontend/src/features/settings/SettingsPage.tsx"
+      "value": "onClick onResetScale",
+      "line": 69,
+      "file": "frontend/src/features/reader/components/PdfToolbar.tsx"
     },
     {
       "kind": "handler",
-      "value": "onChange setCtrlWheelZoom",
-      "line": 76,
-      "file": "frontend/src/features/settings/SettingsPage.tsx"
+      "value": "onClick onChangeScale",
+      "line": 78,
+      "file": "frontend/src/features/reader/components/PdfToolbar.tsx"
     },
     {
       "kind": "handler",
-      "value": "onChange setAutoOcrOnUpload",
-      "line": 92,
-      "file": "frontend/src/features/settings/SettingsPage.tsx"
-    },
-    {
-      "kind": "handler",
-      "value": "onChange setFlashcardFront",
-      "line": 107,
-      "file": "frontend/src/features/settings/SettingsPage.tsx"
-    },
-    {
-      "kind": "handler",
-      "value": "onChange setProvider",
-      "line": 134,
-      "file": "frontend/src/features/settings/SettingsPage.tsx"
-    },
-    {
-      "kind": "handler",
-      "value": "onChange setAiModel",
-      "line": 151,
-      "file": "frontend/src/features/settings/SettingsPage.tsx"
-    },
-    {
-      "kind": "handler",
-      "value": "onChange setApiKey",
-      "line": 165,
-      "file": "frontend/src/features/settings/SettingsPage.tsx"
-    },
-    {
-      "kind": "handler",
-      "value": "onChange setPreserveEditedOnRescan",
-      "line": 183,
-      "file": "frontend/src/features/settings/SettingsPage.tsx"
-    },
-    {
-      "kind": "handler",
-      "value": "onClick goBackOrFallback",
-      "line": 225,
-      "file": "frontend/src/features/settings/SettingsPage.tsx"
-    },
-    {
-      "kind": "id",
-      "value": "pref-ctrl-wheel-zoom",
-      "line": 73,
-      "file": "frontend/src/features/settings/SettingsPage.tsx"
-    },
-    {
-      "kind": "id",
-      "value": "pref-auto-ocr",
+      "value": "onClick onFitWidth",
       "line": 89,
-      "file": "frontend/src/features/settings/SettingsPage.tsx"
-    },
-    {
-      "kind": "id",
-      "value": "pref-flashcard-front",
-      "line": 104,
-      "file": "frontend/src/features/settings/SettingsPage.tsx"
-    },
-    {
-      "kind": "id",
-      "value": "settings-ai-provider",
-      "line": 132,
-      "file": "frontend/src/features/settings/SettingsPage.tsx"
-    },
-    {
-      "kind": "id",
-      "value": "settings-ai-model",
-      "line": 146,
-      "file": "frontend/src/features/settings/SettingsPage.tsx"
-    },
-    {
-      "kind": "id",
-      "value": "settings-ai-key",
-      "line": 160,
-      "file": "frontend/src/features/settings/SettingsPage.tsx"
-    },
-    {
-      "kind": "id",
-      "value": "pref-preserve-edited",
-      "line": 180,
-      "file": "frontend/src/features/settings/SettingsPage.tsx"
-    },
-    {
-      "kind": "file",
-      "value": "frontend/src/features/auth/AuthPage.tsx",
-      "file": "frontend/src/features/auth/AuthPage.tsx",
-      "line": 1
-    },
-    {
-      "kind": "link",
-      "value": "/login",
-      "line": 167,
-      "file": "frontend/src/features/auth/AuthPage.tsx"
-    },
-    {
-      "kind": "link",
-      "value": "/register",
-      "line": 176,
-      "file": "frontend/src/features/auth/AuthPage.tsx"
+      "file": "frontend/src/features/reader/components/PdfToolbar.tsx"
     },
     {
       "kind": "handler",
-      "value": "onClick navigate",
-      "line": 167,
-      "file": "frontend/src/features/auth/AuthPage.tsx"
+      "value": "onClick onJumpToPage",
+      "line": 103,
+      "file": "frontend/src/features/reader/components/PdfToolbar.tsx"
     },
     {
       "kind": "handler",
-      "value": "onClick navigate",
-      "line": 176,
-      "file": "frontend/src/features/auth/AuthPage.tsx"
+      "value": "onFocus onPageInputFocusChange",
+      "line": 118,
+      "file": "frontend/src/features/reader/components/PdfToolbar.tsx"
     },
     {
       "kind": "handler",
-      "value": "onSubmit handleSubmit",
-      "line": 182,
-      "file": "frontend/src/features/auth/AuthPage.tsx"
+      "value": "onBlur onPageInputFocusChange",
+      "line": 119,
+      "file": "frontend/src/features/reader/components/PdfToolbar.tsx"
     },
     {
       "kind": "handler",
-      "value": "onChange setDisplayName",
-      "line": 192,
-      "file": "frontend/src/features/auth/AuthPage.tsx"
+      "value": "onChange onChangePageInput",
+      "line": 120,
+      "file": "frontend/src/features/reader/components/PdfToolbar.tsx"
     },
     {
       "kind": "handler",
-      "value": "onChange setEmail",
-      "line": 208,
-      "file": "frontend/src/features/auth/AuthPage.tsx"
+      "value": "onKeyDown if",
+      "line": 121,
+      "file": "frontend/src/features/reader/components/PdfToolbar.tsx"
     },
     {
       "kind": "handler",
-      "value": "onChange setPassword",
-      "line": 223,
-      "file": "frontend/src/features/auth/AuthPage.tsx"
+      "value": "onClick onJumpToPage",
+      "line": 131,
+      "file": "frontend/src/features/reader/components/PdfToolbar.tsx"
     },
     {
-      "kind": "file",
-      "value": "frontend/src/styles/tokens-and-shell.css",
-      "file": "frontend/src/styles/tokens-and-shell.css",
-      "line": 1
+      "kind": "handler",
+      "value": "onClick onJumpToPage",
+      "line": 141,
+      "file": "frontend/src/features/reader/components/PdfToolbar.tsx"
     },
     {
-      "kind": "file",
-      "value": "frontend/src/styles/reader.css",
-      "file": "frontend/src/styles/reader.css",
-      "line": 1
+      "kind": "handler",
+      "value": "onClick onResetTool",
+      "line": 152,
+      "file": "frontend/src/features/reader/components/PdfToolbar.tsx"
     },
     {
-      "kind": "file",
-      "value": "frontend/src/styles/review-and-primitives.css",
-      "file": "frontend/src/styles/review-and-primitives.css",
-      "line": 1
+      "kind": "handler",
+      "value": "onClick onSaveToFolder",
+      "line": 162,
+      "file": "frontend/src/features/reader/components/PdfToolbar.tsx"
     },
     {
-      "kind": "file",
-      "value": "frontend/src/styles/study-core.css",
-      "file": "frontend/src/styles/study-core.css",
-      "line": 1
-    },
-    {
-      "kind": "file",
-      "value": "frontend/src/styles/settings-and-ink.css",
-      "file": "frontend/src/styles/settings-and-ink.css",
-      "line": 1
-    },
-    {
-      "kind": "file",
-      "value": "frontend/src/styles/study-home-and-auth.css",
-      "file": "frontend/src/styles/study-home-and-auth.css",
-      "line": 1
-    },
-    {
-      "kind": "file",
-      "value": "frontend/src/styles/mobile-and-focus-learn.css",
-      "file": "frontend/src/styles/mobile-and-focus-learn.css",
-      "line": 1
+      "kind": "handler",
+      "value": "onClick onOpenPageNote",
+      "line": 171,
+      "file": "frontend/src/features/reader/components/PdfToolbar.tsx"
     }
   ]
 }

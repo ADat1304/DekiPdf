@@ -17,6 +17,7 @@ export const LibraryPage: React.FC = () => {
   const {
     recentDocs,
     isUploadingPdf,
+    clearActiveDoc,
     refreshRecentDocs,
     uploadAndOpenPdf,
     loadSamplePdf,
@@ -24,8 +25,9 @@ export const LibraryPage: React.FC = () => {
   } = useDocuments();
 
   useEffect(() => {
+    clearActiveDoc();
     void refreshRecentDocs();
-  }, [refreshRecentDocs]);
+  }, [clearActiveDoc, refreshRecentDocs]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

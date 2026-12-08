@@ -1,4 +1,3 @@
-
 /* =========================================================
    Mobile Responsive UI (Approach A: Bottom Tab Bar + Drawer)
    ========================================================= */
@@ -30,37 +29,55 @@
   .brand-sub,
   .main-tabs,
   .active-doc-pill,
-  .user-account-name {
+  .user-account-name,
+  .user-account-pill,
+  .header-settings-btn,
+  .header-docs-label {
     display: none;
   }
 
   .brand-title {
-    font-size: 16px;
+    font-size: 15.5px;
+    white-space: nowrap;
   }
 
   .brand-logo {
     width: 30px;
     height: 30px;
     font-size: 12px;
+    flex-shrink: 0;
   }
 
   .header-actions {
     gap: 6px;
+    flex-shrink: 0;
   }
 
   .header-actions .btn-secondary-sm,
   .header-actions .btn-ghost-sm {
-    padding: 6px 10px;
+    padding: 5px 10px;
     font-size: 12.5px;
-    min-height: 36px;
+    min-height: 32px;
+    white-space: nowrap;
   }
 
-  .user-account-pill {
-    padding: 4px 6px;
+  .header-actions .header-docs-btn {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    justify-content: center;
+    border: 1px solid var(--border);
+    background: var(--bg-surface);
+    color: var(--text-muted);
+    border-radius: 8px;
   }
 
   .sub-back-bar {
     padding: 4px 12px;
+  }
+
+  .sub-back-bar.is-reader-route {
+    display: none;
   }
 
   /* Bottom Tab Bar */
@@ -306,13 +323,122 @@
 
   /* PDF Workspace */
   .pdf-toolbar {
-    padding: 8px 10px;
-    gap: 6px;
+    min-height: 0;
+    padding: 6px 8px;
+    row-gap: 6px;
+    column-gap: 6px;
     flex-wrap: wrap;
+    justify-content: space-between;
+  }
+
+  .toolbar-group {
+    gap: 4px;
+    flex-wrap: nowrap;
+  }
+
+  .toolbar-group-zoom,
+  .toolbar-group-page {
+    flex-shrink: 0;
+  }
+
+  .toolbar-seg-btn {
+    width: 26px;
+    height: 26px;
+  }
+
+  .zoom-label-btn {
+    min-width: 40px;
+    padding: 3px 4px;
+    font-size: 12px;
+  }
+
+  .toolbar-nav-btn {
+    width: 28px;
+    height: 28px;
+  }
+
+  .toolbar-page-field {
+    gap: 4px;
+  }
+
+  .toolbar-page-prefix,
+  .toolbar-go-btn {
+    display: none;
+  }
+
+  .page-input {
+    width: 40px;
+    padding: 3px 4px;
+    font-size: 12.5px;
+  }
+
+  .toolbar-group-actions {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .toolbar-group-actions .toolbar-save-btn,
+  .toolbar-group-actions .toolbar-note-btn {
+    flex: 1 1 0;
+    min-height: 32px;
+    padding: 5px 8px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .toolbar-active-tool-pill {
+    width: 100%;
+    justify-content: center;
+    padding: 4px 8px;
+    font-size: 11.5px;
+  }
+
+  .br01-warning-banner {
+    padding: 8px 36px 8px 10px;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 12px;
+  }
+
+  .br01-warning-text {
+    flex: 1 1 200px;
+  }
+
+  .br01-warning-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .br01-warning-close-btn {
+    position: absolute;
+    top: 6px;
+    right: 6px;
   }
 
   .pdf-scroll-container {
-    padding: 12px 8px;
+    padding: 10px 8px 92px;
+    gap: 12px;
+  }
+
+  .sidebar-mode-tabs {
+    padding: 8px 10px;
+  }
+
+  .sidebar-mode-tab {
+    padding: 6px 8px;
+    font-size: 12.5px;
+  }
+
+  .sidebar-header {
+    padding: 10px 12px;
+    flex-wrap: wrap;
+  }
+
+  .tools-sidebar-body {
+    padding: 12px;
+    gap: 12px;
   }
 
   /* Auth & Inputs (prevent iOS Safari auto-zoom on focus) */

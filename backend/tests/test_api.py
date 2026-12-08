@@ -616,30 +616,40 @@ def test_vocab_file_excel_template_export_and_import(monkeypatch, tmp_path):
     monkeypatch.setattr(main_module.settings, "storage_mode", "local")
     monkeypatch.setattr(main_module.settings, "local_storage_dir", str(tmp_path))
 
-    # 1. Download template .xlsx
-    tpl_res = client.get("/api/v1/vocab/excel-template")
+    # 1. Download template .xlsx with Vietnamese deck name on row 1 & headers on row 2
+    tpl_res = client.get("/api/v1/vocab/excel-template", params={"deck_name": "Từ vựng IELTS"})
     assert tpl_res.status_code == 200
     assert "spreadsheetml.sheet" in tpl_res.headers["content-type"]
     wb_tpl = load_workbook(io.BytesIO(tpl_res.content))
     ws_tpl = wb_tpl.active
-    assert [ws_tpl.cell(1, 1).value, ws_tpl.cell(1, 2).value] == ["Term", "Definition"]
+    assert [ws_tpl.cell(1, 1).value, ws_tpl.cell(1, 2).value] == ["Tên bộ thẻ", "Từ vựng IELTS"]
+    assert [ws_tpl.cell(2, 1).value, ws_tpl.cell(2, 2).value] == ["Term", "Definition"]
 
     # 2. Create folder & vocab file
     folder_id = client.post("/api/v1/vocab/folders", json={"name": f"Excel-{uuid.uuid4().hex[:6]}"}).json()["id"]
     file_id = client.post(
         f"/api/v1/vocab/folders/{folder_id}/files",
-        json={"name": "IELTS Vocab Excel"},
+        json={"name": "Từ vựng IELTS"},
     ).json()["file"]["id"]
 
     try:
+        # 2b. Export empty template mode for the deck (includes deck name + headers, 0 data rows)
+        exp_tpl = client.get(f"/api/v1/vocab/files/{file_id}/export-excel", params={"mode": "template"})
+        assert exp_tpl.status_code == 200
+        wb_et = load_workbook(io.BytesIO(exp_tpl.content))
+        ws_et = wb_et.active
+        assert [ws_et.cell(1, 1).value, ws_et.cell(1, 2).value] == ["Tên bộ thẻ", "Từ vựng IELTS"]
+        assert [ws_et.cell(2, 1).value, ws_et.cell(2, 2).value] == ["Term", "Definition"]
+        assert ws_et.max_row == 2
+
         # 3. Fill template with valid rows, blank row, incomplete row, and duplicate row
-        ws_tpl.append(["ubiquitous", "có mặt khắp nơi"])
-        ws_tpl.append(["", ""])
-        ws_tpl.append(["orphan_term", ""])
-        ws_tpl.append(["ephemeral", "ngắn ngủi, phù du"])
-        ws_tpl.append(["Ubiquitous", "có mặt khắp nơi"])  # duplicate of row 2
+        ws_et.append(["ubiquitous", "có mặt khắp nơi"])
+        ws_et.append(["", ""])
+        ws_et.append(["orphan_term", ""])
+        ws_et.append(["ephemeral", "ngắn ngủi, phù du"])
+        ws_et.append(["Ubiquitous", "có mặt khắp nơi"])  # duplicate of row 3
         buf = io.BytesIO()
-        wb_tpl.save(buf)
+        wb_et.save(buf)
 
         imp = client.post(
             f"/api/v1/vocab/files/{file_id}/import-excel",
@@ -657,18 +667,20 @@ def test_vocab_file_excel_template_export_and_import(monkeypatch, tmp_path):
         assert imp_data["skipped_count"] == 2  # 1 incomplete + 1 duplicate
         assert imp_data["file"]["card_count"] == 2
 
-        # 4. Export deck back to Excel and verify content
-        exp = client.get(f"/api/v1/vocab/files/{file_id}/export-excel")
+        # 4. Export deck with_cards -> row 1 deck name, row 2 headers, row 3+ cards
+        exp = client.get(f"/api/v1/vocab/files/{file_id}/export-excel", params={"mode": "with_cards"})
         assert exp.status_code == 200
         wb_exp = load_workbook(io.BytesIO(exp.content))
         ws_exp = wb_exp.active
-        exported_rows = list(ws_exp.iter_rows(min_row=2, values_only=True))
+        assert [ws_exp.cell(1, 1).value, ws_exp.cell(1, 2).value] == ["Tên bộ thẻ", "Từ vựng IELTS"]
+        assert [ws_exp.cell(2, 1).value, ws_exp.cell(2, 2).value] == ["Term", "Definition"]
+        exported_rows = list(ws_exp.iter_rows(min_row=3, values_only=True))
         assert [(r[0], r[1]) for r in exported_rows] == [
             ("ubiquitous", "có mặt khắp nơi"),
             ("ephemeral", "ngắn ngủi, phù du"),
         ]
 
-        # 5. Re-importing exported file with 1 new row only adds the new row
+        # 5. Re-importing exported file with 1 new row skips deck title + existing rows and adds only new row
         ws_exp.append(["pragmatic", "thực tế, thực dụng", None, "manual"])
         buf2 = io.BytesIO()
         wb_exp.save(buf2)

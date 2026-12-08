@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { AlertTriangle, ScanText, StickyNote, Wrench } from 'lucide-react';
+import { AlertTriangle, ScanText, StickyNote, Wrench, X } from 'lucide-react';
 import type {
   ActiveDrawTool,
   AnnotationItem,
@@ -37,12 +37,34 @@ import { PdfPageCanvas } from './components/PdfPageCanvas';
 import { SelectionPopover, type PendingSelection } from './components/SelectionPopover';
 import { DrawingToolsSidebar } from './components/DrawingToolsSidebar';
 import { AnnotationsSidebar } from './components/AnnotationsSidebar';
+import { GooeyToolPicker } from './components/GooeyToolPicker';
+import { matchesShortcut } from '../../shared/constants/shortcuts';
+import { SlidingPillTabs } from '../../shared/components/SlidingPillTabs';
 
 type SidebarTab = 'annotations' | 'tools';
 
 const EMPTY_ANNOTATIONS: AnnotationItem[] = [];
 const EMPTY_STROKES: InkStroke[] = [];
 const RENDER_BUFFER_PAGES = 2;
+const MIN_PDF_SCALE = 0.25;
+const MAX_PDF_SCALE = 2.5;
+const DEFAULT_DESKTOP_SCALE = 1.25;
+
+function computeFitWidthScale(containerWidth: number, basePageWidth: number): number {
+  if (containerWidth <= 0 || basePageWidth <= 0) return DEFAULT_DESKTOP_SCALE;
+  const horizontalPadding = containerWidth <= 768 ? 16 : 40;
+  const usableWidth = Math.max(180, containerWidth - horizontalPadding - 4);
+  const raw = usableWidth / basePageWidth;
+  return Math.max(MIN_PDF_SCALE, Math.min(MAX_PDF_SCALE, Math.floor(raw * 100) / 100));
+}
+
+function computeAutoScale(containerWidth: number, basePageWidth: number): number {
+  const fit = computeFitWidthScale(containerWidth, basePageWidth);
+  if (containerWidth <= 768 || fit < DEFAULT_DESKTOP_SCALE) {
+    return Math.min(DEFAULT_DESKTOP_SCALE, fit);
+  }
+  return DEFAULT_DESKTOP_SCALE;
+}
 
 export const ReaderPage: React.FC = () => {
   const { docId } = useParams<{ docId: string }>();
@@ -82,8 +104,13 @@ export const ReaderPage: React.FC = () => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const pageInputFocusedRef = useRef(false);
   const activePdfRef = useRef<PDFDocumentProxy | null>(null);
+  const isAutoFitRef = useRef(true);
+  const wasNarrowRef = useRef<boolean | null>(null);
+  const lastMeasuredWidthRef = useRef(0);
 
-  const [scale, setScale] = useState(1.25);
+  const [scale, setScale] = useState(DEFAULT_DESKTOP_SCALE);
+  const [isMobileSheetOpen, setIsMobileSheetOpen] = useState(false);
+  const [isOcrBannerDismissed, setIsOcrBannerDismissed] = useState(false);
   const [currentPageInput, setCurrentPageInput] = useState(String(initialFocusedPage || 1));
   const [activeVisiblePage, setActiveVisiblePage] = useState(initialFocusedPage || 1);
   const [visiblePageSet, setVisiblePageSet] = useState<Set<number>>(
@@ -125,11 +152,13 @@ export const ReaderPage: React.FC = () => {
     setPendingSelection(null);
     setComposerMode(null);
     setFocusedAnnId(null);
+    setIsMobileSheetOpen(false);
+    setIsOcrBannerDismissed(false);
 
     const replacePdfProxy = (nextProxy: PDFDocumentProxy | null) => {
       const prev = activePdfRef.current;
       if (prev && prev !== nextProxy) {
-        void prev.destroy().catch(() => {});
+        void prev.destroy().catch(() => { });
       }
       activePdfRef.current = nextProxy;
       setPdfDoc(nextProxy);
@@ -140,12 +169,12 @@ export const ReaderPage: React.FC = () => {
         const pending = consumePendingPdf(docId!);
         const ws = await fetchDocumentWorkspace(docId!);
         if (cancelled) {
-          if (pending) void pending.pdfDoc.destroy().catch(() => {});
+          if (pending) void pending.pdfDoc.destroy().catch(() => { });
           return;
         }
 
         if (isManualDeckDoc(ws.document)) {
-          if (pending) void pending.pdfDoc.destroy().catch(() => {});
+          if (pending) void pending.pdfDoc.destroy().catch(() => { });
           pushToast('info', 'Bộ thẻ tự tạo không có file PDF — hãy chọn một file PDF trong thư viện.');
           navigate('/library', { replace: true });
           return;
@@ -162,7 +191,7 @@ export const ReaderPage: React.FC = () => {
           if (cancelled) return;
           const loaded = await loadPdfFromBuffer(buffer);
           if (cancelled) {
-            void loaded.pdfDoc.destroy().catch(() => {});
+            void loaded.pdfDoc.destroy().catch(() => { });
             return;
           }
           loadedPdf = loaded.pdfDoc;
@@ -174,13 +203,22 @@ export const ReaderPage: React.FC = () => {
           const baseVp = firstPage.getViewport({ scale: 1 });
           if (!cancelled && baseVp.width > 0 && baseVp.height > 0) {
             setEstimatedBaseDims({ width: baseVp.width, height: baseVp.height });
+            const estContainerWidth =
+              scrollContainerRef.current?.clientWidth ||
+              (window.innerWidth <= 1024
+                ? window.innerWidth
+                : Math.max(320, window.innerWidth - 340));
+            isAutoFitRef.current = true;
+            lastMeasuredWidthRef.current = 0;
+            wasNarrowRef.current = estContainerWidth <= 768;
+            setScale(computeAutoScale(estContainerWidth, baseVp.width));
           }
         } catch {
           // keep default US Letter estimate
         }
 
         if (cancelled) {
-          void loadedPdf.destroy().catch(() => {});
+          void loadedPdf.destroy().catch(() => { });
           return;
         }
 
@@ -217,7 +255,7 @@ export const ReaderPage: React.FC = () => {
     return () => {
       cancelled = true;
       if (activePdfRef.current) {
-        void activePdfRef.current.destroy().catch(() => {});
+        void activePdfRef.current.destroy().catch(() => { });
         activePdfRef.current = null;
       }
     };
@@ -284,6 +322,53 @@ export const ReaderPage: React.FC = () => {
     return () => observer.disconnect();
   }, [doc, pdfDoc, scale]);
 
+  // Auto-fit PDF page width on mobile / narrow containers and when resizing between desktop & mobile
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container || !doc || !pdfDoc || isLoading) return;
+
+    let timerId: number | null = null;
+
+    const syncScaleToContainer = () => {
+      const width = container.clientWidth;
+      if (width <= 0) return;
+
+      const prevWidth = lastMeasuredWidthRef.current;
+      const isNarrow = width <= 768;
+      const crossedBreakpoint =
+        wasNarrowRef.current !== null && wasNarrowRef.current !== isNarrow;
+
+      if (prevWidth > 0 && Math.abs(width - prevWidth) < 4 && !crossedBreakpoint) {
+        return;
+      }
+
+      lastMeasuredWidthRef.current = width;
+      wasNarrowRef.current = isNarrow;
+
+      if (crossedBreakpoint) {
+        isAutoFitRef.current = true;
+      }
+
+      if (isAutoFitRef.current) {
+        const nextScale = computeAutoScale(width, estimatedBaseDims.width);
+        setScale((prev) => (Math.abs(prev - nextScale) >= 0.01 ? nextScale : prev));
+      }
+    };
+
+    syncScaleToContainer();
+
+    const observer = new ResizeObserver(() => {
+      if (timerId !== null) window.clearTimeout(timerId);
+      timerId = window.setTimeout(syncScaleToContainer, 80);
+    });
+
+    observer.observe(container);
+    return () => {
+      if (timerId !== null) window.clearTimeout(timerId);
+      observer.disconnect();
+    };
+  }, [doc, pdfDoc, estimatedBaseDims.width, isLoading]);
+
   // Ctrl + Wheel zoom
   useEffect(() => {
     const container = scrollContainerRef.current;
@@ -292,10 +377,11 @@ export const ReaderPage: React.FC = () => {
     const handleWheel = (e: WheelEvent) => {
       if (!preferences.ctrlWheelZoom || (!e.ctrlKey && !e.metaKey)) return;
       e.preventDefault();
+      isAutoFitRef.current = false;
       const step = Math.abs(e.deltaY) < 40 ? 0.05 : 0.1;
       setScale((prev) => {
         const next = e.deltaY < 0 ? prev + step : prev - step;
-        return Math.max(0.5, Math.min(2.5, +next.toFixed(2)));
+        return Math.max(MIN_PDF_SCALE, Math.min(MAX_PDF_SCALE, +next.toFixed(2)));
       });
     };
 
@@ -322,7 +408,7 @@ export const ReaderPage: React.FC = () => {
   const updateInkStroke = useCallback(
     async (
       strokeId: string,
-      patch: Partial<Pick<InkStroke, 'text_content' | 'color' | 'stroke_width'>>,
+      patch: Partial<Pick<InkStroke, 'text_content' | 'color' | 'stroke_width' | 'points_json'>>,
     ) => {
       try {
         const updated = await updateInkStrokeApi(strokeId, patch);
@@ -355,39 +441,6 @@ export const ReaderPage: React.FC = () => {
     onCreateStroke: createInkStroke,
     onDeleteStroke: deleteInkStroke,
   });
-
-  // Keyboard shortcuts for Esc + Ctrl+Z / Ctrl+Y
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const isInput =
-        target &&
-        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
-
-      if (e.key === 'Escape' && activeTool !== 'select' && !isInput) {
-        setActiveTool('select');
-        return;
-      }
-      if (isInput) return;
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
-        if (inkHistory.canUndo) {
-          e.preventDefault();
-          void inkHistory.undo();
-        }
-      } else if (
-        (e.ctrlKey || e.metaKey) &&
-        (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))
-      ) {
-        if (inkHistory.canRedo) {
-          e.preventDefault();
-          void inkHistory.redo();
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTool, inkHistory]);
 
   const jumpToPage = useCallback(
     (pageNum: number) => {
@@ -519,7 +572,7 @@ export const ReaderPage: React.FC = () => {
         const loaded = await loadPdfFromBuffer(ocrBuffer);
         const prev = activePdfRef.current;
         if (prev && prev !== loaded.pdfDoc) {
-          void prev.destroy().catch(() => {});
+          void prev.destroy().catch(() => { });
         }
         activePdfRef.current = loaded.pdfDoc;
         setPdfDoc(loaded.pdfDoc);
@@ -653,10 +706,27 @@ export const ReaderPage: React.FC = () => {
   const handleFocusAnnotationFromSidebar = useCallback(
     (id: string, pageNumber: number) => {
       setFocusedAnnId(id);
+      setIsMobileSheetOpen(false);
       jumpToPage(pageNumber);
     },
     [jumpToPage],
   );
+
+  const handleGooeySelectTool = useCallback(
+    (tool: ActiveDrawTool) => {
+      setActiveTool(tool);
+      if (tool === 'highlighter' && drawColor === '#1c1917') {
+        setDrawColor('#d97706');
+      }
+      setIsMobileSheetOpen(false);
+    },
+    [drawColor],
+  );
+
+  const handleOpenMobilePanel = useCallback((tab: SidebarTab) => {
+    setSidebarTab(tab);
+    setIsMobileSheetOpen(true);
+  }, []);
 
   // Pre-group annotations and strokes by page so PdfPageCanvas memoization stays effective
   const annotationsByPage = useMemo(() => {
@@ -703,6 +773,123 @@ export const ReaderPage: React.FC = () => {
     [doc?.total_pages],
   );
 
+  const handleManualScaleChange = useCallback((updater: (prev: number) => number) => {
+    isAutoFitRef.current = false;
+    setScale((prev) => Math.max(MIN_PDF_SCALE, Math.min(MAX_PDF_SCALE, updater(prev))));
+  }, []);
+
+  const handleResetScale = useCallback(() => {
+    isAutoFitRef.current = true;
+    const width =
+      scrollContainerRef.current?.clientWidth ||
+      (window.innerWidth <= 1024 ? window.innerWidth : Math.max(320, window.innerWidth - 340));
+    setScale(computeAutoScale(width, estimatedBaseDims.width));
+  }, [estimatedBaseDims.width]);
+
+  const handleFitWidth = useCallback(() => {
+    isAutoFitRef.current = true;
+    const width = scrollContainerRef.current?.clientWidth || window.innerWidth;
+    setScale(computeFitWidthScale(width, estimatedBaseDims.width));
+  }, [estimatedBaseDims.width]);
+
+  // Customizable laptop/desktop keyboard shortcuts
+  useEffect(() => {
+    const shortcuts = preferences.shortcuts;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      const isInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if (e.key === 'Escape' && isMobileSheetOpen && !isInput) {
+        setIsMobileSheetOpen(false);
+        return;
+      }
+      if (e.key === 'Escape' && activeTool !== 'select' && !isInput) {
+        setActiveTool('select');
+        return;
+      }
+      if (isInput) return;
+
+      if (matchesShortcut(e, shortcuts.undo)) {
+        if (inkHistory.canUndo) {
+          e.preventDefault();
+          void inkHistory.undo();
+        }
+        return;
+      }
+      if (
+        matchesShortcut(e, shortcuts.redo) ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'z')
+      ) {
+        if (inkHistory.canRedo) {
+          e.preventDefault();
+          void inkHistory.redo();
+        }
+        return;
+      }
+
+      if (matchesShortcut(e, shortcuts.toolSelect)) {
+        e.preventDefault();
+        handleGooeySelectTool('select');
+      } else if (matchesShortcut(e, shortcuts.toolPencil)) {
+        e.preventDefault();
+        handleGooeySelectTool('pencil');
+      } else if (matchesShortcut(e, shortcuts.toolHighlighter)) {
+        e.preventDefault();
+        handleGooeySelectTool('highlighter');
+      } else if (matchesShortcut(e, shortcuts.toolEraser)) {
+        e.preventDefault();
+        handleGooeySelectTool('eraser');
+      } else if (matchesShortcut(e, shortcuts.toolRectangle)) {
+        e.preventDefault();
+        handleGooeySelectTool('rectangle');
+      } else if (matchesShortcut(e, shortcuts.toolTypewriter)) {
+        e.preventDefault();
+        handleGooeySelectTool('typewriter');
+      } else if (matchesShortcut(e, shortcuts.zoomIn)) {
+        e.preventDefault();
+        handleManualScaleChange((s) => +(s + 0.15).toFixed(2));
+      } else if (matchesShortcut(e, shortcuts.zoomOut)) {
+        e.preventDefault();
+        handleManualScaleChange((s) => +(s - 0.15).toFixed(2));
+      } else if (matchesShortcut(e, shortcuts.fitWidth)) {
+        e.preventDefault();
+        handleFitWidth();
+      } else if (matchesShortcut(e, shortcuts.prevPage)) {
+        e.preventDefault();
+        jumpToPage(activeVisiblePage - 1);
+      } else if (matchesShortcut(e, shortcuts.nextPage)) {
+        e.preventDefault();
+        jumpToPage(activeVisiblePage + 1);
+      } else if (matchesShortcut(e, shortcuts.addPageNote)) {
+        e.preventDefault();
+        handleOpenPageNote();
+      } else if (matchesShortcut(e, shortcuts.toggleSidebarTab)) {
+        e.preventDefault();
+        setSidebarTab((prev) => (prev === 'annotations' ? 'tools' : 'annotations'));
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeTool,
+    activeVisiblePage,
+    handleFitWidth,
+    handleGooeySelectTool,
+    handleManualScaleChange,
+    handleOpenPageNote,
+    inkHistory,
+    isMobileSheetOpen,
+    jumpToPage,
+    preferences.shortcuts,
+  ]);
+
   if (isLoading || !doc || !pdfDoc) {
     return (
       <div className="welcome-screen">
@@ -725,8 +912,9 @@ export const ReaderPage: React.FC = () => {
           totalPages={doc.total_pages}
           currentPageInput={currentPageInput}
           activeTool={activeTool}
-          onChangeScale={setScale}
-          onResetScale={() => setScale(1.25)}
+          onChangeScale={handleManualScaleChange}
+          onResetScale={handleResetScale}
+          onFitWidth={handleFitWidth}
           onChangePageInput={setCurrentPageInput}
           onPageInputFocusChange={(focused) => {
             pageInputFocusedRef.current = focused;
@@ -737,29 +925,47 @@ export const ReaderPage: React.FC = () => {
           onOpenPageNote={handleOpenPageNote}
         />
 
-        {!doc.has_text_layer && (
-          <div className="br01-warning-banner">
-            <AlertTriangle size={18} />
+        {!doc.has_text_layer && !isOcrBannerDismissed && (
+          <div className="br01-warning-banner" role="alert">
+            <AlertTriangle size={18} className="br01-warning-icon" />
             <div className="br01-warning-text">
               <strong>Phát hiện PDF scan ảnh (BR-01):</strong> File chưa có text layer để bôi đen
               trực tiếp. Bạn có thể chạy OCR tự động (Tesseract) để tạo lớp chữ, hoặc dùng nút{' '}
               <strong>“Thêm Note trang”</strong>.
             </div>
-            <button
-              type="button"
-              className="btn-primary-sm"
-              disabled={isRunningOcr}
-              onClick={() => void handleRunOcr()}
-            >
-              <ScanText size={13} />
-              {isRunningOcr ? 'Đang chạy OCR...' : 'Chạy OCR nhận diện chữ'}
-            </button>
+            <div className="br01-warning-actions">
+              <button
+                type="button"
+                className="btn-primary-sm"
+                disabled={isRunningOcr}
+                onClick={() => void handleRunOcr()}
+              >
+                <ScanText size={13} />
+                {isRunningOcr ? 'Đang chạy OCR...' : 'Chạy OCR nhận diện chữ'}
+              </button>
+              <button
+                type="button"
+                className="br01-warning-close-btn"
+                aria-label="Đóng thông báo"
+                title="Đóng thông báo"
+                onClick={() => setIsOcrBannerDismissed(true)}
+              >
+                <X size={15} />
+              </button>
+            </div>
           </div>
         )}
 
         <div
           ref={scrollContainerRef}
           className="pdf-scroll-container"
+          onPointerDownCapture={(e) => {
+            if (isMobileSheetOpen) {
+              e.stopPropagation();
+              e.preventDefault();
+              setIsMobileSheetOpen(false);
+            }
+          }}
           onScroll={() => {
             if (pendingSelection && !composerMode) setPendingSelection(null);
           }}
@@ -788,6 +994,14 @@ export const ReaderPage: React.FC = () => {
           ))}
         </div>
 
+        <GooeyToolPicker
+          activeTool={activeTool}
+          annotationsCount={annotations.length}
+          hidden={isMobileSheetOpen}
+          onSelectTool={handleGooeySelectTool}
+          onOpenPanel={handleOpenMobilePanel}
+        />
+
         {pendingSelection && (
           <SelectionPopover
             pendingSelection={pendingSelection}
@@ -809,64 +1023,83 @@ export const ReaderPage: React.FC = () => {
         )}
       </section>
 
-      <aside className="annotation-sidebar">
-        <div className="sidebar-mode-tabs" role="tablist" aria-label="Chế độ thanh bên">
+      <aside className={`annotation-sidebar ${isMobileSheetOpen ? 'is-mobile-open' : ''}`}>
+        <div className="sidebar-mode-tabs">
+          <SlidingPillTabs<SidebarTab>
+            ariaLabel="Chế độ thanh bên"
+            size="sm"
+            fullWidth
+            activeId={sidebarTab}
+            onChange={(nextTab) => {
+              setSidebarTab(nextTab);
+            }}
+            items={[
+              {
+                id: 'annotations',
+                label: (
+                  <>
+                    <StickyNote size={14} /> Mục đánh dấu
+                  </>
+                ),
+                badge: annotations.length,
+              },
+              {
+                id: 'tools',
+                label: (
+                  <>
+                    <Wrench size={14} /> Công cụ
+                  </>
+                ),
+                badge: inkStrokes.length > 0 ? inkStrokes.length : undefined,
+              },
+            ]}
+          />
           <button
             type="button"
-            role="tab"
-            aria-selected={sidebarTab === 'annotations'}
-            className={`sidebar-mode-tab ${sidebarTab === 'annotations' ? 'active' : ''}`}
-            onClick={() => setSidebarTab('annotations')}
+            className="mobile-sidebar-collapse-btn"
+            aria-label="Ẩn bảng chỉnh sửa"
+            title="Ẩn bảng để tiếp tục đọc và vẽ PDF"
+            onClick={() => setIsMobileSheetOpen(false)}
           >
-            <StickyNote size={14} />
-            <span>Mục đánh dấu</span>
-            <span className="sidebar-tab-count">{annotations.length}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={sidebarTab === 'tools'}
-            className={`sidebar-mode-tab ${sidebarTab === 'tools' ? 'active' : ''}`}
-            onClick={() => setSidebarTab('tools')}
-          >
-            <Wrench size={14} />
-            <span>Công cụ</span>
-            {inkStrokes.length > 0 && <span className="sidebar-tab-count">{inkStrokes.length}</span>}
+            <X size={16} />
           </button>
         </div>
 
-        {sidebarTab === 'tools' ? (
-          <DrawingToolsSidebar
-            activeTool={activeTool}
-            drawColor={drawColor}
-            strokeWidth={strokeWidth}
-            typewriterFontSize={typewriterFontSize}
-            currentPageNumber={currentPageNum}
-            currentPageStrokeCount={currentPageStrokeCount}
-            totalStrokeCount={inkStrokes.length}
-            canUndo={inkHistory.canUndo}
-            canRedo={inkHistory.canRedo}
-            isExportingPdf={isExportingPdf}
-            onSelectTool={setActiveTool}
-            onChangeDrawColor={setDrawColor}
-            onChangeStrokeWidth={setStrokeWidth}
-            onChangeTypewriterFontSize={setTypewriterFontSize}
-            onUndo={() => void inkHistory.undo()}
-            onRedo={() => void inkHistory.redo()}
-            onClearPageInk={(p) => void handleClearPageInkStrokes(p)}
-            onDownloadAnnotatedPdf={() => void handleDownloadAnnotatedPdf()}
-          />
-        ) : (
-          <AnnotationsSidebar
-            annotations={annotations}
-            focusedAnnId={focusedAnnId}
-            isScanning={isScanning}
-            onFocusAnnotation={handleFocusAnnotationFromSidebar}
-            onUpdateAnnotation={handleUpdateAnnotation}
-            onDeleteAnnotation={handleDeleteAnnotation}
-            onScanFlagged={handleScanFlagged}
-          />
-        )}
+        <div className="sidebar-panel-content">
+          {sidebarTab === 'tools' ? (
+            <DrawingToolsSidebar
+              activeTool={activeTool}
+              drawColor={drawColor}
+              strokeWidth={strokeWidth}
+              typewriterFontSize={typewriterFontSize}
+              shortcuts={preferences.shortcuts}
+              currentPageNumber={currentPageNum}
+              currentPageStrokeCount={currentPageStrokeCount}
+              totalStrokeCount={inkStrokes.length}
+              canUndo={inkHistory.canUndo}
+              canRedo={inkHistory.canRedo}
+              isExportingPdf={isExportingPdf}
+              onSelectTool={setActiveTool}
+              onChangeDrawColor={setDrawColor}
+              onChangeStrokeWidth={setStrokeWidth}
+              onChangeTypewriterFontSize={setTypewriterFontSize}
+              onUndo={() => void inkHistory.undo()}
+              onRedo={() => void inkHistory.redo()}
+              onClearPageInk={(p) => void handleClearPageInkStrokes(p)}
+              onDownloadAnnotatedPdf={() => void handleDownloadAnnotatedPdf()}
+            />
+          ) : (
+            <AnnotationsSidebar
+              annotations={annotations}
+              focusedAnnId={focusedAnnId}
+              isScanning={isScanning}
+              onFocusAnnotation={handleFocusAnnotationFromSidebar}
+              onUpdateAnnotation={handleUpdateAnnotation}
+              onDeleteAnnotation={handleDeleteAnnotation}
+              onScanFlagged={handleScanFlagged}
+            />
+          )}
+        </div>
       </aside>
     </div>
   );

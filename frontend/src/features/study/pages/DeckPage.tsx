@@ -1,8 +1,9 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import {
   ArrowLeft,
   BookOpen,
+  ChevronDown,
   Cloud,
   CloudUpload,
   Download,
@@ -22,6 +23,7 @@ import {
   importPdfToVocabFileApi,
   removeCardFromVocabFileApi,
   syncVocabFileDriveApi,
+  type VocabExcelExportMode,
 } from '../../../shared/api';
 import { isManualDeckDoc, useDocuments } from '../../../app/providers/DocumentsProvider';
 import { usePreferences } from '../../../app/providers/PreferencesProvider';
@@ -31,6 +33,7 @@ import { usePronunciation } from '../hooks/usePronunciation';
 import { useStudyDeck, type ActiveDeckTarget } from '../hooks/useStudyDeck';
 import { AddCardsPanel } from '../components/AddCardsPanel';
 import { FlashcardStage, MASTERY_LABELS } from '../components/FlashcardStage';
+import { SlidingPillTabs } from '../../../shared/components/SlidingPillTabs';
 
 type ViewMode = 'flip' | 'list';
 
@@ -55,7 +58,27 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
   const [isSyncingDrive, setIsSyncingDrive] = useState(false);
   const [isImportingExcel, setIsImportingExcel] = useState(false);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const excelInputRef = useRef<HTMLInputElement | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const onPointerDown = (ev: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(ev.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setExportMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [exportMenuOpen]);
 
   const target: ActiveDeckTarget = useMemo(() => {
     if (kind === 'vocab_file' && fileId) return { kind: 'vocab_file', id: fileId };
@@ -143,12 +166,18 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
     }
   };
 
-  const handleExportExcel = async () => {
+  const handleExportExcel = async (mode: VocabExcelExportMode) => {
     if (!activeVocabFileInfo || isExportingExcel) return;
+    setExportMenuOpen(false);
     setIsExportingExcel(true);
     try {
-      await exportVocabFileExcelApi(activeVocabFileInfo.file.id, activeVocabFileInfo.file.name);
-      pushToast('success', `Đã xuất file Excel "${activeVocabFileInfo.file.name}.xlsx".`);
+      await exportVocabFileExcelApi(activeVocabFileInfo.file.id, activeVocabFileInfo.file.name, mode);
+      pushToast(
+        'success',
+        mode === 'template'
+          ? `Đã xuất file mẫu Excel cho bộ thẻ "${activeVocabFileInfo.file.name}".`
+          : `Đã xuất file Excel "${activeVocabFileInfo.file.name}.xlsx" kèm danh sách từ.`,
+      );
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Lỗi xuất file Excel');
     } finally {
@@ -317,16 +346,47 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
                   hidden
                   onChange={(e) => void handleImportExcelChange(e)}
                 />
-                <button
-                  type="button"
-                  className="btn-secondary-sm"
-                  disabled={isExportingExcel}
-                  onClick={() => void handleExportExcel()}
-                  title="Xuất danh sách thẻ ra file Excel (.xlsx) để chỉnh sửa hoặc lưu trữ"
-                >
-                  <Download size={14} />
-                  {isExportingExcel ? 'Đang xuất...' : 'Xuất Excel'}
-                </button>
+                <div ref={exportMenuRef} className="excel-export-menu">
+                  <button
+                    type="button"
+                    className="btn-secondary-sm"
+                    disabled={isExportingExcel}
+                    aria-haspopup="menu"
+                    aria-expanded={exportMenuOpen}
+                    onClick={() => setExportMenuOpen((v) => !v)}
+                  >
+                    <Download size={14} />
+                    {isExportingExcel ? 'Đang xuất...' : 'Xuất Excel'}
+                    <ChevronDown size={13} />
+                  </button>
+                  {exportMenuOpen && (
+                    <div className="excel-export-dropdown" role="menu">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="excel-export-option"
+                        disabled={study.summary.total === 0}
+                        onClick={() => void handleExportExcel('with_cards')}
+                      >
+                        <strong>Xuất kèm danh sách từ ({study.summary.total} thẻ)</strong>
+                        <small>
+                          {study.summary.total > 0
+                            ? 'Gồm tên bộ thẻ, đầu mục và toàn bộ từ hiện có'
+                            : 'Bộ thẻ này chưa có từ nào — hãy dùng mẫu trống bên dưới'}
+                        </small>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="excel-export-option"
+                        onClick={() => void handleExportExcel('template')}
+                      >
+                        <strong>Xuất file mẫu trống (.xlsx)</strong>
+                        <small>Gồm tên bộ thẻ và đầu mục Term / Definition để nhập từ mới</small>
+                      </button>
+                    </div>
+                  )}
+                </div>
                 <button
                   type="button"
                   className="btn-secondary-sm"
@@ -351,62 +411,20 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
           )}
 
           <div className="study-topbar">
-            <div className="filter-pills">
-              {(
-                [
-                  ['all', `Tất cả (${study.summary.total})`],
-                  ['due', `Cần ôn (${study.summary.due})`],
-                  ['learning', `Chưa thuộc (${study.summary.new_count + study.summary.learning})`],
-                  ['mastered', `Đã thuộc (${study.summary.mastered})`],
-                ] as Array<[StudyFilter, string]>
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  className={`pill-btn ${filter === key ? 'active' : ''}`}
-                  onClick={() => setFilter(key)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <SlidingPillTabs<StudyFilter>
+              ariaLabel="Lọc thẻ ôn tập"
+              size="sm"
+              activeId={filter}
+              onChange={setFilter}
+              items={[
+                { id: 'all', label: 'Tất cả', badge: study.summary.total },
+                { id: 'due', label: 'Cần ôn', badge: study.summary.due },
+                { id: 'learning', label: 'Chưa thuộc', badge: study.summary.new_count + study.summary.learning },
+                { id: 'mastered', label: 'Đã thuộc', badge: study.summary.mastered },
+              ]}
+            />
 
             <div className="study-toolbar-actions">
-              <button
-                type="button"
-                className="btn-primary-sm study-enter-learn-btn"
-                disabled={study.deck.length === 0}
-                onClick={() => navigate(learnUrl)}
-                title="Mở trang học tập trung với 4 mức đánh giá Quên / Khó / Tốt / Dễ"
-              >
-                <Play size={14} /> Vào học
-              </button>
-
-              <div className="mode-toggle-group">
-                <button
-                  type="button"
-                  className={`mode-btn ${viewMode === 'flip' ? 'active' : ''}`}
-                  onClick={() => setViewMode('flip')}
-                >
-                  <Layers size={13} /> Lật thẻ
-                </button>
-                <button
-                  type="button"
-                  className={`mode-btn ${viewMode === 'list' ? 'active' : ''}`}
-                  onClick={() => setViewMode('list')}
-                >
-                  <List size={13} /> Danh sách
-                </button>
-              </div>
-
-              <button
-                type="button"
-                className="btn-secondary-sm"
-                onClick={() => setShowAddForm((v) => !v)}
-              >
-                <Plus size={14} /> Tạo thẻ bổ sung
-              </button>
-
               {viewMode === 'flip' && (
                 <button
                   type="button"
@@ -417,6 +435,49 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
                   <Shuffle size={14} /> Xáo trộn
                 </button>
               )}
+
+              <SlidingPillTabs<ViewMode>
+                ariaLabel="Chế độ xem thẻ"
+                size="sm"
+                activeId={viewMode}
+                onChange={setViewMode}
+                items={[
+                  {
+                    id: 'flip',
+                    label: (
+                      <>
+                        <Layers size={13} /> Lật thẻ
+                      </>
+                    ),
+                  },
+                  {
+                    id: 'list',
+                    label: (
+                      <>
+                        <List size={13} /> Danh sách
+                      </>
+                    ),
+                  },
+                ]}
+              />
+
+              <button
+                type="button"
+                className="btn-secondary-sm"
+                onClick={() => setShowAddForm((v) => !v)}
+              >
+                <Plus size={14} /> Tạo thẻ bổ sung
+              </button>
+
+              <button
+                type="button"
+                className="btn-primary-sm study-enter-learn-btn"
+                disabled={study.deck.length === 0}
+                onClick={() => navigate(learnUrl)}
+                title="Mở trang học tập trung với 4 mức đánh giá Quên / Khó / Tốt / Dễ"
+              >
+                <Play size={14} /> Vào học
+              </button>
             </div>
           </div>
         </>
@@ -559,7 +620,6 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
           onPrev={study.goPrev}
           onNext={study.goNext}
           onRestartRound={study.handleRestartLearn}
-          onEnterLearnMode={() => navigate(learnUrl)}
           onExitLearnMode={() => navigate(exitLearnUrl)}
           onJumpToPdfPage={handleJumpToPdfPage}
         />

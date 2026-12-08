@@ -43,6 +43,27 @@
   --content-max: 100%;
   --font-ui: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
   --font-serif: Georgia, 'Times New Roman', serif;
+  /* Lucian UX/UI Prompt theme tokens mapped to DekiPdf palette */
+  --ux-page: var(--on-primary);
+  --ux-surface: var(--bg-subtle);
+  --ux-surface-2: var(--bg-subtle);
+  --ux-surface-3: var(--border);
+  --ux-ink: var(--primary);
+  --ux-ink-2: var(--text-muted);
+  --ux-ink-3: var(--text-light);
+  --ux-line: var(--border);
+  --ux-line-2: var(--border-strong);
+  --ux-accent: var(--primary);
+  --ux-accent-soft: var(--primary-soft);
+  --ux-accent-ink: var(--on-primary);
+  --ux-mint: var(--emerald);
+  --ux-warn: var(--amber);
+  --ux-danger: var(--danger);
+  --ux-shadow: rgba(0, 0, 0, 0.42);
+  --ux-shadow-strong: rgba(0, 0, 0, 0.55);
+  --ux-badge-active-bg: rgba(0, 0, 0, 0.16);
+  --ux-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ux-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
   color-scheme: dark;
 }
 
@@ -86,7 +107,54 @@
   --stale-text: #c2410c;
   --shadow-sm: 0 1px 2px rgba(28, 25, 23, 0.08);
   --shadow-md: 0 10px 24px rgba(28, 25, 23, 0.12);
+  --ux-shadow: rgba(28, 25, 23, 0.2);
+  --ux-shadow-strong: rgba(28, 25, 23, 0.28);
+  --ux-badge-active-bg: rgba(255, 255, 255, 0.22);
   color-scheme: light;
+}
+
+/* Lucian UX/UI Prompt base rules */
+.ux,
+.ux *,
+.ux *::before,
+.ux *::after {
+  box-sizing: border-box;
+}
+
+.ux {
+  font-family: inherit;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:where(.ux) :is(button, input, textarea, select) {
+  font: inherit;
+  color: inherit;
+}
+
+:where(.ux) button {
+  cursor: pointer;
+}
+
+.ux :focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: 3px;
+}
+
+.ux [hidden] {
+  display: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ux,
+  .ux *,
+  .ux *::before,
+  .ux *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 * {
@@ -171,6 +239,115 @@
   }
 }
 
+/* Lucian UX/UI Prompt #039 — Sliding pill tabs */
+.u039-tabs {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--ux-surface);
+  box-shadow: 0 0 0 1px var(--ux-line);
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.u039-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.u039-tabs.u039-full {
+  display: flex;
+  width: 100%;
+}
+
+.u039-tabs.u039-full .u039-tab {
+  flex: 1;
+}
+
+.u039-pill {
+  position: absolute;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: var(--w, 0px);
+  border-radius: 999px;
+  background: var(--ux-ink);
+  transform: translateX(var(--x, 4px));
+  box-shadow: 0 8px 16px -10px var(--ux-shadow-strong);
+  transition: transform 0.5s var(--ux-spring), width 0.5s var(--ux-spring), opacity 0.2s var(--ux-ease);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.u039-tab {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  font-family: inherit;
+  font-weight: 600;
+  color: var(--ux-ink-2);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.35s var(--ux-ease);
+}
+
+.u039-md .u039-tab {
+  height: 34px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.u039-sm .u039-tab {
+  height: 28px;
+  padding: 0 11px;
+  font-size: 12px;
+}
+
+.u039-tab:hover:not([aria-selected='true']):not(:disabled) {
+  color: var(--text-main);
+}
+
+.u039-tab[aria-selected='true'] {
+  color: var(--ux-page);
+}
+
+.u039-tab:focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: 2px;
+}
+
+.u039-count {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  transition: background-color 0.35s var(--ux-ease), color 0.35s var(--ux-ease);
+}
+
+.u039-tab[aria-selected='true'] .u039-count {
+  background: var(--ux-badge-active-bg);
+  color: var(--ux-page);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .u039-pill,
+  .u039-tab,
+  .u039-count {
+    transition-duration: 0.001ms !important;
+  }
+}
+
 body {
   margin: 0;
   font-family: var(--font-ui);
@@ -250,11 +427,7 @@ textarea:focus-visible,
 
 .main-tabs {
   display: flex;
-  gap: 6px;
-  background: var(--bg-subtle);
-  padding: 4px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
+  align-items: center;
 }
 
 .main-tab-btn {

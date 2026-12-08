@@ -6,9 +6,9 @@ function hexToRgb(hex: string) {
   const full =
     clean.length === 3
       ? clean
-          .split('')
-          .map((c) => c + c)
-          .join('')
+        .split('')
+        .map((c) => c + c)
+        .join('')
       : clean;
   const num = parseInt(full, 16);
   if (Number.isNaN(num)) {
@@ -55,6 +55,25 @@ function toPdfPoint(
   };
 }
 
+function wrapCanvasLine(ctx: CanvasRenderingContext2D, line: string, maxWidthPx: number): string[] {
+  if (!line || ctx.measureText(line).width <= maxWidthPx) return [line];
+  const words = line.split(/(\s+)/);
+  const result: string[] = [];
+  let current = '';
+
+  for (const token of words) {
+    const candidate = current + token;
+    if (current && ctx.measureText(candidate).width > maxWidthPx) {
+      result.push(current.trimEnd());
+      current = token.trimStart();
+    } else {
+      current = candidate;
+    }
+  }
+  if (current) result.push(current);
+  return result.length > 0 ? result : [line];
+}
+
 /**
  * Render Unicode/Vietnamese text onto a high-DPI offscreen canvas and return PNG bytes + logical size in PDF points.
  */
@@ -62,9 +81,10 @@ async function renderTextToPngBytes(
   text: string,
   color: string,
   fontSizePt: number,
+  maxWidthPt?: number,
 ): Promise<{ pngBytes: Uint8Array; widthPt: number; heightPt: number } | null> {
-  const lines = text.replace(/\r\n/g, '\n').split('\n');
-  if (lines.every((l) => !l.trim())) return null;
+  const rawLines = text.replace(/\r\n/g, '\n').split('\n');
+  if (rawLines.every((l) => !l.trim())) return null;
 
   const dpr = 3;
   const lineHeightPt = fontSizePt * 1.35;
@@ -75,6 +95,11 @@ async function renderTextToPngBytes(
   const mCtx = measureCanvas.getContext('2d');
   if (!mCtx) return null;
   mCtx.font = fontSpec;
+
+  const maxContentPx = maxWidthPt ? Math.max(24, (maxWidthPt - padPt * 2) * dpr) : null;
+  const lines = maxContentPx
+    ? rawLines.flatMap((line) => wrapCanvasLine(mCtx, line, maxContentPx))
+    : rawLines;
 
   let maxLinePx = 0;
   for (const line of lines) {
@@ -190,7 +215,16 @@ export async function exportPdfWithInkStrokes(
         }
       } else if (stroke.tool === 'typewriter' && stroke.text_content?.trim()) {
         const fontSizePt = Math.max(8, stroke.stroke_width * widthScale);
-        const rendered = await renderTextToPngBytes(stroke.text_content, stroke.color, fontSizePt);
+        const boxWidthPt =
+          pts.length >= 2 && pts[1].x > pts[0].x + 0.04
+            ? (pts[1].x - pts[0].x) * pageWidth
+            : undefined;
+        const rendered = await renderTextToPngBytes(
+          stroke.text_content,
+          stroke.color,
+          fontSizePt,
+          boxWidthPt,
+        );
         if (!rendered) continue;
         const img = await pdfDoc.embedPng(rendered.pngBytes);
         const anchor = toPdfPoint(pts[0], pageWidth, pageHeight, rotationDeg);

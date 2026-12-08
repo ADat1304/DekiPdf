@@ -7,9 +7,12 @@ import {
   Cpu,
   ExternalLink,
   FileText,
+  Keyboard,
   KeyRound,
+  RotateCcw,
   Save,
   SlidersHorizontal,
+  X,
 } from 'lucide-react';
 import type { AiProvider } from '../../types/erd';
 import { useAuth } from '../../app/providers/AuthProvider';
@@ -22,6 +25,15 @@ import {
   type GdriveStatus,
 } from '../../shared/api';
 import { useGoBack } from '../../shared/hooks/useGoBack';
+import {
+  DEFAULT_KEYBOARD_SHORTCUTS,
+  SHORTCUT_DEFINITIONS,
+  SHORTCUT_GROUPS,
+  eventToShortcutCombo,
+  formatShortcutLabel,
+  type KeyboardShortcutsMap,
+  type ShortcutActionId,
+} from '../../shared/constants/shortcuts';
 
 export const SettingsPage: React.FC = () => {
   const { backendDefaultProvider, backendInfo } = useAuth();
@@ -87,6 +99,10 @@ export const SettingsPage: React.FC = () => {
   const [ctrlWheelZoom, setCtrlWheelZoom] = useState(preferences.ctrlWheelZoom);
   const [autoOcrOnUpload, setAutoOcrOnUpload] = useState(preferences.autoOcrOnUpload);
   const [flashcardFront, setFlashcardFront] = useState<'en' | 'vi'>(preferences.flashcardFront);
+  const [shortcuts, setShortcuts] = useState<KeyboardShortcutsMap>(() => ({
+    ...preferences.shortcuts,
+  }));
+  const [recordingActionId, setRecordingActionId] = useState<ShortcutActionId | null>(null);
 
   const [provider, setProvider] = useState<AiProvider>(aiSettings.provider);
   const [apiKey, setApiKey] = useState(aiSettings.apiKey);
@@ -95,11 +111,72 @@ export const SettingsPage: React.FC = () => {
     aiSettings.preserveEditedOnRescan,
   );
 
+  // Capture key combination while user is rebinding a shortcut
+  useEffect(() => {
+    if (!recordingActionId) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (e.key === 'Escape') {
+        setRecordingActionId(null);
+        return;
+      }
+
+      if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        setShortcuts((prev) => ({ ...prev, [recordingActionId]: '' }));
+        setRecordingActionId(null);
+        return;
+      }
+
+      const combo = eventToShortcutCombo(e);
+      if (!combo) return;
+
+      setShortcuts((prev) => {
+        const next = { ...prev };
+        const conflictEntry = SHORTCUT_DEFINITIONS.find(
+          (def) => def.id !== recordingActionId && next[def.id] === combo,
+        );
+        if (conflictEntry) {
+          next[conflictEntry.id] = '';
+          const currentDef = SHORTCUT_DEFINITIONS.find((def) => def.id === recordingActionId);
+          pushToast(
+            'info',
+            `Đã chuyển phím "${formatShortcutLabel(combo)}" từ "${conflictEntry.label}" sang "${currentDef?.label || recordingActionId}".`,
+          );
+        }
+        next[recordingActionId] = combo;
+        return next;
+      });
+      setRecordingActionId(null);
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-shortcut-recorder]')) return;
+      setRecordingActionId(null);
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('pointerdown', onPointerDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('pointerdown', onPointerDown, true);
+    };
+  }, [pushToast, recordingActionId]);
+
+  const handleResetShortcuts = () => {
+    setShortcuts({ ...DEFAULT_KEYBOARD_SHORTCUTS });
+    setRecordingActionId(null);
+    pushToast('info', 'Đã đặt lại toàn bộ phím tắt về mặc định (bấm Lưu cài đặt để áp dụng).');
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     saveSettings(
       { provider, apiKey, aiModel, preserveEditedOnRescan },
-      { ctrlWheelZoom, autoOcrOnUpload, flashcardFront },
+      { ctrlWheelZoom, autoOcrOnUpload, flashcardFront, shortcuts },
     );
     pushToast('success', 'Đã lưu cài đặt.');
     goBackOrFallback('/library');
@@ -206,6 +283,79 @@ export const SettingsPage: React.FC = () => {
                   <option value="vi">Tiếng Việt (Việt → Anh)</option>
                 </select>
               </div>
+            </div>
+          </section>
+
+          <section className="settings-section-card">
+            <div className="settings-section-head-row">
+              <div className="settings-section-head">
+                <Keyboard size={16} />
+                <div>
+                  <h2>Phím tắt bàn phím (Laptop / Desktop)</h2>
+                  <p>
+                    Nhấn vào ô phím để đổi phím tắt mới (hỗ trợ phím đơn hoặc tổ hợp Ctrl/Alt/Shift).
+                    Nhấn <code>Esc</code> để hủy, <code>Backspace</code> để bỏ gán. Phím tắt tự tạm
+                    tắt khi bạn đang gõ chữ.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn-ghost-sm"
+                onClick={handleResetShortcuts}
+                title="Khôi phục tất cả phím tắt về mặc định"
+              >
+                <RotateCcw size={13} /> Mặc định
+              </button>
+            </div>
+
+            <div className="shortcuts-groups">
+              {SHORTCUT_GROUPS.map((group) => {
+                const items = SHORTCUT_DEFINITIONS.filter((def) => def.group === group.id);
+                return (
+                  <div key={group.id} className="shortcuts-group">
+                    <div className="shortcuts-group-title">{group.title}</div>
+                    <div className="shortcuts-grid">
+                      {items.map((def) => {
+                        const isRecording = recordingActionId === def.id;
+                        const currentBinding = shortcuts[def.id];
+                        return (
+                          <div key={def.id} className="shortcut-row" data-shortcut-recorder>
+                            <span className="shortcut-action-label">{def.label}</span>
+                            <div className="shortcut-key-controls">
+                              <button
+                                type="button"
+                                className={`shortcut-key-btn ${isRecording ? 'is-recording' : ''} ${!currentBinding ? 'is-empty' : ''}`}
+                                aria-label={`Đổi phím tắt cho ${def.label}`}
+                                onClick={() =>
+                                  setRecordingActionId((prev) => (prev === def.id ? null : def.id))
+                                }
+                              >
+                                {isRecording
+                                  ? 'Nhấn phím...'
+                                  : formatShortcutLabel(currentBinding)}
+                              </button>
+                              {currentBinding && !isRecording && (
+                                <button
+                                  type="button"
+                                  className="shortcut-clear-btn"
+                                  title={`Bỏ gán phím tắt cho ${def.label}`}
+                                  aria-label={`Bỏ gán phím tắt cho ${def.label}`}
+                                  onClick={() =>
+                                    setShortcuts((prev) => ({ ...prev, [def.id]: '' }))
+                                  }
+                                >
+                                  <X size={12} />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </section>
 
