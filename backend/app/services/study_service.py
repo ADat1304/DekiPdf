@@ -60,7 +60,7 @@ def compute_deck_progress(
             if last_reviewed is None or prog.last_reviewed_at > last_reviewed:
                 last_reviewed = prog.last_reviewed_at
 
-    raw_pct = round(((mastered * 1.0 + learning * 0.5) / total) * 100)
+    raw_pct = round((mastered / total) * 100)
     progress_pct = max(0, min(100, raw_pct))
 
     return {
@@ -106,7 +106,7 @@ def apply_sm2_review(progress: CardStudyProgress, rating: StudyRating, now: date
         else:
             interval = max(1, round(interval * ef))
         reps += 1
-        mastery = "mastered" if interval >= 7 else "learning"
+        mastery = "learning"
         next_review = current_time + timedelta(days=interval)
     else:  # rating == "easy"
         if reps == 0:

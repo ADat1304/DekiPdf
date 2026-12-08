@@ -1,0 +1,48 @@
+import type { ExportPreset } from '../../types/erd';
+
+export const DEFAULT_PRESETS: ExportPreset[] = [
+  {
+    id: 'preset-quizlet-tab',
+    name: 'Quizlet (Tab / Xuống dòng)',
+    export_format: 'txt',
+    term_def_delimiter: '\t',
+    card_delimiter: '\n',
+    include_header: false,
+    escape_strategy: 'replace',
+    is_default: true,
+    updated_at: new Date().toISOString(),
+  },
+  {
+    id: 'preset-xlsx-standard',
+    name: 'Excel Chuẩn (.xlsx)',
+    export_format: 'xlsx',
+    term_def_delimiter: '\t',
+    card_delimiter: '\n',
+    include_header: true,
+    escape_strategy: 'quote',
+    is_default: false,
+    updated_at: new Date().toISOString(),
+  },
+  {
+    id: 'preset-anki-semicolon',
+    name: 'Anki / Text (Chấm phẩy ;)',
+    export_format: 'txt',
+    term_def_delimiter: ';',
+    card_delimiter: '\n',
+    include_header: false,
+    escape_strategy: 'quote',
+    is_default: false,
+    updated_at: new Date().toISOString(),
+  },
+  {
+    id: 'preset-csv-standard',
+    name: 'CSV Phẩy (Excel UTF-8)',
+    export_format: 'csv',
+    term_def_delimiter: ',',
+    card_delimiter: '\n',
+    include_header: true,
+    escape_strategy: 'quote',
+    is_default: false,
+    updated_at: new Date().toISOString(),
+  },
+];

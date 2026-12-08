@@ -1,0 +1,173 @@
+
+/* =========================================================
+   Unslop Treatment Refinements — Paper & Ink Study Notebook
+   ========================================================= */
+
+.tab-badge,
+.count-pill,
+.zoom-label-btn,
+.study-progress-meta,
+.metric-box strong,
+.page-pill {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Compact App Workspace Header (replaces marketing landing hero) */
+.welcome-screen {
+  padding: 28px 24px 40px;
+  gap: 20px;
+}
+
+.workspace-home-header {
+  width: 100%;
+  max-width: var(--content-max);
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.workspace-home-title h1 {
+  margin: 0 0 4px;
+  font-family: var(--font-serif);
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.workspace-home-title p {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--text-muted);
+}
+
+.workspace-home-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.workspace-home-buttons {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.recent-docs-card {
+  max-width: var(--content-max);
+}
+
+.ocr-upload-option {
+  margin-top: 0;
+  font-size: 12px;
+}
+
+/* Index-Card Signature Top Rule on Flashcards */
+.flashcard-face {
+  border-top: 3px solid var(--primary);
+}
+
+.flashcard-face .card-face-header {
+  padding-bottom: 10px;
+  border-bottom: 1px dashed var(--border);
+}
+
+/* Semantic Interactive Row Buttons (replacing clickable divs) */
+.pdf-highlight-rect {
+  border: none;
+  padding: 0;
+}
+
+.ann-jump-btn {
+  display: block;
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+}
+
+.ann-user-input-btn {
+  display: block;
+  width: 100%;
+  border: 1px solid transparent;
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  white-space: pre-wrap;
+  cursor: pointer;
+}
+
+.ann-user-input-btn:hover {
+  border-color: var(--border-strong);
+}
+
+.folder-toggle-btn,
+.explorer-file-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.flashcard-flip-trigger {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  text-align: inherit;
+  font-family: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  gap: 14px;
+}
+
+.modal-backdrop-btn {
+  position: fixed;
+  inset: 0;
+  border: none;
+  background: rgba(28, 25, 23, 0.45);
+  cursor: default;
+  z-index: 99;
+}
+
+.modal-card {
+  position: relative;
+  z-index: 101;
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  .flashcard-inner,
+  .progress-fill,
+  .audio-accent-btn,
+  .srs-btn,
+  .annotation-card {
+    transition: none !important;
+  }
+}
+

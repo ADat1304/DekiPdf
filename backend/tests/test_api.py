@@ -375,8 +375,39 @@ def test_compute_deck_progress_empty_and_srs_formula():
     assert stats["learning"] == 1
     assert stats["new_count"] == 1
     assert stats["due"] == 2
-    assert stats["progress_pct"] == round(((2 * 1.0 + 1 * 0.5) / 4) * 100)
+    assert stats["progress_pct"] == round((2 / 4) * 100)
     assert stats["last_reviewed_at"] == now - timedelta(hours=1)
+
+
+def test_apply_sm2_review_only_easy_marks_mastered():
+    from datetime import datetime
+    from app.models import CardStudyProgress
+    from app.services.study_service import apply_sm2_review, compute_deck_progress
+
+    now = datetime(2026, 12, 8, 12, 0, 0)
+    c1 = CardStudyProgress(card_id="c1")
+    c2 = CardStudyProgress(card_id="c2")
+
+    # Again, Hard, and even repeated Good keep mastery_level as "learning"
+    apply_sm2_review(c1, "again", now=now)
+    assert c1.mastery_level == "learning"
+    apply_sm2_review(c1, "hard", now=now)
+    assert c1.mastery_level == "learning"
+    for _ in range(4):
+        apply_sm2_review(c1, "good", now=now)
+        assert c1.mastery_level == "learning"
+
+    apply_sm2_review(c2, "good", now=now)
+    assert compute_deck_progress([c1, c2], now=now)["progress_pct"] == 0
+
+    # Clicking Easy marks a card mastered; deck reaches 100% only when all cards are Easy
+    apply_sm2_review(c1, "easy", now=now)
+    assert c1.mastery_level == "mastered"
+    assert compute_deck_progress([c1, c2], now=now)["progress_pct"] == 50
+
+    apply_sm2_review(c2, "easy", now=now)
+    assert c2.mastery_level == "mastered"
+    assert compute_deck_progress([c1, c2], now=now)["progress_pct"] == 100
 
 
 def test_study_overview_recent_decks_and_srs_progress(monkeypatch, tmp_path):
@@ -435,7 +466,7 @@ def test_study_overview_recent_decks_and_srs_progress(monkeypatch, tmp_path):
         assert top1["last_opened_at"] is not None
         assert top1["mastered_count"] == 1
         assert top1["learning_count"] == 1
-        assert top1["progress_pct"] == 75
+        assert top1["progress_pct"] == 50
 
         # 3. Upload a PDF with 1 manual card & open it for study (>1s later for MySQL DATETIME precision)
         import time

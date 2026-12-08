@@ -1,0 +1,157 @@
+import React from 'react';
+import { Flag, Highlighter, StickyNote } from 'lucide-react';
+import type { ItemType, NormalizedRect } from '../../../types/erd';
+
+export interface PendingSelection {
+  pageNumber: number;
+  selectedText: string;
+  rects: NormalizedRect[];
+  anchorRect: DOMRect;
+}
+
+const COLOR_OPTIONS = [
+  { id: 'amber', label: 'Vàng', hex: '#fbbf24' },
+  { id: 'emerald', label: 'Xanh lá', hex: '#34d399' },
+  { id: 'sky', label: 'Xanh dương', hex: '#38bdf8' },
+  { id: 'rose', label: 'Hồng', hex: '#fb7185' },
+];
+
+interface SelectionPopoverProps {
+  pendingSelection: PendingSelection;
+  composerMode: ItemType | null;
+  draftInput: string;
+  draftColor: string;
+  draftFlagged: boolean;
+  onSelectComposerMode: (mode: ItemType) => void;
+  onQuickHighlight: (flagged: boolean) => void;
+  onChangeDraftInput: (value: string) => void;
+  onChangeDraftColor: (color: string) => void;
+  onChangeDraftFlagged: (flagged: boolean) => void;
+  onSaveComposer: () => void;
+  onCancel: () => void;
+}
+
+export const SelectionPopover: React.FC<SelectionPopoverProps> = ({
+  pendingSelection,
+  composerMode,
+  draftInput,
+  draftColor,
+  draftFlagged,
+  onSelectComposerMode,
+  onQuickHighlight,
+  onChangeDraftInput,
+  onChangeDraftColor,
+  onChangeDraftFlagged,
+  onSaveComposer,
+  onCancel,
+}) => (
+  <div
+    className="selection-popover"
+    style={{
+      left: `${Math.max(16, Math.min(window.innerWidth - 360, pendingSelection.anchorRect.left))}px`,
+      top: `${Math.max(72, Math.min(window.innerHeight - 280, pendingSelection.anchorRect.bottom + 8))}px`,
+    }}
+  >
+    {!composerMode ? (
+      <div className="popover-quick-actions">
+        <button
+          type="button"
+          className="popover-btn primary"
+          onClick={() => onSelectComposerMode('highlight')}
+        >
+          <Highlighter size={14} /> Highlight + Nghĩa
+        </button>
+        <button
+          type="button"
+          className="popover-btn"
+          onClick={() => onQuickHighlight(true)}
+          title="Tạo highlight và cắm cờ ngay (AI tự bổ sung nghĩa nếu cần)"
+        >
+          <Flag size={14} /> Highlight &amp; Cắm cờ
+        </button>
+        <button
+          type="button"
+          className="popover-btn violet"
+          onClick={() => onSelectComposerMode('note')}
+        >
+          <StickyNote size={14} /> Thêm Note
+        </button>
+        <button type="button" className="popover-btn close" onClick={onCancel}>
+          ✕
+        </button>
+      </div>
+    ) : (
+      <div className="popover-composer">
+        <div className="composer-header">
+          <span>
+            {composerMode === 'highlight'
+              ? 'Highlight Từ vựng / Cụm từ'
+              : 'Ghi chú Cấu trúc / Lưu ý'}
+          </span>
+          <span className="composer-page">Trang {pendingSelection.pageNumber}</span>
+        </div>
+
+        {pendingSelection.selectedText && (
+          <div className="composer-selected-quote">“{pendingSelection.selectedText}”</div>
+        )}
+
+        <textarea
+          autoFocus
+          rows={3}
+          className="composer-textarea"
+          aria-label={
+            composerMode === 'highlight'
+              ? 'Nghĩa tiếng Việt hoặc ghi chú cho Highlight'
+              : 'Nội dung ghi chú cấu trúc hoặc lưu ý'
+          }
+          placeholder={
+            composerMode === 'highlight'
+              ? 'Nhập nghĩa tiếng Việt / ghi chú (có thể bỏ trống để AI gợi ý từ ngữ cảnh)...'
+              : 'Nhập cấu trúc câu, mẹo làm bài hoặc lưu ý ngữ pháp (VD: Not only + aux + S + V: Đảo ngữ nhấn mạnh)...'
+          }
+          value={draftInput}
+          onChange={(e) => onChangeDraftInput(e.target.value)}
+        />
+
+        {composerMode === 'highlight' && (
+          <div className="composer-colors">
+            <span>Màu:</span>
+            {COLOR_OPTIONS.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className={`color-dot ${draftColor === c.id ? 'active' : ''}`}
+                style={{ backgroundColor: c.hex }}
+                onClick={() => onChangeDraftColor(c.id)}
+                title={c.label}
+              />
+            ))}
+          </div>
+        )}
+
+        <label className="composer-flag-check">
+          <input
+            type="checkbox"
+            checked={draftFlagged}
+            onChange={(e) => onChangeDraftFlagged(e.target.checked)}
+          />
+          <Flag size={13} /> Cắm cờ để đưa vào quét AI tạo Flashcard
+        </label>
+
+        <div className="composer-actions">
+          <button type="button" className="btn-ghost-sm" onClick={onCancel}>
+            Hủy
+          </button>
+          <button
+            type="button"
+            className="btn-primary-sm"
+            disabled={composerMode === 'note' && !draftInput.trim()}
+            onClick={onSaveComposer}
+          >
+            Lưu mục đánh dấu
+          </button>
+        </div>
+      </div>
+    )}
+  </div>
+);

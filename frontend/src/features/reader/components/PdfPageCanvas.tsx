@@ -7,15 +7,17 @@ import type {
   InkStroke,
   InkTool,
   NormalizedRect,
-} from '../types/erd';
-import { computeSelectionRects } from '../services/pdfService';
+} from '../../../types/erd';
+import { computeSelectionRects } from '../../../services/pdfService';
 
 interface PdfPageCanvasProps {
   pdfDoc: PDFDocumentProxy;
   pageNumber: number;
   scale: number;
-  annotations: AnnotationItem[];
-  inkStrokes: InkStroke[];
+  shouldRender: boolean;
+  estimatedBaseDims: { width: number; height: number };
+  pageAnnotations: AnnotationItem[];
+  pageStrokes: InkStroke[];
   activeTool: ActiveDrawTool;
   drawColor: string;
   strokeWidth: number;
@@ -41,7 +43,7 @@ interface PdfPageCanvasProps {
     strokeId: string,
     patch: Partial<Pick<InkStroke, 'text_content' | 'color' | 'stroke_width'>>,
   ) => Promise<void>;
-  onDeleteInkStroke: (strokeId: string) => Promise<void>;
+  onDeleteInkStroke: (stroke: InkStroke) => Promise<void>;
 }
 
 const COLOR_MAP: Record<string, string> = {
@@ -75,12 +77,14 @@ function buildSmoothSvgPath(points: InkPoint[], width: number, height: number): 
   return d;
 }
 
-export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
+const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
   pdfDoc,
   pageNumber,
   scale,
-  annotations,
-  inkStrokes,
+  shouldRender,
+  estimatedBaseDims,
+  pageAnnotations,
+  pageStrokes,
   activeTool,
   drawColor,
   strokeWidth,
@@ -96,25 +100,32 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textLayerRef = useRef<HTMLDivElement | null>(null);
 
-  const [pageDims, setPageDims] = useState<{ width: number; height: number }>({
-    width: 600,
-    height: 800,
-  });
+  const [pageDims, setPageDims] = useState<{ width: number; height: number }>(() => ({
+    width: Math.round(estimatedBaseDims.width * scale),
+    height: Math.round(estimatedBaseDims.height * scale),
+  }));
 
-  // Drawing in-progress state
   const isPointerDownRef = useRef(false);
   const erasedDuringDragRef = useRef<Set<string>>(new Set());
   const [draftPoints, setDraftPoints] = useState<InkPoint[]>([]);
   const [draftRect, setDraftRect] = useState<{ start: InkPoint; end: InkPoint } | null>(null);
 
-  // Typewriter inline editor state
   const [typewriterDraft, setTypewriterDraft] = useState<{
     point: InkPoint;
     text: string;
     editingStrokeId?: string;
+    editingStroke?: InkStroke;
   } | null>(null);
 
   useEffect(() => {
+    if (!shouldRender) {
+      setPageDims({
+        width: Math.round(estimatedBaseDims.width * scale),
+        height: Math.round(estimatedBaseDims.height * scale),
+      });
+      return;
+    }
+
     let cancelled = false;
     let renderTask: RenderTask | null = null;
     let textLayer: TextLayer | null = null;
@@ -181,7 +192,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
       renderTask?.cancel();
       textLayer?.cancel();
     };
-  }, [pdfDoc, pageNumber, scale]);
+  }, [pdfDoc, pageNumber, scale, shouldRender, estimatedBaseDims.width, estimatedBaseDims.height]);
 
   const getNormalizedPoint = (e: React.PointerEvent): InkPoint | null => {
     const wrapper = wrapperRef.current;
@@ -194,7 +205,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
   };
 
   const handleMouseUp = () => {
-    if (activeTool !== 'select') return;
+    if (activeTool !== 'select' || !shouldRender) return;
     const wrapper = wrapperRef.current;
     if (!wrapper) return;
     const selection = window.getSelection();
@@ -301,23 +312,24 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
     }
   };
 
-  const handleEraseTarget = (strokeId: string) => {
+  const handleEraseTarget = (stroke: InkStroke) => {
     if (activeTool !== 'eraser') return;
-    if (erasedDuringDragRef.current.has(strokeId)) return;
-    erasedDuringDragRef.current.add(strokeId);
-    void onDeleteInkStroke(strokeId);
+    if (erasedDuringDragRef.current.has(stroke.id)) return;
+    erasedDuringDragRef.current.add(stroke.id);
+    void onDeleteInkStroke(stroke);
   };
 
   const commitTypewriterDraft = async () => {
     if (!typewriterDraft) return;
     const trimmed = typewriterDraft.text.trim();
     const editingId = typewriterDraft.editingStrokeId;
+    const editingStroke = typewriterDraft.editingStroke;
     const pt = typewriterDraft.point;
     setTypewriterDraft(null);
 
     if (editingId) {
       if (!trimmed) {
-        await onDeleteInkStroke(editingId);
+        if (editingStroke) await onDeleteInkStroke(editingStroke);
       } else {
         await onUpdateInkStroke(editingId, { text_content: trimmed });
       }
@@ -336,8 +348,20 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
     });
   };
 
-  const pageAnnotations = annotations.filter((a) => a.page_number === pageNumber);
-  const pageStrokes = inkStrokes.filter((s) => s.page_number === pageNumber);
+  if (!shouldRender) {
+    return (
+      <div
+        id={`pdf-page-${pageNumber}`}
+        data-page-number={pageNumber}
+        ref={wrapperRef}
+        className="pdf-page-wrapper"
+        style={{ width: `${pageDims.width}px`, height: `${pageDims.height}px` }}
+      >
+        <div className="pdf-page-badge">Trang {pageNumber}</div>
+      </div>
+    );
+  }
+
   const vectorStrokes = pageStrokes.filter((s) => s.tool !== 'typewriter');
   const typewriterStrokes = pageStrokes.filter((s) => s.tool === 'typewriter');
   const widthScale = Math.min(pageDims.width, pageDims.height) / 600;
@@ -345,13 +369,14 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
   return (
     <div
       id={`pdf-page-${pageNumber}`}
+      data-page-number={pageNumber}
       ref={wrapperRef}
       className={`pdf-page-wrapper ${activeTool !== 'select' ? 'is-drawing-mode' : ''}`}
+      style={{ width: `${pageDims.width}px`, height: `${pageDims.height}px` }}
       onMouseUp={handleMouseUp}
     >
       <canvas ref={canvasRef} className="pdf-canvas" />
 
-      {/* Saved Highlights & Note Overlays */}
       <div className="pdf-overlay-layer" aria-hidden="true">
         {pageAnnotations.map((ann) => {
           const isFocused = ann.id === highlightedAnnotationId;
@@ -391,14 +416,12 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
         })}
       </div>
 
-      {/* Selectable PDF.js Text Layer */}
       <div
         ref={textLayerRef}
         className="textLayer pdf-text-layer"
         style={{ pointerEvents: activeTool === 'select' ? 'auto' : 'none' }}
       />
 
-      {/* Interactive SVG Ink & Shape Layer */}
       <svg
         className={`pdf-ink-layer tool-${activeTool}`}
         viewBox={`0 0 ${pageDims.width} ${pageDims.height}`}
@@ -426,12 +449,12 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                   if (activeTool === 'eraser') {
                     ev.stopPropagation();
                     isPointerDownRef.current = true;
-                    handleEraseTarget(stroke.id);
+                    handleEraseTarget(stroke);
                   }
                 }}
                 onPointerEnter={() => {
                   if (activeTool === 'eraser' && isPointerDownRef.current) {
-                    handleEraseTarget(stroke.id);
+                    handleEraseTarget(stroke);
                   }
                 }}
               >
@@ -473,12 +496,12 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                 if (activeTool === 'eraser') {
                   ev.stopPropagation();
                   isPointerDownRef.current = true;
-                  handleEraseTarget(stroke.id);
+                  handleEraseTarget(stroke);
                 }
               }}
               onPointerEnter={() => {
                 if (activeTool === 'eraser' && isPointerDownRef.current) {
-                  handleEraseTarget(stroke.id);
+                  handleEraseTarget(stroke);
                 }
               }}
             >
@@ -505,7 +528,6 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
           );
         })}
 
-        {/* Active in-progress freehand stroke */}
         {draftPoints.length > 0 && (activeTool === 'pencil' || activeTool === 'highlighter') && (
           <path
             d={buildSmoothSvgPath(draftPoints, pageDims.width, pageDims.height)}
@@ -520,7 +542,6 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
           />
         )}
 
-        {/* Active in-progress rectangle */}
         {draftRect && activeTool === 'rectangle' && (
           <rect
             x={Math.min(draftRect.start.x, draftRect.end.x) * pageDims.width}
@@ -537,7 +558,6 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
         )}
       </svg>
 
-      {/* Typewriter Text Overlay Layer */}
       <div className="pdf-typewriter-layer">
         {typewriterStrokes.map((item) => {
           const anchor = item.points_json[0];
@@ -568,12 +588,13 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
               onClick={(ev) => {
                 ev.stopPropagation();
                 if (activeTool === 'eraser') {
-                  void onDeleteInkStroke(item.id);
+                  void onDeleteInkStroke(item);
                 } else if (activeTool === 'typewriter') {
                   setTypewriterDraft({
                     point: anchor,
                     text: item.text_content || '',
                     editingStrokeId: item.id,
+                    editingStroke: item,
                   });
                 }
               }}
@@ -640,3 +661,5 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
     </div>
   );
 };
+
+export const PdfPageCanvas = React.memo(PdfPageCanvasInner);
