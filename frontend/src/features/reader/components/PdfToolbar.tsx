@@ -1,0 +1,163 @@
+import React from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  FolderPlus,
+  Plus,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import type { ActiveDrawTool } from '../../../types/erd';
+
+const TOOL_LABELS: Record<ActiveDrawTool, string> = {
+  select: 'Chọn chữ',
+  pencil: 'Pencil',
+  highlighter: 'Dạ quang',
+  eraser: 'Eraser',
+  rectangle: 'Rectangle',
+  typewriter: 'Typewriter',
+};
+
+interface PdfToolbarProps {
+  scale: number;
+  totalPages: number;
+  currentPageInput: string;
+  activeTool: ActiveDrawTool;
+  onChangeScale: (updater: (prev: number) => number) => void;
+  onResetScale: () => void;
+  onChangePageInput: (value: string) => void;
+  onPageInputFocusChange: (focused: boolean) => void;
+  onJumpToPage: (pageNum: number) => void;
+  onResetTool: () => void;
+  onSaveToFolder?: () => void;
+  onOpenPageNote: () => void;
+}
+
+export const PdfToolbar: React.FC<PdfToolbarProps> = ({
+  scale,
+  totalPages,
+  currentPageInput,
+  activeTool,
+  onChangeScale,
+  onResetScale,
+  onChangePageInput,
+  onPageInputFocusChange,
+  onJumpToPage,
+  onResetTool,
+  onSaveToFolder,
+  onOpenPageNote,
+}) => (
+  <div className="pdf-toolbar" role="toolbar" aria-label="Công cụ trang PDF">
+    <div className="toolbar-group toolbar-group-zoom">
+      <div className="toolbar-segmented" role="group" aria-label="Phóng to và thu nhỏ">
+        <button
+          type="button"
+          className="btn-icon toolbar-seg-btn"
+          onClick={() => onChangeScale((s) => Math.max(0.5, +(s - 0.15).toFixed(2)))}
+          title="Thu nhỏ"
+          aria-label="Thu nhỏ"
+          disabled={scale <= 0.5}
+        >
+          <ZoomOut size={15} />
+        </button>
+        <button
+          type="button"
+          className="zoom-label-btn"
+          onClick={onResetScale}
+          title="Nhấn để đặt lại 125%"
+          aria-label={`Tỷ lệ hiển thị ${Math.round(scale * 100)}%, nhấn để đặt lại 125%`}
+        >
+          {Math.round(scale * 100)}%
+        </button>
+        <button
+          type="button"
+          className="btn-icon toolbar-seg-btn"
+          onClick={() => onChangeScale((s) => Math.min(2.5, +(s + 0.15).toFixed(2)))}
+          title="Phóng to"
+          aria-label="Phóng to"
+          disabled={scale >= 2.5}
+        >
+          <ZoomIn size={15} />
+        </button>
+      </div>
+    </div>
+
+    <div className="toolbar-group toolbar-group-page">
+      <button
+        type="button"
+        className="btn-icon toolbar-nav-btn"
+        onClick={() => onJumpToPage((Number(currentPageInput) || 1) - 1)}
+        disabled={(Number(currentPageInput) || 1) <= 1}
+        title="Trang trước"
+        aria-label="Trang trước"
+      >
+        <ChevronLeft size={15} />
+      </button>
+      <label className="toolbar-page-field">
+        <span className="toolbar-label">Trang</span>
+        <input
+          type="number"
+          min={1}
+          max={totalPages}
+          value={currentPageInput}
+          aria-label="Số trang hiện tại"
+          onFocus={() => onPageInputFocusChange(true)}
+          onBlur={() => onPageInputFocusChange(false)}
+          onChange={(e) => onChangePageInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') onJumpToPage(Number(currentPageInput));
+          }}
+          className="page-input"
+        />
+        <span className="toolbar-label toolbar-page-total">/ {totalPages}</span>
+      </label>
+      <button
+        type="button"
+        className="btn-icon toolbar-nav-btn"
+        onClick={() => onJumpToPage((Number(currentPageInput) || 1) + 1)}
+        disabled={(Number(currentPageInput) || 1) >= totalPages}
+        title="Trang sau"
+        aria-label="Trang sau"
+      >
+        <ChevronRight size={15} />
+      </button>
+      <button
+        type="button"
+        className="btn-ghost-sm"
+        onClick={() => onJumpToPage(Number(currentPageInput))}
+      >
+        Đi tới
+      </button>
+    </div>
+
+    <div className="toolbar-group toolbar-group-actions">
+      {activeTool !== 'select' && (
+        <button
+          type="button"
+          className="toolbar-active-tool-pill"
+          onClick={onResetTool}
+          title="Nhấn hoặc bấm Esc để quay lại chế độ chọn chữ"
+        >
+          Đang dùng: <strong>{TOOL_LABELS[activeTool]}</strong> · Esc
+        </button>
+      )}
+      {onSaveToFolder && (
+        <button
+          type="button"
+          className="btn-primary-sm"
+          onClick={onSaveToFolder}
+          title="Lưu các thẻ của tài liệu PDF này thành 1 bộ thẻ trong thư mục"
+        >
+          <FolderPlus size={14} /> Lưu vào thư mục
+        </button>
+      )}
+      <button
+        type="button"
+        className="btn-secondary-sm toolbar-note-btn"
+        onClick={onOpenPageNote}
+      >
+        <Plus size={15} /> Thêm Note trang
+      </button>
+    </div>
+  </div>
+);

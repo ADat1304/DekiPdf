@@ -1,0 +1,509 @@
+
+/* =========================================================
+   Mobile Responsive UI (Approach A: Bottom Tab Bar + Drawer)
+   ========================================================= */
+
+.mobile-bottom-nav,
+.mobile-study-bar,
+.mobile-drawer-close-btn,
+.mobile-drawer-backdrop {
+  display: none;
+}
+
+@supports (height: 100dvh) {
+  .app-shell {
+    height: 100dvh;
+  }
+
+  .auth-page {
+    min-height: 100dvh;
+  }
+}
+
+@media (max-width: 768px) {
+  .top-navbar {
+    height: 52px;
+    padding: 0 12px;
+    gap: 8px;
+  }
+
+  .brand-sub,
+  .main-tabs,
+  .active-doc-pill,
+  .user-account-name {
+    display: none;
+  }
+
+  .brand-title {
+    font-size: 16px;
+  }
+
+  .brand-logo {
+    width: 30px;
+    height: 30px;
+    font-size: 12px;
+  }
+
+  .header-actions {
+    gap: 6px;
+  }
+
+  .header-actions .btn-secondary-sm,
+  .header-actions .btn-ghost-sm {
+    padding: 6px 10px;
+    font-size: 12.5px;
+    min-height: 36px;
+  }
+
+  .user-account-pill {
+    padding: 4px 6px;
+  }
+
+  .sub-back-bar {
+    padding: 4px 12px;
+  }
+
+  /* Bottom Tab Bar */
+  .mobile-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    background: var(--bg-surface);
+    border-top: 1px solid var(--border);
+    padding: 4px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+    flex-shrink: 0;
+    z-index: 35;
+  }
+
+  .mobile-nav-btn {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 46px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: color 0.15s ease, background-color 0.15s ease;
+  }
+
+  .mobile-nav-btn.active {
+    color: var(--primary);
+    background: var(--primary-soft);
+  }
+
+  .mobile-nav-btn:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+  }
+
+  .mobile-nav-badge {
+    position: absolute;
+    top: 3px;
+    right: calc(50% - 26px);
+    min-width: 17px;
+    height: 17px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--primary);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Study Layout: Slide-over Folder Drawer */
+  .study-layout-grid {
+    display: block;
+    position: relative;
+    height: 100%;
+    overflow: hidden;
+  }
+
+  .mobile-drawer-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(28, 25, 23, 0.42);
+    border: none;
+    z-index: 50;
+    cursor: pointer;
+  }
+
+  .vocab-explorer-sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: min(84vw, 310px);
+    z-index: 60;
+    border-right: 1px solid var(--border);
+    border-left: none;
+    border-bottom: none;
+    box-shadow: var(--shadow-md);
+    transform: translateX(-105%);
+    transition: transform 0.22s ease;
+  }
+
+  .vocab-explorer-sidebar.open {
+    transform: translateX(0);
+  }
+
+  .mobile-drawer-close-btn {
+    display: inline-flex;
+  }
+
+  .mobile-study-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    max-width: none;
+  }
+
+  .study-screen {
+    padding: 12px 14px 28px;
+    gap: 14px;
+  }
+
+  .study-home-header {
+    gap: 10px;
+    padding-bottom: 10px;
+  }
+
+  .study-home-header h2 {
+    font-size: 18px;
+  }
+
+  .study-recent-grid,
+  .study-deck-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .study-topbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .filter-pills,
+  .study-toolbar-actions {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .vocab-file-banner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .vocab-banner-actions {
+    flex-wrap: wrap;
+  }
+
+  /* Flashcard & SRS Rating 2x2 Thumb Grid */
+  .flashcard-scene {
+    min-height: 250px;
+  }
+
+  .flashcard-face {
+    padding: 20px 16px;
+  }
+
+  .card-term-display {
+    font-size: 24px;
+  }
+
+  .card-def-display {
+    font-size: 16px;
+  }
+
+  .srs-rating-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+    width: 100%;
+  }
+
+  .srs-btn {
+    min-height: 48px;
+    padding: 10px 8px;
+  }
+
+  .study-nav-row {
+    gap: 8px;
+  }
+
+  .study-nav-row button {
+    min-height: 42px;
+    flex: 1;
+    justify-content: center;
+  }
+
+  /* Library / Welcome Screen */
+  .welcome-screen {
+    padding: 16px 14px 28px;
+  }
+
+  .workspace-home-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .workspace-home-title h1 {
+    font-size: 20px;
+  }
+
+  .recent-doc-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .recent-doc-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .recent-doc-actions .btn-primary-sm,
+  .recent-doc-actions .btn-secondary-sm {
+    min-height: 38px;
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  /* Review & Tables */
+  .review-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .review-header-actions {
+    flex-wrap: wrap;
+  }
+
+  .vocab-list-table-card,
+  .review-table-wrapper {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .review-table {
+    min-width: 560px;
+  }
+
+  /* PDF Workspace */
+  .pdf-toolbar {
+    padding: 8px 10px;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .pdf-scroll-container {
+    padding: 12px 8px;
+  }
+
+  /* Auth & Inputs (prevent iOS Safari auto-zoom on focus) */
+  .auth-card {
+    padding: 22px 18px;
+  }
+
+  .auth-input-wrap input,
+  .form-field input,
+  .form-field textarea,
+  .form-field select {
+    font-size: 16px;
+  }
+
+  .toast-container {
+    left: 12px;
+    right: 12px;
+    bottom: calc(66px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* =========================================================
+   Compact Deck Preview & Focus Learn Mode (/study/.../learn)
+   ========================================================= */
+
+.study-screen .study-topbar {
+  width: 100%;
+  max-width: none;
+  padding: 12px 16px;
+  flex-wrap: wrap;
+  overflow-x: visible;
+  row-gap: 8px;
+}
+
+.study-screen .study-topbar .filter-pills,
+.study-screen .study-toolbar-actions {
+  flex-wrap: wrap;
+}
+
+.study-screen .study-stage {
+  width: 100%;
+  max-width: 620px;
+  margin: 4px auto 0;
+  gap: 14px;
+}
+
+.flashcard-scene.preview-compact {
+  width: 100%;
+  max-width: 620px;
+  height: 255px;
+  min-height: 255px;
+}
+
+.flashcard-scene.preview-compact .flashcard-inner {
+  height: 100%;
+  min-height: 255px;
+}
+
+.flashcard-scene.preview-compact .flashcard-face {
+  padding: 18px 22px;
+}
+
+.flashcard-scene.preview-compact .card-primary-text {
+  font-size: 24px;
+}
+
+.flashcard-scene.preview-compact .card-answer-text {
+  font-size: 17px;
+}
+
+.app-main-focus {
+  height: 100%;
+  background: var(--bg-canvas);
+}
+
+.focus-learn-shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-canvas);
+}
+
+.focus-learn-screen {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 16px 20px 36px;
+  gap: 20px;
+}
+
+.focus-learn-header {
+  width: 100%;
+  max-width: 760px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.focus-learn-title-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  text-align: center;
+}
+
+.focus-learn-title {
+  font-size: 15px;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 360px;
+}
+
+.focus-learn-counter {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.focus-learn-screen .study-stage {
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+}
+
+.flashcard-scene.focus-learn-card {
+  width: 100%;
+  max-width: 680px;
+  height: 310px;
+  min-height: 310px;
+}
+
+.flashcard-scene.focus-learn-card .flashcard-inner {
+  height: 100%;
+  min-height: 310px;
+}
+
+.focus-nav-row {
+  margin-top: 10px;
+}
+
+.study-enter-learn-cta-wrap {
+  display: flex;
+  justify-content: center;
+  margin-top: 12px;
+}
+
+.study-enter-learn-cta {
+  padding: 10px 26px;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: 10px;
+}
+
+@media (max-width: 768px) {
+  .flashcard-scene.preview-compact {
+    max-width: 100%;
+    height: 230px;
+    min-height: 230px;
+  }
+
+  .flashcard-scene.preview-compact .flashcard-inner {
+    min-height: 230px;
+  }
+
+  .focus-learn-screen {
+    padding: 12px 14px calc(24px + env(safe-area-inset-bottom, 0px));
+    gap: 14px;
+  }
+
+  .focus-learn-title {
+    max-width: 170px;
+    font-size: 14px;
+  }
+
+  .flashcard-scene.focus-learn-card {
+    height: 260px;
+    min-height: 260px;
+  }
+
+  .flashcard-scene.focus-learn-card .flashcard-inner {
+    min-height: 260px;
+  }
+}

@@ -1,0 +1,54 @@
+import React, { Suspense, lazy } from 'react';
+import { Navigate, Route, Routes } from 'react-router';
+import { useAuth } from './providers/AuthProvider';
+import { AppShell } from './AppShell';
+import { AuthPage } from '../features/auth/AuthPage';
+import { LibraryPage } from '../features/library/LibraryPage';
+import { SettingsPage } from '../features/settings/SettingsPage';
+
+const ReaderPage = lazy(() => import('../features/reader/ReaderPage'));
+const ReviewPage = lazy(() => import('../features/review/ReviewPage'));
+const StudyRoutes = lazy(() => import('../features/study/StudyRoutes'));
+
+const RouteFallback: React.FC = () => (
+  <div className="welcome-screen">
+    <div className="empty-state-lg">Đang tải...</div>
+  </div>
+);
+
+export const AppRouter: React.FC = () => {
+  const { currentUser, authChecked } = useAuth();
+
+  if (!authChecked) {
+    return (
+      <div className="auth-page">
+        <div className="auth-loading-card">Đang kiểm tra phiên đăng nhập...</div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return (
+      <Routes>
+        <Route path="/login" element={<AuthPage mode="login" />} />
+        <Route path="/register" element={<AuthPage mode="register" />} />
+        <Route path="*" element={<Navigate to="/login" replace />} />
+      </Routes>
+    );
+  }
+
+  return (
+    <Suspense fallback={<RouteFallback />}>
+      <Routes>
+        <Route element={<AppShell />}>
+          <Route path="/library" element={<LibraryPage />} />
+          <Route path="/reader/:docId" element={<ReaderPage />} />
+          <Route path="/review/:docId" element={<ReviewPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/study/*" element={<StudyRoutes />} />
+          <Route path="*" element={<Navigate to="/library" replace />} />
+        </Route>
+      </Routes>
+    </Suspense>
+  );
+};

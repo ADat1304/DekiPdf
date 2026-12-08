@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
 import { BookOpen, LogIn, Mail, Lock, User as UserIcon, UserPlus } from 'lucide-react';
-import type { AuthConfig, AuthUser } from '../types/erd';
-import { fetchAuthConfig, googleAuthApi, loginApi, registerApi, setAuthToken } from '../services/api';
+import type { AuthConfig } from '../../types/erd';
+import { fetchAuthConfig, googleAuthApi, loginApi, registerApi, setAuthToken } from '../../shared/api';
+import { useAuth } from '../../app/providers/AuthProvider';
 
-interface AuthViewProps {
+interface AuthPageProps {
   mode: 'login' | 'register';
-  onSwitchMode: (mode: 'login' | 'register') => void;
-  onAuthenticated: (user: AuthUser) => void;
 }
 
 declare global {
@@ -35,7 +35,10 @@ declare global {
   }
 }
 
-export const AuthView: React.FC<AuthViewProps> = ({ mode, onSwitchMode, onAuthenticated }) => {
+export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
+  const navigate = useNavigate();
+  const { setAuthenticatedUser } = useAuth();
+
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -79,7 +82,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ mode, onSwitchMode, onAuthen
           try {
             const res = await googleAuthApi(response.credential);
             setAuthToken(res.access_token);
-            onAuthenticated(res.user);
+            setAuthenticatedUser(res.user);
           } catch (err) {
             setError(err instanceof Error ? err.message : 'Đăng nhập Google thất bại.');
           } finally {
@@ -116,7 +119,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ mode, onSwitchMode, onAuthen
     script.defer = true;
     script.onload = renderGoogleButton;
     document.head.appendChild(script);
-  }, [authConfig, mode, onAuthenticated]);
+  }, [authConfig, mode, setAuthenticatedUser]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -136,7 +139,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ mode, onSwitchMode, onAuthen
               password,
             });
       setAuthToken(res.access_token);
-      onAuthenticated(res.user);
+      setAuthenticatedUser(res.user);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Xác thực thất bại.');
     } finally {
@@ -161,7 +164,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ mode, onSwitchMode, onAuthen
             role="tab"
             aria-selected={mode === 'login'}
             className={`auth-mode-tab ${mode === 'login' ? 'active' : ''}`}
-            onClick={() => onSwitchMode('login')}
+            onClick={() => navigate('/login')}
           >
             <LogIn size={14} /> Đăng nhập
           </button>
@@ -170,7 +173,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ mode, onSwitchMode, onAuthen
             role="tab"
             aria-selected={mode === 'register'}
             className={`auth-mode-tab ${mode === 'register' ? 'active' : ''}`}
-            onClick={() => onSwitchMode('register')}
+            onClick={() => navigate('/register')}
           >
             <UserPlus size={14} /> Đăng ký
           </button>

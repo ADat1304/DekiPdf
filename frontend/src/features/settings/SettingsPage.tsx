@@ -1,30 +1,17 @@
 import React, { useState } from 'react';
 import { ArrowLeft, Cpu, FileText, KeyRound, Save, SlidersHorizontal } from 'lucide-react';
-import type { AiProvider, AiRuntimeSettings } from '../types/erd';
+import type { AiProvider } from '../../types/erd';
+import { useAuth } from '../../app/providers/AuthProvider';
+import { usePreferences } from '../../app/providers/PreferencesProvider';
+import { useToast } from '../../app/providers/ToastProvider';
+import { useGoBack } from '../../shared/hooks/useGoBack';
 
-export interface AppPreferences {
-  ctrlWheelZoom: boolean;
-  autoOcrOnUpload: boolean;
-  flashcardFront: 'en' | 'vi';
-}
+export const SettingsPage: React.FC = () => {
+  const { backendDefaultProvider, backendInfo } = useAuth();
+  const { aiSettings, preferences, saveSettings } = usePreferences();
+  const { pushToast } = useToast();
+  const goBackOrFallback = useGoBack();
 
-interface SettingsViewProps {
-  aiSettings: AiRuntimeSettings;
-  preferences: AppPreferences;
-  backendDefaultProvider: string;
-  backendInfo: { db: string; storage: string; ocr: boolean } | null;
-  onSaveAll: (nextAi: AiRuntimeSettings, nextPrefs: AppPreferences) => void;
-  onBack: () => void;
-}
-
-export const SettingsView: React.FC<SettingsViewProps> = ({
-  aiSettings,
-  preferences,
-  backendDefaultProvider,
-  backendInfo,
-  onSaveAll,
-  onBack,
-}) => {
   const [ctrlWheelZoom, setCtrlWheelZoom] = useState(preferences.ctrlWheelZoom);
   const [autoOcrOnUpload, setAutoOcrOnUpload] = useState(preferences.autoOcrOnUpload);
   const [flashcardFront, setFlashcardFront] = useState<'en' | 'vi'>(preferences.flashcardFront);
@@ -38,10 +25,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onSaveAll(
+    saveSettings(
       { provider, apiKey, aiModel, preserveEditedOnRescan },
       { ctrlWheelZoom, autoOcrOnUpload, flashcardFront },
     );
+    pushToast('success', 'Đã lưu cài đặt.');
+    goBackOrFallback('/library');
   };
 
   return (
@@ -52,18 +41,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <h1>Cài đặt ứng dụng</h1>
             <p>Quản lý thao tác đọc PDF, tự động OCR và cấu hình AI trích xuất thẻ.</p>
           </div>
-          <button type="button" className="btn-secondary-sm" onClick={onBack}>
+          <button
+            type="button"
+            className="btn-secondary-sm"
+            onClick={() => goBackOrFallback('/library')}
+          >
             <ArrowLeft size={14} /> Quay lại
           </button>
         </div>
 
         <form className="settings-form" onSubmit={handleSubmit}>
-          {/* Section 1: PDF Reader & OCR */}
           <section className="settings-section-card">
             <div className="settings-section-head">
               <FileText size={16} />
               <div>
-                <h2>Đọc PDF & Nhận diện chữ (OCR)</h2>
+                <h2>Đọc PDF &amp; Nhận diện chữ (OCR)</h2>
                 <p>Tùy chỉnh thao tác xem tài liệu và xử lý PDF scan ảnh.</p>
               </div>
             </div>
@@ -121,12 +113,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </section>
 
-          {/* Section 2: AI Extraction */}
           <section className="settings-section-card">
             <div className="settings-section-head">
               <KeyRound size={16} />
               <div>
-                <h2>AI Trích xuất & Chuẩn hóa Flashcard</h2>
+                <h2>AI Trích xuất &amp; Chuẩn hóa Flashcard</h2>
                 <p>
                   Mặc định Backend đang cấu hình provider:{' '}
                   <strong>{backendDefaultProvider}</strong>.
@@ -195,7 +186,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </section>
 
-          {/* Section 3: System status */}
           <section className="settings-section-card subtle">
             <div className="settings-section-head">
               <SlidersHorizontal size={16} />
@@ -210,7 +200,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <strong>{backendInfo?.db ? backendInfo.db.toUpperCase() : 'Chưa kết nối'}</strong>
               </div>
               <div className="system-stat-item">
-                <span>Lưu trữ PDF & Thư mục</span>
+                <span>Lưu trữ PDF &amp; Thư mục</span>
                 <strong>
                   {backendInfo?.storage === 'gdrive' ? 'Google Drive' : 'Local Server'}
                 </strong>
@@ -229,7 +219,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </section>
 
           <div className="settings-save-bar">
-            <button type="button" className="btn-ghost-sm" onClick={onBack}>
+            <button
+              type="button"
+              className="btn-ghost-sm"
+              onClick={() => goBackOrFallback('/library')}
+            >
               Hủy
             </button>
             <button type="submit" className="btn-primary-sm">

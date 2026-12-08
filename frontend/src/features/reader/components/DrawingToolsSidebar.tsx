@@ -1,0 +1,290 @@
+import React from 'react';
+import {
+  Download,
+  Eraser,
+  Highlighter,
+  MousePointer2,
+  Pencil,
+  Redo2,
+  Square,
+  Trash2,
+  Type,
+  Undo2,
+} from 'lucide-react';
+import type { ActiveDrawTool } from '../../../types/erd';
+
+const DRAW_COLORS = [
+  { label: 'Đen than', hex: '#1c1917' },
+  { label: 'Đỏ', hex: '#dc2626' },
+  { label: 'Xanh ngọc', hex: '#0f5c52' },
+  { label: 'Xanh dương', hex: '#2563eb' },
+  { label: 'Vàng cam', hex: '#d97706' },
+  { label: 'Tím', hex: '#7c3aed' },
+];
+
+const STROKE_WIDTH_PRESETS = [
+  { label: 'Mảnh', value: 1.8 },
+  { label: 'Vừa', value: 3.2 },
+  { label: 'Dày', value: 5.5 },
+];
+
+const FONT_SIZE_PRESETS = [
+  { label: 'Nhỏ', value: 13 },
+  { label: 'Vừa', value: 16 },
+  { label: 'Lớn', value: 22 },
+];
+
+interface DrawingToolsSidebarProps {
+  activeTool: ActiveDrawTool;
+  drawColor: string;
+  strokeWidth: number;
+  typewriterFontSize: number;
+  currentPageNumber: number;
+  currentPageStrokeCount: number;
+  totalStrokeCount: number;
+  canUndo: boolean;
+  canRedo: boolean;
+  isExportingPdf: boolean;
+  onSelectTool: (tool: ActiveDrawTool) => void;
+  onChangeDrawColor: (color: string) => void;
+  onChangeStrokeWidth: (width: number) => void;
+  onChangeTypewriterFontSize: (size: number) => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onClearPageInk: (pageNumber: number) => void;
+  onDownloadAnnotatedPdf: () => void;
+}
+
+export const DrawingToolsSidebar: React.FC<DrawingToolsSidebarProps> = ({
+  activeTool,
+  drawColor,
+  strokeWidth,
+  typewriterFontSize,
+  currentPageNumber,
+  currentPageStrokeCount,
+  totalStrokeCount,
+  canUndo,
+  canRedo,
+  isExportingPdf,
+  onSelectTool,
+  onChangeDrawColor,
+  onChangeStrokeWidth,
+  onChangeTypewriterFontSize,
+  onUndo,
+  onRedo,
+  onClearPageInk,
+  onDownloadAnnotatedPdf,
+}) => (
+  <div className="tools-sidebar-body" role="tabpanel" aria-label="Công cụ vẽ và ghi chú PDF">
+    <div className="tools-section">
+      <div className="tools-section-title">Tương tác</div>
+      <button
+        type="button"
+        className={`tool-choice-btn full ${activeTool === 'select' ? 'active' : ''}`}
+        onClick={() => onSelectTool('select')}
+      >
+        <MousePointer2 size={15} />
+        <span>Chọn chữ (Highlight / Note)</span>
+      </button>
+    </div>
+
+    <div className="tools-section">
+      <div className="tools-section-title">Draw</div>
+      <div className="tool-choice-grid">
+        <button
+          type="button"
+          className={`tool-choice-btn ${activeTool === 'pencil' ? 'active' : ''}`}
+          onClick={() => onSelectTool('pencil')}
+        >
+          <Pencil size={15} />
+          <span>Pencil</span>
+        </button>
+        <button
+          type="button"
+          className={`tool-choice-btn ${activeTool === 'highlighter' ? 'active' : ''}`}
+          onClick={() => {
+            onSelectTool('highlighter');
+            if (drawColor === '#1c1917') onChangeDrawColor('#d97706');
+          }}
+        >
+          <Highlighter size={15} />
+          <span>Dạ quang</span>
+        </button>
+        <button
+          type="button"
+          className={`tool-choice-btn ${activeTool === 'eraser' ? 'active' : ''}`}
+          onClick={() => onSelectTool('eraser')}
+        >
+          <Eraser size={15} />
+          <span>Eraser</span>
+        </button>
+      </div>
+    </div>
+
+    <div className="tools-section">
+      <div className="tools-section-title">Hình khối &amp; Chữ</div>
+      <div className="tool-choice-grid two-col">
+        <button
+          type="button"
+          className={`tool-choice-btn ${activeTool === 'rectangle' ? 'active' : ''}`}
+          onClick={() => onSelectTool('rectangle')}
+        >
+          <Square size={15} />
+          <span>Rectangle</span>
+        </button>
+        <button
+          type="button"
+          className={`tool-choice-btn ${activeTool === 'typewriter' ? 'active' : ''}`}
+          onClick={() => onSelectTool('typewriter')}
+        >
+          <Type size={15} />
+          <span>Typewriter</span>
+        </button>
+      </div>
+      {activeTool === 'typewriter' && (
+        <p className="tools-hint">
+          Nhấn vào vị trí bất kỳ trên trang PDF để gõ chữ, hoặc nhấn vào chữ đã viết để sửa.
+        </p>
+      )}
+      {activeTool === 'eraser' && (
+        <p className="tools-hint">
+          Nhấn hoặc kéo qua nét vẽ, khung chữ nhật hoặc chữ Typewriter để xóa.
+        </p>
+      )}
+    </div>
+
+    <div className="tools-section">
+      <div className="tools-section-title">Màu sắc</div>
+      <div className="tools-color-row">
+        {DRAW_COLORS.map((c) => (
+          <button
+            key={c.hex}
+            type="button"
+            className={`tool-color-swatch ${drawColor.toLowerCase() === c.hex ? 'active' : ''}`}
+            style={{ backgroundColor: c.hex }}
+            title={c.label}
+            aria-label={c.label}
+            onClick={() => onChangeDrawColor(c.hex)}
+          />
+        ))}
+        <label className="tool-color-custom" title="Chọn màu khác">
+          <input
+            type="color"
+            value={drawColor}
+            aria-label="Chọn màu tùy chỉnh"
+            onChange={(e) => onChangeDrawColor(e.target.value)}
+          />
+          <span>Khác</span>
+        </label>
+      </div>
+    </div>
+
+    {activeTool === 'typewriter' ? (
+      <div className="tools-section">
+        <div className="tools-section-row">
+          <span className="tools-section-title">Cỡ chữ</span>
+          <span className="tools-value-badge">{typewriterFontSize}px</span>
+        </div>
+        <div className="tool-preset-row">
+          {FONT_SIZE_PRESETS.map((p) => (
+            <button
+              key={p.value}
+              type="button"
+              className={`pill-btn ${typewriterFontSize === p.value ? 'active' : ''}`}
+              onClick={() => onChangeTypewriterFontSize(p.value)}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        <input
+          type="range"
+          min={10}
+          max={32}
+          step={1}
+          value={typewriterFontSize}
+          aria-label="Cỡ chữ Typewriter"
+          className="tools-range"
+          onChange={(e) => onChangeTypewriterFontSize(Number(e.target.value))}
+        />
+      </div>
+    ) : (
+      <div className="tools-section">
+        <div className="tools-section-row">
+          <span className="tools-section-title">Độ dày nét</span>
+          <span className="tools-value-badge">{strokeWidth.toFixed(1)}</span>
+        </div>
+        <div className="tool-preset-row">
+          {STROKE_WIDTH_PRESETS.map((p) => (
+            <button
+              key={p.value}
+              type="button"
+              className={`pill-btn ${Math.abs(strokeWidth - p.value) < 0.2 ? 'active' : ''}`}
+              onClick={() => onChangeStrokeWidth(p.value)}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        <input
+          type="range"
+          min={1}
+          max={10}
+          step={0.5}
+          value={strokeWidth}
+          aria-label="Độ dày nét vẽ"
+          className="tools-range"
+          onChange={(e) => onChangeStrokeWidth(Number(e.target.value))}
+        />
+      </div>
+    )}
+
+    <div className="tools-section">
+      <div className="tools-section-title">Lịch sử &amp; Trang hiện tại</div>
+      <div className="tool-history-row">
+        <button
+          type="button"
+          className="btn-secondary-sm"
+          disabled={!canUndo}
+          onClick={onUndo}
+          title="Hoàn tác (Ctrl+Z)"
+        >
+          <Undo2 size={14} /> Hoàn tác
+        </button>
+        <button
+          type="button"
+          className="btn-secondary-sm"
+          disabled={!canRedo}
+          onClick={onRedo}
+          title="Làm lại (Ctrl+Y)"
+        >
+          <Redo2 size={14} /> Làm lại
+        </button>
+      </div>
+      <button
+        type="button"
+        className="btn-ghost-sm tools-clear-page-btn"
+        disabled={currentPageStrokeCount === 0}
+        onClick={() => onClearPageInk(currentPageNumber)}
+      >
+        <Trash2 size={14} /> Xóa hết nét ở Trang {currentPageNumber} ({currentPageStrokeCount})
+      </button>
+    </div>
+
+    <div className="tools-export-box">
+      <button
+        type="button"
+        className="btn-primary-full"
+        disabled={isExportingPdf}
+        onClick={onDownloadAnnotatedPdf}
+      >
+        <Download size={15} />
+        {isExportingPdf ? 'Đang nhúng vào PDF...' : `Tải PDF đã vẽ (${totalStrokeCount})`}
+      </button>
+      <p className="tools-hint">
+        Nhúng trực tiếp toàn bộ nét vẽ, khung chữ nhật và chữ Typewriter vào file PDF để mở trên
+        iPad, Chrome hoặc Adobe.
+      </p>
+    </div>
+  </div>
+);
