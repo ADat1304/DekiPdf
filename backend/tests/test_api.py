@@ -610,3 +610,158 @@ def test_auth_register_login_google_and_cross_user_isolation(monkeypatch, tmp_pa
     finally:
         anon.delete(f"/api/v1/vocab/folders/{folder_a_id}", headers=headers_a)
         anon.delete(f"/api/v1/documents/{doc_b_id}", headers=headers_b)
+
+
+def test_vocab_file_excel_template_export_and_import(monkeypatch, tmp_path):
+    monkeypatch.setattr(main_module.settings, "storage_mode", "local")
+    monkeypatch.setattr(main_module.settings, "local_storage_dir", str(tmp_path))
+
+    # 1. Download template .xlsx
+    tpl_res = client.get("/api/v1/vocab/excel-template")
+    assert tpl_res.status_code == 200
+    assert "spreadsheetml.sheet" in tpl_res.headers["content-type"]
+    wb_tpl = load_workbook(io.BytesIO(tpl_res.content))
+    ws_tpl = wb_tpl.active
+    assert [ws_tpl.cell(1, 1).value, ws_tpl.cell(1, 2).value] == ["Term", "Definition"]
+
+    # 2. Create folder & vocab file
+    folder_id = client.post("/api/v1/vocab/folders", json={"name": f"Excel-{uuid.uuid4().hex[:6]}"}).json()["id"]
+    file_id = client.post(
+        f"/api/v1/vocab/folders/{folder_id}/files",
+        json={"name": "IELTS Vocab Excel"},
+    ).json()["file"]["id"]
+
+    try:
+        # 3. Fill template with valid rows, blank row, incomplete row, and duplicate row
+        ws_tpl.append(["ubiquitous", "có mặt khắp nơi"])
+        ws_tpl.append(["", ""])
+        ws_tpl.append(["orphan_term", ""])
+        ws_tpl.append(["ephemeral", "ngắn ngủi, phù du"])
+        ws_tpl.append(["Ubiquitous", "có mặt khắp nơi"])  # duplicate of row 2
+        buf = io.BytesIO()
+        wb_tpl.save(buf)
+
+        imp = client.post(
+            f"/api/v1/vocab/files/{file_id}/import-excel",
+            files={
+                "file": (
+                    "vocab.xlsx",
+                    buf.getvalue(),
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+        )
+        assert imp.status_code == 200, imp.text
+        imp_data = imp.json()
+        assert imp_data["imported_count"] == 2
+        assert imp_data["skipped_count"] == 2  # 1 incomplete + 1 duplicate
+        assert imp_data["file"]["card_count"] == 2
+
+        # 4. Export deck back to Excel and verify content
+        exp = client.get(f"/api/v1/vocab/files/{file_id}/export-excel")
+        assert exp.status_code == 200
+        wb_exp = load_workbook(io.BytesIO(exp.content))
+        ws_exp = wb_exp.active
+        exported_rows = list(ws_exp.iter_rows(min_row=2, values_only=True))
+        assert [(r[0], r[1]) for r in exported_rows] == [
+            ("ubiquitous", "có mặt khắp nơi"),
+            ("ephemeral", "ngắn ngủi, phù du"),
+        ]
+
+        # 5. Re-importing exported file with 1 new row only adds the new row
+        ws_exp.append(["pragmatic", "thực tế, thực dụng", None, "manual"])
+        buf2 = io.BytesIO()
+        wb_exp.save(buf2)
+        imp2 = client.post(
+            f"/api/v1/vocab/files/{file_id}/import-excel",
+            files={"file": ("roundtrip.xlsx", buf2.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+        assert imp2.status_code == 200
+        assert imp2.json()["imported_count"] == 1
+        assert imp2.json()["skipped_count"] == 2
+        assert imp2.json()["file"]["card_count"] == 3
+
+        # 6. Invalid / corrupt file returns 400
+        bad = client.post(
+            f"/api/v1/vocab/files/{file_id}/import-excel",
+            files={"file": ("bad.xlsx", b"not-a-zip-file", "application/octet-stream")},
+        )
+        assert bad.status_code == 400
+    finally:
+        client.delete(f"/api/v1/vocab/folders/{folder_id}")
+
+
+def test_per_user_gdrive_oauth_flow_and_token_encryption(monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+    import pytest
+    from app.services.auth_service import (
+        create_access_token,
+        create_oauth_state,
+        decode_oauth_state,
+        decrypt_secret,
+        encrypt_secret,
+    )
+    from app.services.storage_service import PdfStorageService
+
+    # 1. Secret encryption roundtrip & tamper check
+    enc = encrypt_secret("refresh-token-xyz", secret_key="unit-secret")
+    assert enc != "refresh-token-xyz"
+    assert decrypt_secret(enc, secret_key="unit-secret") == "refresh-token-xyz"
+    with pytest.raises(ValueError):
+        decrypt_secret(enc + "x", secret_key="unit-secret")
+
+    # 2. OAuth state rejects normal login JWTs
+    st = create_oauth_state("u-1", "http://localhost:5173", secret_key="unit-secret")
+    assert decode_oauth_state(st, secret_key="unit-secret")["sub"] == "u-1"
+    normal_jwt = create_access_token("u-1", "a@b.com", secret_key="unit-secret")
+    with pytest.raises(ValueError):
+        decode_oauth_state(normal_jwt, secret_key="unit-secret")
+
+    # 3. End-to-end OAuth authorize -> callback -> status -> disconnect
+    monkeypatch.setattr(main_module.settings, "google_client_id", "fake-client-id")
+    monkeypatch.setattr(main_module.settings, "google_client_secret", "fake-client-secret")
+    monkeypatch.setattr(
+        PdfStorageService,
+        "exchange_oauth_code",
+        lambda self, code, redirect_uri: ("access-123", "refresh-456"),
+    )
+    monkeypatch.setattr(
+        PdfStorageService,
+        "ensure_user_root_folder",
+        lambda self, access_token, folder_name="DekiPdf": "drive-folder-999",
+    )
+    monkeypatch.setattr(
+        PdfStorageService,
+        "fetch_drive_user_email",
+        lambda self, access_token: "learner@gmail.com",
+    )
+    monkeypatch.setattr(PdfStorageService, "revoke_oauth_token", lambda self, token: None)
+
+    st0 = client.get("/api/v1/gdrive/status").json()
+    assert st0["oauth_configured"] is True
+    assert st0["connected"] is False
+
+    auth_res = client.get("/api/v1/gdrive/authorize?frontend_origin=http://localhost:5173")
+    assert auth_res.status_code == 200
+    auth_url = auth_res.json()["auth_url"]
+    qs = parse_qs(urlparse(auth_url).query)
+    assert qs["scope"] == ["https://www.googleapis.com/auth/drive.file"]
+    assert qs["access_type"] == ["offline"]
+    state_param = qs["state"][0]
+
+    cb = client.get(
+        f"/api/v1/gdrive/callback?code=fake-code&state={state_param}",
+        follow_redirects=False,
+    )
+    assert cb.status_code == 302
+    assert cb.headers["location"] == "http://localhost:5173/settings?gdrive=connected"
+
+    st1 = client.get("/api/v1/gdrive/status").json()
+    assert st1["connected"] is True
+    assert st1["drive_email"] == "learner@gmail.com"
+    assert st1["root_folder_id"] == "drive-folder-999"
+    assert st1["root_folder_url"] == "https://drive.google.com/drive/folders/drive-folder-999"
+
+    disc = client.delete("/api/v1/gdrive/disconnect")
+    assert disc.status_code == 200
+    assert client.get("/api/v1/gdrive/status").json()["connected"] is False

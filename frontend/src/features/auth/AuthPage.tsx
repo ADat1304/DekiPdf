@@ -4,6 +4,7 @@ import { BookOpen, LogIn, Mail, Lock, User as UserIcon, UserPlus } from 'lucide-
 import type { AuthConfig } from '../../types/erd';
 import { fetchAuthConfig, googleAuthApi, loginApi, registerApi, setAuthToken } from '../../shared/api';
 import { useAuth } from '../../app/providers/AuthProvider';
+import { ThemeToggleButton } from '../../shared/components/ThemeToggleButton';
 
 interface AuthPageProps {
   mode: 'login' | 'register';
@@ -152,10 +153,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
       <div className="auth-card">
         <div className="auth-brand">
           <div className="brand-logo">DP</div>
-          <div>
+          <div style={{ flex: 1 }}>
             <h1>DekiPdf</h1>
             <p>Học tiếng Anh từ PDF &amp; Ôn tập Flashcard SRS</p>
           </div>
+          <ThemeToggleButton />
         </div>
 
         <div className="auth-mode-tabs" role="tablist">

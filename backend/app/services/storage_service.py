@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 import json
 from pathlib import Path
 from typing import Literal
@@ -8,15 +9,25 @@ import httpx
 from app.config import Settings
 
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 GOOGLE_DRIVE_UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files"
 GOOGLE_DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files"
+GOOGLE_DRIVE_ABOUT_URL = "https://www.googleapis.com/drive/v3/about"
+GOOGLE_DRIVE_OAUTH_SCOPE = "https://www.googleapis.com/auth/drive.file"
+
+
+@dataclass(frozen=True)
+class DriveCredentials:
+    refresh_token: str
+    root_folder_id: str = ""
 
 
 class PdfStorageService:
     """Stores PDF files in Google Drive (with local cache) or local disk fallback."""
 
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, drive_creds: DriveCredentials | None = None):
         self.settings = settings
+        self.drive_creds = drive_creds
         self.base_dir = Path(settings.local_storage_dir)
         self.local_pdf_dir = self.base_dir / "pdfs"
         self.cache_dir = self.base_dir / "cache"
@@ -25,17 +36,36 @@ class PdfStorageService:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.vocab_dir.mkdir(parents=True, exist_ok=True)
 
+    @property
+    def is_gdrive_enabled(self) -> bool:
+        if self.drive_creds and self.drive_creds.refresh_token.strip():
+            return self.settings.has_gdrive_oauth_client
+        return self.settings.resolved_storage_mode == "gdrive" and self.settings.has_gdrive_credentials
+
+    @property
+    def _effective_refresh_token(self) -> str:
+        if self.drive_creds and self.drive_creds.refresh_token.strip():
+            return self.drive_creds.refresh_token.strip()
+        return self.settings.google_refresh_token.strip()
+
+    @property
+    def _effective_root_folder_id(self) -> str:
+        if self.drive_creds and self.drive_creds.refresh_token.strip():
+            return self.drive_creds.root_folder_id.strip()
+        return self.settings.google_drive_folder_id.strip()
+
     def _get_drive_access_token(self) -> str:
-        if not self.settings.has_gdrive_credentials:
+        refresh_token = self._effective_refresh_token
+        if not (self.settings.has_gdrive_oauth_client and refresh_token):
             raise RuntimeError(
-                "Thiếu thông số Google Drive (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / GOOGLE_REFRESH_TOKEN)."
+                "Thiếu thông số Google Drive (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / Refresh Token)."
             )
         resp = httpx.post(
             GOOGLE_TOKEN_URL,
             data={
                 "client_id": self.settings.google_client_id.strip(),
                 "client_secret": self.settings.google_client_secret.strip(),
-                "refresh_token": self.settings.google_refresh_token.strip(),
+                "refresh_token": refresh_token,
                 "grant_type": "refresh_token",
             },
             timeout=20.0,
@@ -67,11 +97,10 @@ class PdfStorageService:
         content: bytes,
     ) -> tuple[Literal["local", "gdrive"], str]:
         """Store PDF binary and return (storage_type, storage_ref)."""
-        mode = self.settings.resolved_storage_mode
-        if mode == "gdrive":
+        if self.is_gdrive_enabled:
             token = self._get_drive_access_token()
             metadata: dict[str, object] = {"name": f"{file_hash[:12]}_{file_name}"}
-            folder_id = self.settings.google_drive_folder_id.strip()
+            folder_id = self._effective_root_folder_id
             if folder_id:
                 metadata["parents"] = [folder_id]
 
@@ -152,7 +181,7 @@ class PdfStorageService:
             cache_file.unlink(missing_ok=True)
 
         if storage_type == "gdrive":
-            if self.settings.has_gdrive_credentials:
+            if self.is_gdrive_enabled:
                 try:
                     token = self._get_drive_access_token()
                     httpx.delete(
@@ -172,7 +201,7 @@ class PdfStorageService:
 
     def create_drive_folder(self, name: str, parent_folder_id: str | None = None) -> str | None:
         """Create a subfolder in Google Drive when gdrive mode is active. Returns drive_folder_id or None."""
-        if self.settings.resolved_storage_mode != "gdrive" or not self.settings.has_gdrive_credentials:
+        if not self.is_gdrive_enabled:
             return None
 
         token = self._get_drive_access_token()
@@ -180,7 +209,7 @@ class PdfStorageService:
             "name": name,
             "mimeType": "application/vnd.google-apps.folder",
         }
-        parent = (parent_folder_id or self.settings.google_drive_folder_id).strip()
+        parent = (parent_folder_id or self._effective_root_folder_id).strip()
         if parent:
             metadata["parents"] = [parent]
 
@@ -213,7 +242,7 @@ class PdfStorageService:
         raw_bytes = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
         (self.vocab_dir / f"{vocab_file_id}.json").write_bytes(raw_bytes)
 
-        if self.settings.resolved_storage_mode != "gdrive" or not self.settings.has_gdrive_credentials:
+        if not self.is_gdrive_enabled:
             return (existing_drive_file_id, None)
 
         try:
@@ -238,7 +267,7 @@ class PdfStorageService:
                     resp.raise_for_status()
 
             metadata: dict[str, object] = {"name": safe_name}
-            parent = (parent_drive_folder_id or self.settings.google_drive_folder_id).strip()
+            parent = (parent_drive_folder_id or self._effective_root_folder_id).strip()
             if parent:
                 metadata["parents"] = [parent]
 
@@ -271,7 +300,7 @@ class PdfStorageService:
         local_json = self.vocab_dir / f"{vocab_file_id}.json"
         if local_json.exists():
             local_json.unlink(missing_ok=True)
-        if drive_file_id and self.settings.has_gdrive_credentials:
+        if drive_file_id and self.is_gdrive_enabled:
             try:
                 token = self._get_drive_access_token()
                 httpx.delete(
@@ -283,7 +312,7 @@ class PdfStorageService:
                 pass
 
     def delete_drive_folder(self, drive_folder_id: str | None) -> None:
-        if drive_folder_id and self.settings.has_gdrive_credentials:
+        if drive_folder_id and self.is_gdrive_enabled:
             try:
                 token = self._get_drive_access_token()
                 httpx.delete(
@@ -293,3 +322,82 @@ class PdfStorageService:
                 )
             except Exception:
                 pass
+
+    # --- Per-User Google Drive OAuth2 Helpers ---
+
+    def exchange_oauth_code(self, code: str, redirect_uri: str) -> tuple[str, str | None]:
+        """Exchange Google OAuth authorization code for (access_token, refresh_token)."""
+        resp = httpx.post(
+            GOOGLE_TOKEN_URL,
+            data={
+                "code": code,
+                "client_id": self.settings.google_client_id.strip(),
+                "client_secret": self.settings.google_client_secret.strip(),
+                "redirect_uri": redirect_uri,
+                "grant_type": "authorization_code",
+            },
+            timeout=20.0,
+        )
+        if resp.is_error:
+            raise RuntimeError(f"Đổi mã OAuth Google thất bại ({resp.status_code}): {resp.text[:200]}")
+        data = resp.json()
+        access_token = str(data.get("access_token") or "").strip()
+        refresh_token = str(data.get("refresh_token") or "").strip() or None
+        if not access_token:
+            raise RuntimeError("Google không trả về access_token.")
+        return (access_token, refresh_token)
+
+    def ensure_user_root_folder(self, access_token: str, folder_name: str = "DekiPdf") -> str:
+        """Find or create the app-owned root folder on the user's Google Drive."""
+        q = (
+            f"name='{folder_name}' and "
+            "mimeType='application/vnd.google-apps.folder' and trashed=false"
+        )
+        list_resp = httpx.get(
+            GOOGLE_DRIVE_FILES_URL,
+            params={"q": q, "fields": "files(id,name)", "pageSize": 1},
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=20.0,
+        )
+        if list_resp.status_code == 200:
+            files = list_resp.json().get("files") or []
+            if files and files[0].get("id"):
+                return str(files[0]["id"])
+
+        create_resp = httpx.post(
+            GOOGLE_DRIVE_FILES_URL,
+            params={"fields": "id"},
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "name": folder_name,
+                "mimeType": "application/vnd.google-apps.folder",
+            },
+            timeout=20.0,
+        )
+        create_resp.raise_for_status()
+        return str(create_resp.json()["id"])
+
+    def fetch_drive_user_email(self, access_token: str) -> str | None:
+        """Read connected Google Drive account email using drive.file token."""
+        try:
+            resp = httpx.get(
+                GOOGLE_DRIVE_ABOUT_URL,
+                params={"fields": "user(emailAddress)"},
+                headers={"Authorization": f"Bearer {access_token}"},
+                timeout=15.0,
+            )
+            if resp.status_code == 200:
+                email = (resp.json().get("user") or {}).get("emailAddress")
+                return str(email).strip() if email else None
+        except Exception:
+            return None
+        return None
+
+    def revoke_oauth_token(self, token: str) -> None:
+        try:
+            httpx.post(GOOGLE_REVOKE_URL, params={"token": token}, timeout=10.0)
+        except Exception:
+            pass

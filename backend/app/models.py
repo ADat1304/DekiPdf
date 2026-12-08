@@ -44,6 +44,9 @@ class User(Base):
         default="local",
     )
     is_active = Column(Boolean, nullable=False, default=True)
+    gdrive_refresh_token_enc = Column(Text, nullable=True)
+    gdrive_root_folder_id = Column(String(128), nullable=True)
+    gdrive_email = Column(String(255), nullable=True)
     created_at = Column(DateTime, nullable=False, default=utcnow)
     last_login_at = Column(DateTime, nullable=True)
 

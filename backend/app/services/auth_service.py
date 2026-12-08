@@ -6,6 +6,7 @@ import json
 import secrets
 from typing import Any
 
+from cryptography.fernet import Fernet, InvalidToken
 import httpx
 
 from app.config import get_settings
@@ -140,3 +141,49 @@ async def verify_google_id_token(id_token: str, expected_client_id: str) -> dict
         "name": name,
         "picture": picture,
     }
+
+
+def _get_fernet(secret_key: str | None = None) -> Fernet:
+    settings = get_settings()
+    raw = (secret_key or settings.auth_secret_key).encode("utf-8")
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(raw).digest()))
+
+
+def encrypt_secret(plaintext: str, *, secret_key: str | None = None) -> str:
+    return _get_fernet(secret_key).encrypt(plaintext.encode("utf-8")).decode("ascii")
+
+
+def decrypt_secret(ciphertext: str, *, secret_key: str | None = None) -> str:
+    try:
+        return _get_fernet(secret_key).decrypt(ciphertext.encode("ascii")).decode("utf-8")
+    except InvalidToken as exc:
+        raise ValueError("Không thể giải mã token đã lưu.") from exc
+
+
+def create_oauth_state(
+    user_id: str,
+    return_origin: str,
+    *,
+    secret_key: str | None = None,
+    ttl_minutes: int = 10,
+) -> str:
+    settings = get_settings()
+    key = (secret_key or settings.auth_secret_key).encode("utf-8")
+    now = datetime.now(timezone.utc)
+    header_b64 = _b64url_encode(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode("utf-8"))
+    payload = {
+        "purpose": "gdrive_oauth",
+        "sub": user_id,
+        "origin": return_origin,
+        "exp": int((now + timedelta(minutes=ttl_minutes)).timestamp()),
+    }
+    payload_b64 = _b64url_encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+    sig = hmac.new(key, f"{header_b64}.{payload_b64}".encode("ascii"), hashlib.sha256).digest()
+    return f"{header_b64}.{payload_b64}.{_b64url_encode(sig)}"
+
+
+def decode_oauth_state(state: str, *, secret_key: str | None = None) -> dict[str, Any]:
+    payload = decode_access_token(state, secret_key=secret_key)
+    if payload.get("purpose") != "gdrive_oauth":
+        raise ValueError("OAuth state không hợp lệ.")
+    return payload

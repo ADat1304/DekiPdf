@@ -1,5 +1,14 @@
-import React, { createContext, useCallback, useContext, useState } from 'react';
+// Circular-reveal motion curve ported from Lucian UX/UI Prompt #219 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#219
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { AiRuntimeSettings } from '../../types/erd';
+
+export type AppTheme = 'dark' | 'light';
+
+export interface ThemeTransitionOrigin {
+  x: number;
+  y: number;
+}
 
 export interface AppPreferences {
   ctrlWheelZoom: boolean;
@@ -8,12 +17,31 @@ export interface AppPreferences {
 }
 
 interface PreferencesContextValue {
+  theme: AppTheme;
+  setTheme: (next: AppTheme, origin?: ThemeTransitionOrigin) => void;
+  toggleTheme: (origin?: ThemeTransitionOrigin) => void;
   preferences: AppPreferences;
   aiSettings: AiRuntimeSettings;
   saveSettings: (nextAi: AiRuntimeSettings, nextPrefs: AppPreferences) => void;
 }
 
+type ViewTransitionLike = {
+  ready: Promise<void>;
+};
+
+type DocumentWithViewTransition = Document & {
+  startViewTransition?: (update: () => void) => ViewTransitionLike;
+};
+
 const PreferencesContext = createContext<PreferencesContextValue | null>(null);
+
+function loadInitialTheme(): AppTheme {
+  try {
+    return localStorage.getItem('dekipdf_theme') === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
 
 function loadInitialPreferences(): AppPreferences {
   try {
@@ -46,8 +74,90 @@ function loadInitialAiSettings(): AiRuntimeSettings {
 }
 
 export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [theme, setThemeState] = useState<AppTheme>(loadInitialTheme);
+  const themeRef = useRef<AppTheme>(theme);
+  themeRef.current = theme;
+
   const [preferences, setPreferences] = useState<AppPreferences>(loadInitialPreferences);
   const [aiSettings, setAiSettings] = useState<AiRuntimeSettings>(loadInitialAiSettings);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem('dekipdf_theme', theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  const applyThemeWithReveal = useCallback(
+    (next: AppTheme, origin?: ThemeTransitionOrigin) => {
+      if (next === themeRef.current) return;
+
+      const commit = () => {
+        document.documentElement.dataset.theme = next;
+        try {
+          localStorage.setItem('dekipdf_theme', next);
+        } catch {
+          // ignore
+        }
+        flushSync(() => {
+          setThemeState(next);
+        });
+      };
+
+      const doc = document as DocumentWithViewTransition;
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      if (!doc.startViewTransition || prefersReducedMotion) {
+        commit();
+        return;
+      }
+
+      const cx = origin?.x ?? Math.max(0, window.innerWidth - 40);
+      const cy = origin?.y ?? 29;
+      const endRadius = Math.hypot(
+        Math.max(cx, window.innerWidth - cx),
+        Math.max(cy, window.innerHeight - cy),
+      );
+
+      const transition = doc.startViewTransition(commit);
+      void transition.ready
+        .then(() => {
+          document.documentElement.animate(
+            {
+              clipPath: [
+                `circle(0px at ${cx}px ${cy}px)`,
+                `circle(${endRadius.toFixed(0)}px at ${cx}px ${cy}px)`,
+              ],
+            },
+            {
+              duration: 700,
+              easing: 'cubic-bezier(0.65, 0, 0.35, 1)',
+              pseudoElement: '::view-transition-new(root)',
+            },
+          );
+        })
+        .catch(() => {});
+    },
+    [],
+  );
+
+  const setTheme = useCallback(
+    (next: AppTheme, origin?: ThemeTransitionOrigin) => {
+      applyThemeWithReveal(next, origin);
+    },
+    [applyThemeWithReveal],
+  );
+
+  const toggleTheme = useCallback(
+    (origin?: ThemeTransitionOrigin) => {
+      applyThemeWithReveal(themeRef.current === 'dark' ? 'light' : 'dark', origin);
+    },
+    [applyThemeWithReveal],
+  );
 
   const saveSettings = useCallback((nextAi: AiRuntimeSettings, nextPrefs: AppPreferences) => {
     setAiSettings(nextAi);
@@ -63,7 +173,9 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ c
   }, []);
 
   return (
-    <PreferencesContext.Provider value={{ preferences, aiSettings, saveSettings }}>
+    <PreferencesContext.Provider
+      value={{ theme, setTheme, toggleTheme, preferences, aiSettings, saveSettings }}
+    >
       {children}
     </PreferencesContext.Provider>
   );

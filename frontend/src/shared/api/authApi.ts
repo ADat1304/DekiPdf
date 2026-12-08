@@ -80,3 +80,31 @@ export async function fetchCurrentUser(): Promise<AuthUser | null> {
     return null;
   }
 }
+
+export interface GdriveStatus {
+  oauth_configured: boolean;
+  connected: boolean;
+  drive_email: string | null;
+  root_folder_id: string | null;
+  root_folder_url: string | null;
+}
+
+export async function fetchGdriveStatus(): Promise<GdriveStatus> {
+  const res = await authFetch('/api/v1/gdrive/status');
+  if (!res.ok) throw new Error(await parseError(res, 'Không thể kiểm tra trạng thái Google Drive'));
+  return (await res.json()) as GdriveStatus;
+}
+
+export async function getGdriveAuthorizeUrl(): Promise<string> {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const query = origin ? `?frontend_origin=${encodeURIComponent(origin)}` : '';
+  const res = await authFetch(`/api/v1/gdrive/authorize${query}`);
+  if (!res.ok) throw new Error(await parseError(res, 'Không thể khởi tạo kết nối Google Drive'));
+  const data = (await res.json()) as { auth_url: string };
+  return data.auth_url;
+}
+
+export async function disconnectGdriveApi(): Promise<void> {
+  const res = await authFetch('/api/v1/gdrive/disconnect', { method: 'DELETE' });
+  if (!res.ok) throw new Error(await parseError(res, 'Không thể ngắt kết nối Google Drive'));
+}

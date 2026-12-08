@@ -430,6 +430,7 @@ class VocabFileActionOut(BaseModel):
     file: VocabFileOut
     drive_warning: str | None = None
     imported_count: int = 0
+    skipped_count: int = 0
 
 
 class VocabFileCardCreateIn(BaseModel):
@@ -529,3 +530,15 @@ class AuthTokenOut(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserOut
+
+
+class GdriveStatusOut(BaseModel):
+    oauth_configured: bool = False
+    connected: bool = False
+    drive_email: str | None = None
+    root_folder_id: str | None = None
+    root_folder_url: str | None = None
+
+
+class GdriveAuthorizeOut(BaseModel):
+    auth_url: str

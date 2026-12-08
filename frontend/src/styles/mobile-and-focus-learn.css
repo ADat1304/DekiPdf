@@ -112,7 +112,7 @@
     padding: 0 5px;
     border-radius: 999px;
     background: var(--primary);
-    color: #fff;
+    color: var(--on-primary);
     font-size: 10px;
     font-weight: 700;
     display: inline-flex;

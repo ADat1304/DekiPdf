@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from './providers/AuthProvider';
 import { isManualDeckDoc, useDocuments } from './providers/DocumentsProvider';
+import { ThemeToggleButton } from '../shared/components/ThemeToggleButton';
 import { hasHistoryBack, useGoBack } from '../shared/hooks/useGoBack';
 import { isStudyLearnPath } from '../shared/utils/studyRoutes';
 import { SaveToFolderModal } from '../features/library/SaveToFolderModal';
@@ -151,6 +152,7 @@ export const AppShell: React.FC = () => {
             >
               <Upload size={14} /> {isUploadingPdf ? 'Đang xử lý...' : 'Mở PDF'}
             </button>
+            <ThemeToggleButton />
             <button
               type="button"
               className={`btn-icon ${activeTab === 'settings' ? 'active' : ''}`}

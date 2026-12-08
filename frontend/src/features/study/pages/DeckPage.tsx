@@ -1,10 +1,11 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import {
   ArrowLeft,
   BookOpen,
   Cloud,
   CloudUpload,
+  Download,
   Folder,
   Layers,
   List,
@@ -12,9 +13,12 @@ import {
   Plus,
   Shuffle,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import type { StudyFilter, VocabFile, VocabFolder } from '../../../types/erd';
 import {
+  exportVocabFileExcelApi,
+  importExcelToVocabFileApi,
   importPdfToVocabFileApi,
   removeCardFromVocabFileApi,
   syncVocabFileDriveApi,
@@ -49,6 +53,9 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
   const [showAddForm, setShowAddForm] = useState(false);
   const [importDocChoice, setImportDocChoice] = useState('');
   const [isSyncingDrive, setIsSyncingDrive] = useState(false);
+  const [isImportingExcel, setIsImportingExcel] = useState(false);
+  const [isExportingExcel, setIsExportingExcel] = useState(false);
+  const excelInputRef = useRef<HTMLInputElement | null>(null);
 
   const target: ActiveDeckTarget = useMemo(() => {
     if (kind === 'vocab_file' && fileId) return { kind: 'vocab_file', id: fileId };
@@ -133,6 +140,40 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
       pushToast('error', err instanceof Error ? err.message : 'Lỗi đồng bộ Google Drive');
     } finally {
       setIsSyncingDrive(false);
+    }
+  };
+
+  const handleExportExcel = async () => {
+    if (!activeVocabFileInfo || isExportingExcel) return;
+    setIsExportingExcel(true);
+    try {
+      await exportVocabFileExcelApi(activeVocabFileInfo.file.id, activeVocabFileInfo.file.name);
+      pushToast('success', `Đã xuất file Excel "${activeVocabFileInfo.file.name}.xlsx".`);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Lỗi xuất file Excel');
+    } finally {
+      setIsExportingExcel(false);
+    }
+  };
+
+  const handleImportExcelChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !activeVocabFileInfo || isImportingExcel) return;
+
+    setIsImportingExcel(true);
+    try {
+      const res = await importExcelToVocabFileApi(activeVocabFileInfo.file.id, file);
+      await refreshFolders();
+      await refreshRecentDocs();
+      await study.loadDeck();
+      const skipNote = res.skipped_count > 0 ? ` (bỏ qua ${res.skipped_count} dòng trùng/thiếu)` : '';
+      pushToast('success', `Đã nhập ${res.imported_count} thẻ từ Excel${skipNote}.`);
+      if (res.drive_warning) pushToast('info', res.drive_warning);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Lỗi nhập từ vựng từ Excel');
+    } finally {
+      setIsImportingExcel(false);
     }
   };
 
@@ -269,6 +310,33 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
                     </button>
                   </div>
                 )}
+                <input
+                  ref={excelInputRef}
+                  type="file"
+                  accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                  hidden
+                  onChange={(e) => void handleImportExcelChange(e)}
+                />
+                <button
+                  type="button"
+                  className="btn-secondary-sm"
+                  disabled={isExportingExcel}
+                  onClick={() => void handleExportExcel()}
+                  title="Xuất danh sách thẻ ra file Excel (.xlsx) để chỉnh sửa hoặc lưu trữ"
+                >
+                  <Download size={14} />
+                  {isExportingExcel ? 'Đang xuất...' : 'Xuất Excel'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary-sm"
+                  disabled={isImportingExcel}
+                  onClick={() => excelInputRef.current?.click()}
+                  title="Nhập thêm thẻ từ vựng từ file Excel (.xlsx) gồm 2 cột Term và Definition"
+                >
+                  <Upload size={14} />
+                  {isImportingExcel ? 'Đang nhập...' : 'Nhập Excel'}
+                </button>
                 <button
                   type="button"
                   className="btn-secondary-sm"

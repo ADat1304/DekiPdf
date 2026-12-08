@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronLeft, ChevronRight, Layers, Plus, Search } from 'lucide-react';
 import { useStudyContext } from '../studyContext';
@@ -25,7 +25,12 @@ export const StudyHomePage: React.FC = () => {
   const { overview, folders } = useStudyContext();
 
   const [homeSearch, setHomeSearch] = useState('');
-  const [jumpActiveIndex, setJumpActiveIndex] = useState(0);
+  const [jumpScroll, setJumpScroll] = useState({
+    active: 0,
+    maxIndex: 0,
+    canPrev: false,
+    canNext: false,
+  });
   const jumpTrackRef = useRef<HTMLDivElement | null>(null);
 
   const baseDecks = useMemo(() => {
@@ -67,15 +72,49 @@ export const StudyHomePage: React.FC = () => {
 
   const jumpDecks = useMemo(() => filteredDecks.slice(0, 6), [filteredDecks]);
 
-  const scrollJumpTo = (idx: number) => {
-    const safeIdx = Math.max(0, Math.min(jumpDecks.length - 1, idx));
-    setJumpActiveIndex(safeIdx);
+  const syncJumpScroll = useCallback(() => {
     const el = jumpTrackRef.current;
     if (!el) return;
-    const card = el.children[safeIdx] as HTMLElement | undefined;
-    if (card) {
-      el.scrollTo({ left: card.offsetLeft, behavior: 'smooth' });
+    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+    if (maxScroll <= 2) {
+      setJumpScroll({ active: 0, maxIndex: 0, canPrev: false, canNext: false });
+      return;
     }
+    const firstCard = el.children[0] as HTMLElement | undefined;
+    const step =
+      firstCard && firstCard.offsetWidth > 0 ? firstCard.offsetWidth + 16 : el.clientWidth;
+    const maxIndex = Math.max(1, Math.ceil(maxScroll / step));
+    const atEnd = el.scrollLeft >= maxScroll - 2;
+    const active = atEnd ? maxIndex : Math.min(maxIndex, Math.round(el.scrollLeft / step));
+    setJumpScroll({
+      active,
+      maxIndex,
+      canPrev: el.scrollLeft > 2,
+      canNext: !atEnd,
+    });
+  }, []);
+
+  useEffect(() => {
+    const el = jumpTrackRef.current;
+    if (!el) return;
+    syncJumpScroll();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncJumpScroll);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [jumpDecks.length, syncJumpScroll]);
+
+  const scrollJumpTo = (idx: number) => {
+    const el = jumpTrackRef.current;
+    if (!el) return;
+    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+    const safeIdx = Math.max(0, Math.min(jumpScroll.maxIndex, idx));
+    const firstCard = el.children[0] as HTMLElement | undefined;
+    const step =
+      firstCard && firstCard.offsetWidth > 0 ? firstCard.offsetWidth + 16 : el.clientWidth;
+    const targetLeft =
+      safeIdx >= jumpScroll.maxIndex ? maxScroll : Math.min(safeIdx * step, maxScroll);
+    el.scrollTo({ left: targetLeft, behavior: 'smooth' });
   };
 
   return (
@@ -90,7 +129,7 @@ export const StudyHomePage: React.FC = () => {
             value={homeSearch}
             onChange={(e) => {
               setHomeSearch(e.target.value);
-              setJumpActiveIndex(0);
+              jumpTrackRef.current?.scrollTo({ left: 0 });
             }}
           />
         </div>
@@ -116,13 +155,7 @@ export const StudyHomePage: React.FC = () => {
             <div
               ref={jumpTrackRef}
               className="study-jump-track"
-              onScroll={(e) => {
-                const el = e.currentTarget;
-                const firstCard = el.children[0] as HTMLElement | undefined;
-                if (!firstCard || firstCard.offsetWidth <= 0) return;
-                const idx = Math.round(el.scrollLeft / (firstCard.offsetWidth + 16));
-                setJumpActiveIndex(Math.max(0, Math.min(jumpDecks.length - 1, idx)));
-              }}
+              onScroll={syncJumpScroll}
             >
               {jumpDecks.map((item) => (
                 <div key={item.id} className="study-jump-card">
@@ -163,35 +196,35 @@ export const StudyHomePage: React.FC = () => {
               ))}
             </div>
 
-            {jumpDecks.length > 1 && (
+            {jumpScroll.maxIndex > 0 && (
               <>
-                {jumpActiveIndex > 0 && (
+                {jumpScroll.canPrev && (
                   <button
                     type="button"
                     className="study-jump-arrow prev"
                     aria-label="Bộ thẻ trước"
-                    onClick={() => scrollJumpTo(jumpActiveIndex - 1)}
+                    onClick={() => scrollJumpTo(jumpScroll.active - 1)}
                   >
                     <ChevronLeft size={18} />
                   </button>
                 )}
-                {jumpActiveIndex < jumpDecks.length - 1 && (
+                {jumpScroll.canNext && (
                   <button
                     type="button"
                     className="study-jump-arrow next"
                     aria-label="Bộ thẻ tiếp theo"
-                    onClick={() => scrollJumpTo(jumpActiveIndex + 1)}
+                    onClick={() => scrollJumpTo(jumpScroll.active + 1)}
                   >
                     <ChevronRight size={18} />
                   </button>
                 )}
-                <div className="study-jump-dots" role="tablist" aria-label="Chọn bộ thẻ">
-                  {jumpDecks.map((d, idx) => (
+                <div className="study-jump-dots" role="tablist" aria-label="Chọn vị trí cuộn">
+                  {Array.from({ length: jumpScroll.maxIndex + 1 }, (_, idx) => (
                     <button
-                      key={d.id}
+                      key={idx}
                       type="button"
-                      aria-label={`Chuyển đến ${d.title}`}
-                      className={`study-jump-dot ${idx === jumpActiveIndex ? 'active' : ''}`}
+                      aria-label={`Trang ${idx + 1}`}
+                      className={`study-jump-dot ${idx === jumpScroll.active ? 'active' : ''}`}
                       onClick={() => scrollJumpTo(idx)}
                     />
                   ))}
