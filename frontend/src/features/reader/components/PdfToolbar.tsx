@@ -3,6 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
   FolderPlus,
+  Maximize2,
   Plus,
   ZoomIn,
   ZoomOut,
@@ -25,6 +26,7 @@ interface PdfToolbarProps {
   activeTool: ActiveDrawTool;
   onChangeScale: (updater: (prev: number) => number) => void;
   onResetScale: () => void;
+  onFitWidth?: () => void;
   onChangePageInput: (value: string) => void;
   onPageInputFocusChange: (focused: boolean) => void;
   onJumpToPage: (pageNum: number) => void;
@@ -40,6 +42,7 @@ export const PdfToolbar: React.FC<PdfToolbarProps> = ({
   activeTool,
   onChangeScale,
   onResetScale,
+  onFitWidth,
   onChangePageInput,
   onPageInputFocusChange,
   onJumpToPage,
@@ -53,10 +56,10 @@ export const PdfToolbar: React.FC<PdfToolbarProps> = ({
         <button
           type="button"
           className="btn-icon toolbar-seg-btn"
-          onClick={() => onChangeScale((s) => Math.max(0.5, +(s - 0.15).toFixed(2)))}
+          onClick={() => onChangeScale((s) => Math.max(0.25, +(s - 0.15).toFixed(2)))}
           title="Thu nhỏ"
           aria-label="Thu nhỏ"
-          disabled={scale <= 0.5}
+          disabled={scale <= 0.25}
         >
           <ZoomOut size={15} />
         </button>
@@ -64,8 +67,8 @@ export const PdfToolbar: React.FC<PdfToolbarProps> = ({
           type="button"
           className="zoom-label-btn"
           onClick={onResetScale}
-          title="Nhấn để đặt lại 125%"
-          aria-label={`Tỷ lệ hiển thị ${Math.round(scale * 100)}%, nhấn để đặt lại 125%`}
+          title="Nhấn để đặt lại tỷ lệ tự động"
+          aria-label={`Tỷ lệ hiển thị ${Math.round(scale * 100)}%, nhấn để đặt lại tỷ lệ tự động`}
         >
           {Math.round(scale * 100)}%
         </button>
@@ -79,6 +82,17 @@ export const PdfToolbar: React.FC<PdfToolbarProps> = ({
         >
           <ZoomIn size={15} />
         </button>
+        {onFitWidth && (
+          <button
+            type="button"
+            className="btn-icon toolbar-seg-btn"
+            onClick={onFitWidth}
+            title="Vừa chiều rộng màn hình"
+            aria-label="Vừa chiều rộng màn hình"
+          >
+            <Maximize2 size={14} />
+          </button>
+        )}
       </div>
     </div>
 
@@ -94,7 +108,7 @@ export const PdfToolbar: React.FC<PdfToolbarProps> = ({
         <ChevronLeft size={15} />
       </button>
       <label className="toolbar-page-field">
-        <span className="toolbar-label">Trang</span>
+        <span className="toolbar-label toolbar-page-prefix">Trang</span>
         <input
           type="number"
           min={1}
@@ -102,7 +116,13 @@ export const PdfToolbar: React.FC<PdfToolbarProps> = ({
           value={currentPageInput}
           aria-label="Số trang hiện tại"
           onFocus={() => onPageInputFocusChange(true)}
-          onBlur={() => onPageInputFocusChange(false)}
+          onBlur={() => {
+            onPageInputFocusChange(false);
+            const parsed = Number(currentPageInput);
+            if (Number.isFinite(parsed) && parsed >= 1 && parsed <= totalPages) {
+              onJumpToPage(parsed);
+            }
+          }}
           onChange={(e) => onChangePageInput(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') onJumpToPage(Number(currentPageInput));
@@ -123,7 +143,7 @@ export const PdfToolbar: React.FC<PdfToolbarProps> = ({
       </button>
       <button
         type="button"
-        className="btn-ghost-sm"
+        className="btn-ghost-sm toolbar-go-btn"
         onClick={() => onJumpToPage(Number(currentPageInput))}
       >
         Đi tới
@@ -144,7 +164,7 @@ export const PdfToolbar: React.FC<PdfToolbarProps> = ({
       {onSaveToFolder && (
         <button
           type="button"
-          className="btn-primary-sm"
+          className="btn-primary-sm toolbar-save-btn"
           onClick={onSaveToFolder}
           title="Lưu các thẻ của tài liệu PDF này thành 1 bộ thẻ trong thư mục"
         >

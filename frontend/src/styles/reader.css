@@ -9,6 +9,7 @@
 .pdf-reader-pane {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
   position: relative;
   background: var(--pdf-well-bg);
@@ -151,6 +152,7 @@
 }
 
 .br01-warning-banner {
+  position: relative;
   background: var(--warning-bg);
   color: var(--warning-text);
   border-bottom: 1px solid var(--warning-border);
@@ -162,8 +164,40 @@
   font-size: 13px;
 }
 
+.br01-warning-icon {
+  flex-shrink: 0;
+}
+
 .br01-warning-text {
   flex: 1;
+  min-width: 0;
+}
+
+.br01-warning-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.br01-warning-close-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--warning-text);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.br01-warning-close-btn:hover {
+  background: rgba(255, 201, 60, 0.18);
+  border-color: var(--warning-border);
 }
 
 .pdf-scroll-container {
@@ -254,6 +288,7 @@
 .selection-popover {
   position: fixed;
   z-index: 50;
+  max-width: calc(100vw - 24px);
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -264,6 +299,7 @@
 .popover-quick-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 5px;
 }
 
@@ -300,7 +336,7 @@
 }
 
 .popover-composer {
-  width: 330px;
+  width: min(330px, calc(100vw - 36px));
   padding: 8px;
   display: flex;
   flex-direction: column;
@@ -384,7 +420,16 @@
   border-left: 1px solid var(--border);
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
+}
+
+.sidebar-panel-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .sidebar-header {
@@ -658,4 +703,3 @@
   gap: 6px;
   margin-top: 4px;
 }
-

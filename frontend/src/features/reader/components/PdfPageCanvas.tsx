@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { TextLayer, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist';
+import { Check, GripVertical, Minus, Plus, Trash2 } from 'lucide-react';
 import type {
   ActiveDrawTool,
   AnnotationItem,
@@ -41,7 +42,7 @@ interface PdfPageCanvasProps {
   }) => Promise<void>;
   onUpdateInkStroke: (
     strokeId: string,
-    patch: Partial<Pick<InkStroke, 'text_content' | 'color' | 'stroke_width'>>,
+    patch: Partial<Pick<InkStroke, 'text_content' | 'color' | 'stroke_width' | 'points_json'>>,
   ) => Promise<void>;
   onDeleteInkStroke: (stroke: InkStroke) => Promise<void>;
 }
@@ -112,9 +113,44 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
 
   const [typewriterDraft, setTypewriterDraft] = useState<{
     point: InkPoint;
+    widthNorm: number;
+    fontSize: number;
+    color: string;
     text: string;
     editingStrokeId?: string;
     editingStroke?: InkStroke;
+  } | null>(null);
+
+  const [draggingTwItem, setDraggingTwItem] = useState<{
+    strokeId: string;
+    point: InkPoint;
+    widthNorm: number | null;
+  } | null>(null);
+
+  const editorBoxRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const typewriterDraftRef = useRef(typewriterDraft);
+  typewriterDraftRef.current = typewriterDraft;
+
+  const twBoxActionRef = useRef<
+    | {
+      mode: 'move' | 'resize-e' | 'resize-se';
+      startClientX: number;
+      startClientY: number;
+      startPoint: InkPoint;
+      startWidthNorm: number;
+      startFontSize: number;
+    }
+    | null
+  >(null);
+
+  const savedItemDragRef = useRef<{
+    stroke: InkStroke;
+    startClientX: number;
+    startClientY: number;
+    startAnchor: InkPoint;
+    widthNorm: number | null;
+    moved: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -236,7 +272,19 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
 
     if (activeTool === 'typewriter') {
       e.stopPropagation();
-      setTypewriterDraft({ point: pt, text: '' });
+      if (typewriterDraftRef.current) {
+        void commitTypewriterDraft();
+        return;
+      }
+      const defaultWidth = Math.min(0.46, Math.max(0.22, 0.97 - pt.x));
+      const clampedX = Math.min(pt.x, Math.max(0.01, 0.97 - defaultWidth));
+      setTypewriterDraft({
+        point: { x: +clampedX.toFixed(4), y: pt.y },
+        widthNorm: +defaultWidth.toFixed(4),
+        fontSize: typewriterFontSize,
+        color: drawColor,
+        text: '',
+      });
       return;
     }
 
@@ -319,19 +367,27 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
     void onDeleteInkStroke(stroke);
   };
 
-  const commitTypewriterDraft = async () => {
-    if (!typewriterDraft) return;
-    const trimmed = typewriterDraft.text.trim();
-    const editingId = typewriterDraft.editingStrokeId;
-    const editingStroke = typewriterDraft.editingStroke;
-    const pt = typewriterDraft.point;
+  const commitTypewriterDraft = useCallback(async () => {
+    const draft = typewriterDraftRef.current;
+    if (!draft) return;
+    const trimmed = draft.text.trim();
+    const editingId = draft.editingStrokeId;
+    const editingStroke = draft.editingStroke;
+    const pt = draft.point;
+    const rightEdgeX = +Math.min(0.99, pt.x + draft.widthNorm).toFixed(4);
+    const pointsPayload: InkPoint[] = [pt, { x: rightEdgeX, y: pt.y }];
     setTypewriterDraft(null);
 
     if (editingId) {
       if (!trimmed) {
         if (editingStroke) await onDeleteInkStroke(editingStroke);
       } else {
-        await onUpdateInkStroke(editingId, { text_content: trimmed });
+        await onUpdateInkStroke(editingId, {
+          text_content: trimmed,
+          stroke_width: draft.fontSize,
+          color: draft.color,
+          points_json: pointsPayload,
+        });
       }
       return;
     }
@@ -340,11 +396,195 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
     await onCreateInkStroke({
       page_number: pageNumber,
       tool: 'typewriter',
-      color: drawColor,
-      stroke_width: typewriterFontSize,
+      color: draft.color,
+      stroke_width: draft.fontSize,
       opacity: 1.0,
-      points_json: [pt],
+      points_json: pointsPayload,
       text_content: trimmed,
+    });
+  }, [onCreateInkStroke, onDeleteInkStroke, onUpdateInkStroke, pageNumber]);
+
+  const isTypewriterOpen = Boolean(typewriterDraft);
+
+  // Focus blinking cursor immediately when opening inline typewriter
+  useEffect(() => {
+    if (!isTypewriterOpen) return;
+    const ta = textareaRef.current;
+    if (!ta) return;
+    ta.focus({ preventScroll: true });
+    const len = ta.value.length;
+    ta.setSelectionRange(len, len);
+  }, [isTypewriterOpen]);
+
+  // Auto-grow textarea height to fit lines seamlessly on the PDF
+  useLayoutEffect(() => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = `${Math.max(24, ta.scrollHeight)}px`;
+  }, [
+    typewriterDraft?.text,
+    typewriterDraft?.widthNorm,
+    typewriterDraft?.fontSize,
+    pageDims.width,
+  ]);
+
+  // Commit automatically when clicking/tapping outside the active typewriter box
+  useEffect(() => {
+    if (!isTypewriterOpen) return;
+    const onDocPointerDown = (ev: PointerEvent) => {
+      const box = editorBoxRef.current;
+      const target = ev.target as Node | null;
+      if (box && target && box.contains(target)) return;
+      void commitTypewriterDraft();
+    };
+    document.addEventListener('pointerdown', onDocPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onDocPointerDown, true);
+  }, [commitTypewriterDraft, isTypewriterOpen]);
+
+  // Update active draft color if user picks a new color while typing
+  useEffect(() => {
+    setTypewriterDraft((prev) => (prev ? { ...prev, color: drawColor } : null));
+  }, [drawColor]);
+
+  const startTwBoxAction = (
+    mode: 'move' | 'resize-e' | 'resize-se',
+    e: React.PointerEvent<HTMLElement>,
+  ) => {
+    if (!typewriterDraft) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    twBoxActionRef.current = {
+      mode,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startPoint: typewriterDraft.point,
+      startWidthNorm: typewriterDraft.widthNorm,
+      startFontSize: typewriterDraft.fontSize,
+    };
+  };
+
+  const moveTwBoxAction = (e: React.PointerEvent<HTMLElement>) => {
+    const action = twBoxActionRef.current;
+    const wrapper = wrapperRef.current;
+    if (!action || !wrapper) return;
+    const rect = wrapper.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const dxNorm = (e.clientX - action.startClientX) / rect.width;
+    const dyNorm = (e.clientY - action.startClientY) / rect.height;
+
+    if (action.mode === 'move') {
+      const nextX = Math.max(
+        0.01,
+        Math.min(0.99 - action.startWidthNorm, action.startPoint.x + dxNorm),
+      );
+      const nextY = Math.max(0.01, Math.min(0.94, action.startPoint.y + dyNorm));
+      setTypewriterDraft((prev) =>
+        prev ? { ...prev, point: { x: +nextX.toFixed(4), y: +nextY.toFixed(4) } } : null,
+      );
+    } else if (action.mode === 'resize-e') {
+      const maxW = Math.max(0.12, 0.99 - action.startPoint.x);
+      const nextW = Math.max(0.12, Math.min(maxW, action.startWidthNorm + dxNorm));
+      setTypewriterDraft((prev) => (prev ? { ...prev, widthNorm: +nextW.toFixed(4) } : null));
+    } else if (action.mode === 'resize-se') {
+      const maxW = Math.max(0.12, 0.99 - action.startPoint.x);
+      const nextW = Math.max(0.12, Math.min(maxW, action.startWidthNorm + dxNorm));
+      const scaleRatio = Math.max(0.55, Math.min(2.6, nextW / Math.max(0.08, action.startWidthNorm)));
+      const nextFont = Math.max(10, Math.min(48, Math.round(action.startFontSize * scaleRatio)));
+      setTypewriterDraft((prev) =>
+        prev ? { ...prev, widthNorm: +nextW.toFixed(4), fontSize: nextFont } : null,
+      );
+    }
+  };
+
+  const endTwBoxAction = (e: React.PointerEvent<HTMLElement>) => {
+    if (!twBoxActionRef.current) return;
+    twBoxActionRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSavedTwPointerDown = (item: InkStroke, e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (activeTool === 'eraser') {
+      void onDeleteInkStroke(item);
+      return;
+    }
+    if (activeTool !== 'typewriter') return;
+    const anchor = item.points_json[0];
+    if (!anchor) return;
+    const second = item.points_json[1];
+    const widthNorm = second && second.x > anchor.x + 0.04 ? second.x - anchor.x : null;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    savedItemDragRef.current = {
+      stroke: item,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startAnchor: anchor,
+      widthNorm,
+      moved: false,
+    };
+  };
+
+  const handleSavedTwPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = savedItemDragRef.current;
+    const wrapper = wrapperRef.current;
+    if (!drag || !wrapper) return;
+    const dist = Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY);
+    if (!drag.moved && dist < 4) return;
+    drag.moved = true;
+
+    const rect = wrapper.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const dxNorm = (e.clientX - drag.startClientX) / rect.width;
+    const dyNorm = (e.clientY - drag.startClientY) / rect.height;
+    const maxX = drag.widthNorm ? Math.max(0.01, 0.99 - drag.widthNorm) : 0.92;
+    const nextX = +Math.max(0.01, Math.min(maxX, drag.startAnchor.x + dxNorm)).toFixed(4);
+    const nextY = +Math.max(0.01, Math.min(0.94, drag.startAnchor.y + dyNorm)).toFixed(4);
+
+    setDraggingTwItem({
+      strokeId: drag.stroke.id,
+      point: { x: nextX, y: nextY },
+      widthNorm: drag.widthNorm,
+    });
+  };
+
+  const handleSavedTwPointerUp = async (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = savedItemDragRef.current;
+    if (!drag) return;
+    savedItemDragRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+
+    if (drag.moved && draggingTwItem && draggingTwItem.strokeId === drag.stroke.id) {
+      const nextPt = draggingTwItem.point;
+      const nextPoints: InkPoint[] = drag.widthNorm
+        ? [nextPt, { x: +Math.min(0.99, nextPt.x + drag.widthNorm).toFixed(4), y: nextPt.y }]
+        : [nextPt];
+      setDraggingTwItem(null);
+      await onUpdateInkStroke(drag.stroke.id, { points_json: nextPoints });
+      return;
+    }
+
+    setDraggingTwItem(null);
+    const anchor = drag.startAnchor;
+    const fallbackWidth = Math.min(0.5, Math.max(0.24, 0.97 - anchor.x));
+    setTypewriterDraft({
+      point: anchor,
+      widthNorm: drag.widthNorm ?? +fallbackWidth.toFixed(4),
+      fontSize: Math.max(10, Math.min(48, Math.round(drag.stroke.stroke_width || typewriterFontSize))),
+      color: drag.stroke.color || drawColor,
+      text: drag.stroke.text_content || '',
+      editingStrokeId: drag.stroke.id,
+      editingStroke: drag.stroke,
     });
   };
 
@@ -560,20 +800,32 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
 
       <div className="pdf-typewriter-layer">
         {typewriterStrokes.map((item) => {
-          const anchor = item.points_json[0];
-          if (!anchor || !item.text_content) return null;
+          const baseAnchor = item.points_json[0];
+          if (!baseAnchor || !item.text_content) return null;
           if (typewriterDraft?.editingStrokeId === item.id) return null;
 
+          const isBeingDragged = draggingTwItem?.strokeId === item.id;
+          const anchor = isBeingDragged ? draggingTwItem.point : baseAnchor;
+          const secondPt = item.points_json[1];
+          const savedWidthNorm =
+            isBeingDragged && draggingTwItem.widthNorm
+              ? draggingTwItem.widthNorm
+              : secondPt && secondPt.x > baseAnchor.x + 0.04
+                ? secondPt.x - baseAnchor.x
+                : null;
           const fontSizePx = Math.max(10, item.stroke_width * widthScale);
 
           return (
-            <button
+            <div
               key={item.id}
-              type="button"
-              className={`pdf-typewriter-item ${activeTool === 'eraser' ? 'is-erasable' : ''} ${activeTool === 'typewriter' ? 'is-editable' : ''}`}
+              role="button"
+              tabIndex={activeTool === 'typewriter' || activeTool === 'eraser' ? 0 : -1}
+              className={`pdf-typewriter-item ${activeTool === 'eraser' ? 'is-erasable' : ''} ${activeTool === 'typewriter' ? 'is-editable' : ''} ${isBeingDragged ? 'is-dragging' : ''}`}
               style={{
                 left: `${anchor.x * 100}%`,
                 top: `${anchor.y * 100}%`,
+                width: savedWidthNorm ? `${savedWidthNorm * 100}%` : undefined,
+                maxWidth: savedWidthNorm ? undefined : `${Math.max(20, (0.99 - anchor.x) * 100)}%`,
                 color: item.color,
                 fontSize: `${fontSizePx}px`,
                 pointerEvents: activeTool === 'eraser' || activeTool === 'typewriter' ? 'auto' : 'none',
@@ -582,16 +834,22 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
                 activeTool === 'eraser'
                   ? 'Nhấn để xóa chữ này'
                   : activeTool === 'typewriter'
-                    ? 'Nhấn để sửa chữ'
+                    ? 'Nhấn để sửa hoặc kéo để di chuyển'
                     : undefined
               }
-              onClick={(ev) => {
-                ev.stopPropagation();
-                if (activeTool === 'eraser') {
-                  void onDeleteInkStroke(item);
-                } else if (activeTool === 'typewriter') {
+              onPointerDown={(ev) => handleSavedTwPointerDown(item, ev)}
+              onPointerMove={handleSavedTwPointerMove}
+              onPointerUp={(ev) => void handleSavedTwPointerUp(ev)}
+              onPointerCancel={(ev) => void handleSavedTwPointerUp(ev)}
+              onKeyDown={(ev) => {
+                if (ev.key === 'Enter' && activeTool === 'typewriter') {
+                  ev.preventDefault();
+                  const fallbackWidth = Math.min(0.5, Math.max(0.24, 0.97 - baseAnchor.x));
                   setTypewriterDraft({
-                    point: anchor,
+                    point: baseAnchor,
+                    widthNorm: savedWidthNorm ?? +fallbackWidth.toFixed(4),
+                    fontSize: Math.max(10, Math.min(48, Math.round(item.stroke_width || typewriterFontSize))),
+                    color: item.color || drawColor,
                     text: item.text_content || '',
                     editingStrokeId: item.id,
                     editingStroke: item,
@@ -600,29 +858,100 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
               }}
             >
               {item.text_content}
-            </button>
+            </div>
           );
         })}
 
         {typewriterDraft && (
           <div
-            className="pdf-typewriter-editor"
+            ref={editorBoxRef}
+            className={`pdf-typewriter-inline-box ${typewriterDraft.point.y < 0.09 ? 'toolbar-bottom' : ''}`}
             style={{
-              left: `${Math.min(82, typewriterDraft.point.x * 100)}%`,
-              top: `${Math.min(90, typewriterDraft.point.y * 100)}%`,
+              left: `${typewriterDraft.point.x * 100}%`,
+              top: `${typewriterDraft.point.y * 100}%`,
+              width: `${typewriterDraft.widthNorm * 100}%`,
             }}
             onClick={(ev) => ev.stopPropagation()}
             onPointerDown={(ev) => ev.stopPropagation()}
           >
+            <div className="pdf-tw-microbar">
+              <button
+                type="button"
+                className="pdf-tw-handle-move"
+                title="Kéo để di chuyển ô chữ"
+                aria-label="Kéo để di chuyển ô chữ"
+                onPointerDown={(e) => startTwBoxAction('move', e)}
+                onPointerMove={moveTwBoxAction}
+                onPointerUp={endTwBoxAction}
+                onPointerCancel={endTwBoxAction}
+              >
+                <GripVertical size={13} />
+              </button>
+              <button
+                type="button"
+                className="pdf-tw-micro-btn"
+                title="Giảm cỡ chữ"
+                aria-label="Giảm cỡ chữ"
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() =>
+                  setTypewriterDraft((prev) =>
+                    prev ? { ...prev, fontSize: Math.max(10, prev.fontSize - 2) } : null,
+                  )
+                }
+              >
+                <Minus size={12} />
+              </button>
+              <span className="pdf-tw-size-label">{typewriterDraft.fontSize}</span>
+              <button
+                type="button"
+                className="pdf-tw-micro-btn"
+                title="Tăng cỡ chữ"
+                aria-label="Tăng cỡ chữ"
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() =>
+                  setTypewriterDraft((prev) =>
+                    prev ? { ...prev, fontSize: Math.min(48, prev.fontSize + 2) } : null,
+                  )
+                }
+              >
+                <Plus size={12} />
+              </button>
+              <button
+                type="button"
+                className="pdf-tw-micro-btn danger"
+                title="Xóa ô chữ"
+                aria-label="Xóa ô chữ"
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  const strokeToDelete = typewriterDraft.editingStroke;
+                  setTypewriterDraft(null);
+                  if (strokeToDelete) void onDeleteInkStroke(strokeToDelete);
+                }}
+              >
+                <Trash2 size={12} />
+              </button>
+              <button
+                type="button"
+                className="pdf-tw-micro-btn confirm"
+                title="Lưu chữ (Ctrl+Enter hoặc nhấn ra ngoài)"
+                aria-label="Lưu chữ"
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => void commitTypewriterDraft()}
+              >
+                <Check size={13} />
+              </button>
+            </div>
+
             <textarea
-              autoFocus
-              rows={2}
-              className="pdf-typewriter-textarea"
+              ref={textareaRef}
+              rows={1}
+              className="pdf-typewriter-inline-input"
               style={{
-                color: drawColor,
-                fontSize: `${Math.max(12, typewriterFontSize * widthScale)}px`,
+                color: typewriterDraft.color,
+                caretColor: typewriterDraft.color,
+                fontSize: `${Math.max(10, typewriterDraft.fontSize * widthScale)}px`,
               }}
-              placeholder="Gõ chữ lên PDF... (Ctrl+Enter để lưu)"
+              placeholder="Nhập chữ..."
               value={typewriterDraft.text}
               onChange={(e) =>
                 setTypewriterDraft((prev) => (prev ? { ...prev, text: e.target.value } : null))
@@ -630,6 +959,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
                   e.preventDefault();
+                  e.stopPropagation();
                   setTypewriterDraft(null);
                 } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                   e.preventDefault();
@@ -637,22 +967,23 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
                 }
               }}
             />
-            <div className="pdf-typewriter-actions">
-              <button
-                type="button"
-                className="btn-ghost-sm"
-                onClick={() => setTypewriterDraft(null)}
-              >
-                Hủy
-              </button>
-              <button
-                type="button"
-                className="btn-primary-sm"
-                onClick={() => void commitTypewriterDraft()}
-              >
-                Lưu chữ
-              </button>
-            </div>
+
+            <div
+              className="pdf-tw-resize-e"
+              title="Kéo ngang để đổi chiều rộng khung chữ"
+              onPointerDown={(e) => startTwBoxAction('resize-e', e)}
+              onPointerMove={moveTwBoxAction}
+              onPointerUp={endTwBoxAction}
+              onPointerCancel={endTwBoxAction}
+            />
+            <div
+              className="pdf-tw-resize-se"
+              title="Kéo góc để phóng to / thu nhỏ khung & cỡ chữ"
+              onPointerDown={(e) => startTwBoxAction('resize-se', e)}
+              onPointerMove={moveTwBoxAction}
+              onPointerUp={endTwBoxAction}
+              onPointerCancel={endTwBoxAction}
+            />
           </div>
         )}
       </div>

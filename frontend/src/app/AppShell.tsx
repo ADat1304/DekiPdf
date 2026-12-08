@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { Outlet, useLocation, useNavigate } from 'react-router';
+import { matchPath, Outlet, useLocation, useNavigate } from 'react-router';
 import {
   ArrowLeft,
   BookOpen,
@@ -14,7 +14,8 @@ import {
 import { useAuth } from './providers/AuthProvider';
 import { isManualDeckDoc, useDocuments } from './providers/DocumentsProvider';
 import { ThemeToggleButton } from '../shared/components/ThemeToggleButton';
-import { hasHistoryBack, useGoBack } from '../shared/hooks/useGoBack';
+import { SlidingPillTabs } from '../shared/components/SlidingPillTabs';
+import { useGoBack } from '../shared/hooks/useGoBack';
 import { isStudyLearnPath } from '../shared/utils/studyRoutes';
 import { SaveToFolderModal } from '../features/library/SaveToFolderModal';
 
@@ -46,9 +47,22 @@ export const AppShell: React.FC = () => {
         : 'reader';
 
   const isStudyLearnMode = isStudyLearnPath(location.pathname);
+  const isReaderRoute = location.pathname.startsWith('/reader');
   const hasSelectedPdf = Boolean(activeDoc && !isManualDeckDoc(activeDoc));
   const totalSavedFlashcards = recentDocs.reduce((sum, d) => sum + d.draft_count, 0);
-  const canGoBack = hasHistoryBack();
+
+  // Only show the sub-header Back bar on child routes of top-level sections (/library, /study)
+  const parentRoute = (() => {
+    const p = location.pathname;
+    if (p === '/library' || p === '/study' || p === '/settings') return null;
+    if (p.startsWith('/study/')) return '/study';
+    if (matchPath('/reader/:docId', p)) return '/library';
+    const reviewMatch = matchPath('/review/:docId', p);
+    if (reviewMatch?.params.docId) {
+      return isManualDeckDoc(activeDoc) ? '/library' : `/reader/${reviewMatch.params.docId}`;
+    }
+    return null;
+  })();
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -98,27 +112,35 @@ export const AppShell: React.FC = () => {
             </div>
           </div>
 
-          <nav className="main-tabs">
-            <button
-              type="button"
-              className={`main-tab-btn ${activeTab === 'reader' ? 'active' : ''}`}
-              onClick={handleGoReader}
-            >
-              <BookOpen size={15} />
-              Đọc PDF &amp; Đánh dấu
-              {hasSelectedPdf && <span className="tab-badge">{activeDocStats.flaggedCount} cờ</span>}
-            </button>
-            <button
-              type="button"
-              className={`main-tab-btn ${activeTab === 'study' ? 'active' : ''}`}
-              onClick={() => navigate('/study')}
-            >
-              <GraduationCap size={15} />
-              Học Flashcard
-              <span className="tab-badge">
-                {activeDoc ? activeDocStats.draftCount : totalSavedFlashcards}
-              </span>
-            </button>
+          <nav className="main-tabs" aria-label="Điều hướng chính">
+            <SlidingPillTabs
+              ariaLabel="Chuyển khu vực làm việc"
+              activeId={activeTab === 'study' ? 'study' : activeTab === 'settings' ? null : 'reader'}
+              onChange={(id) => {
+                if (id === 'study') navigate('/study');
+                else handleGoReader();
+              }}
+              items={[
+                {
+                  id: 'reader',
+                  label: (
+                    <>
+                      <BookOpen size={15} /> Đọc PDF &amp; Đánh dấu
+                    </>
+                  ),
+                  badge: hasSelectedPdf ? `${activeDocStats.flaggedCount} cờ` : undefined,
+                },
+                {
+                  id: 'study',
+                  label: (
+                    <>
+                      <GraduationCap size={15} /> Học Flashcard
+                    </>
+                  ),
+                  badge: activeDoc ? activeDocStats.draftCount : totalSavedFlashcards,
+                },
+              ]}
+            />
           </nav>
 
           <div className="header-actions">
@@ -126,11 +148,12 @@ export const AppShell: React.FC = () => {
               <>
                 <button
                   type="button"
-                  className="btn-ghost-sm"
+                  className="btn-ghost-sm header-docs-btn"
                   onClick={() => void handleGoHome()}
+                  aria-label="Quay về danh sách tài liệu"
                   title="Quay về danh sách tài liệu đã lưu"
                 >
-                  <Home size={14} /> Tài liệu
+                  <Home size={14} /> <span className="header-docs-label">Tài liệu</span>
                 </button>
                 <span className="active-doc-pill" title={activeDoc.file_name}>
                   <FileText size={14} /> {activeDoc.title}
@@ -146,7 +169,7 @@ export const AppShell: React.FC = () => {
             />
             <button
               type="button"
-              className="btn-secondary-sm"
+              className="btn-secondary-sm header-upload-btn"
               onClick={() => fileInputRef.current?.click()}
               disabled={isUploadingPdf}
             >
@@ -155,7 +178,7 @@ export const AppShell: React.FC = () => {
             <ThemeToggleButton />
             <button
               type="button"
-              className={`btn-icon ${activeTab === 'settings' ? 'active' : ''}`}
+              className={`btn-icon header-settings-btn ${activeTab === 'settings' ? 'active' : ''}`}
               aria-label="Cài đặt"
               title="Cài đặt ứng dụng"
               onClick={handleToggleSettings}
@@ -183,14 +206,14 @@ export const AppShell: React.FC = () => {
         </header>
       )}
 
-      {!isStudyLearnMode && canGoBack && (
-        <div className="sub-back-bar">
+      {!isStudyLearnMode && parentRoute && (
+        <div className={`sub-back-bar ${isReaderRoute ? 'is-reader-route' : ''}`}>
           <button
             type="button"
             className="sub-back-btn"
             aria-label="Quay lại trang trước"
             title="Quay lại trang trước"
-            onClick={() => goBackOrFallback('/library')}
+            onClick={() => navigate(parentRoute)}
           >
             <ArrowLeft size={14} />
             <span>Quay lại</span>

@@ -2,6 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import hashlib
 from pathlib import Path
+from urllib.parse import quote
 from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
@@ -93,7 +94,7 @@ from app.services.auth_service import (
     verify_google_id_token,
     verify_password,
 )
-from app.services.exporter import build_excel_template_bytes, compile_export, parse_xlsx_cards
+from app.services.exporter import build_vocab_excel_bytes, compile_export, parse_xlsx_cards, safe_filename
 from app.services.ocr_service import is_ocr_available, run_ocr_on_pdf_bytes
 from app.services.storage_service import (
     GOOGLE_DRIVE_OAUTH_SCOPE,
@@ -2040,15 +2041,19 @@ def sync_vocab_file_drive(
 
 @app.get("/api/v1/vocab/excel-template")
 def download_vocab_excel_template(
+    deck_name: str = "",
     current_user: User = Depends(get_current_user),
 ) -> Response:
     _ = current_user
-    data = build_excel_template_bytes()
+    clean_name = deck_name.strip()
+    data = build_vocab_excel_bytes(deck_name=clean_name, cards=None)
+    filename = safe_filename(f"{clean_name}-template" if clean_name else "dekipdf-vocab-template", "xlsx")
+    disposition = f'attachment; filename="vocab-template.xlsx"; filename*=UTF-8\'\'{quote(filename)}'
     return Response(
         content=data,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={
-            "Content-Disposition": 'attachment; filename="dekipdf-vocab-template.xlsx"',
+            "Content-Disposition": disposition,
             "Access-Control-Expose-Headers": "Content-Disposition",
         },
     )
@@ -2057,37 +2062,46 @@ def download_vocab_excel_template(
 @app.get("/api/v1/vocab/files/{file_id}/export-excel")
 def export_vocab_file_excel(
     file_id: str,
+    mode: str = "with_cards",
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Response:
     vf = _get_owned_vocab_file(db, file_id, current_user.id)
-    rows = (
-        db.query(FlashcardDraft)
-        .join(VocabFileCard, VocabFileCard.card_id == FlashcardDraft.id)
-        .filter(
-            VocabFileCard.vocab_file_id == file_id,
-            FlashcardDraft.review_status != "superseded",
-        )
-        .order_by(VocabFileCard.sort_order.asc(), FlashcardDraft.created_at.asc())
-        .all()
-    )
-    export_req = ExportRequest(
-        document_title=vf.name,
-        config=ExportConfigIn(export_format="xlsx", include_header=True),
-        cards=[
-            ExportDraftIn(
-                term=c.term,
-                definition=c.definition,
-                page_number=c.page_number,
-                source_type=c.source_type,
+    if mode not in ("with_cards", "template"):
+        raise HTTPException(status_code=400, detail="Chế độ xuất không hợp lệ (chọn 'with_cards' hoặc 'template').")
+
+    if mode == "template":
+        data = build_vocab_excel_bytes(deck_name=vf.name, cards=None)
+        filename = safe_filename(f"{vf.name}-template", "xlsx")
+    else:
+        rows = (
+            db.query(FlashcardDraft)
+            .join(VocabFileCard, VocabFileCard.card_id == FlashcardDraft.id)
+            .filter(
+                VocabFileCard.vocab_file_id == file_id,
+                FlashcardDraft.review_status != "superseded",
             )
-            for c in rows
-        ],
-    )
-    data, media_type, disposition, _ = compile_export(export_req)
+            .order_by(VocabFileCard.sort_order.asc(), FlashcardDraft.created_at.asc())
+            .all()
+        )
+        data = build_vocab_excel_bytes(
+            deck_name=vf.name,
+            cards=[
+                ExportDraftIn(
+                    term=c.term,
+                    definition=c.definition,
+                    page_number=c.page_number,
+                    source_type=c.source_type,
+                )
+                for c in rows
+            ],
+        )
+        filename = safe_filename(vf.name, "xlsx")
+
+    disposition = f'attachment; filename="flashcards.xlsx"; filename*=UTF-8\'\'{quote(filename)}'
     return Response(
         content=data,
-        media_type=media_type,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={
             "Content-Disposition": disposition,
             "Access-Control-Expose-Headers": "Content-Disposition",

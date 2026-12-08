@@ -116,21 +116,38 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-export async function downloadVocabExcelTemplateApi(): Promise<void> {
-  const res = await authFetch('/api/v1/vocab/excel-template');
-  if (!res.ok) throw new Error(await parseError(res, 'Lỗi tải file Excel mẫu'));
-  triggerBlobDownload(await res.blob(), 'dekipdf-vocab-template.xlsx');
+function safeExcelStem(name: string, fallback: string): string {
+  return (
+    name
+      .replace(/[^\p{L}\p{N}\s-]/gu, '')
+      .trim()
+      .replace(/\s+/g, '-') || fallback
+  );
 }
 
-export async function exportVocabFileExcelApi(fileId: string, fileName: string): Promise<void> {
-  const res = await authFetch(`/api/v1/vocab/files/${fileId}/export-excel`);
+export async function downloadVocabExcelTemplateApi(deckName?: string): Promise<void> {
+  const cleanName = deckName?.trim() || '';
+  const query = cleanName ? `?deck_name=${encodeURIComponent(cleanName)}` : '';
+  const res = await authFetch(`/api/v1/vocab/excel-template${query}`);
+  if (!res.ok) throw new Error(await parseError(res, 'Lỗi tải file Excel mẫu'));
+  const filename = cleanName
+    ? `${safeExcelStem(cleanName, 'dekipdf-vocab')}-template.xlsx`
+    : 'dekipdf-vocab-template.xlsx';
+  triggerBlobDownload(await res.blob(), filename);
+}
+
+export type VocabExcelExportMode = 'with_cards' | 'template';
+
+export async function exportVocabFileExcelApi(
+  fileId: string,
+  fileName: string,
+  mode: VocabExcelExportMode = 'with_cards',
+): Promise<void> {
+  const res = await authFetch(`/api/v1/vocab/files/${fileId}/export-excel?mode=${mode}`);
   if (!res.ok) throw new Error(await parseError(res, 'Lỗi xuất file Excel'));
-  const safeStem =
-    fileName
-      .replace(/[^\w\s-]/g, '')
-      .trim()
-      .replace(/\s+/g, '-') || 'dekipdf-flashcards';
-  triggerBlobDownload(await res.blob(), `${safeStem}.xlsx`);
+  const stem = safeExcelStem(fileName, 'dekipdf-flashcards');
+  const filename = mode === 'template' ? `${stem}-template.xlsx` : `${stem}.xlsx`;
+  triggerBlobDownload(await res.blob(), filename);
 }
 
 export async function importExcelToVocabFileApi(

@@ -146,12 +146,66 @@ def compile_export(req: ExportRequest) -> tuple[bytes, str, str, list[int]]:
     return data, media_type, disposition, conflicts
 
 
-def build_excel_template_bytes() -> bytes:
-    """Return a clean .xlsx template with styled Term / Definition headers ready for user entry."""
-    return build_xlsx_bytes(
-        cards=[],
-        config=ExportConfigIn(export_format="xlsx", include_header=True),
-    )
+def build_vocab_excel_bytes(
+    deck_name: str,
+    cards: list[ExportDraftIn] | None = None,
+) -> bytes:
+    """Build a vocab .xlsx sheet with deck name on row 1, column headers on row 2, and optional cards below."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Flashcards"
+
+    title_fill = PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid")
+    title_label_font = Font(bold=True, color="92400E")
+    title_value_font = Font(bold=True, size=12, color="1E2024")
+    ws.cell(row=1, column=1, value="Tên bộ thẻ").font = title_label_font
+    ws.cell(row=1, column=2, value=(deck_name.strip() or "Bộ thẻ ghi nhớ")).font = title_value_font
+
+    include_meta_cols = cards is not None
+    headers = ["Term", "Definition", "Page", "SourceType"] if include_meta_cols else ["Term", "Definition"]
+    for col_idx in range(1, len(headers) + 1):
+        c = ws.cell(row=1, column=col_idx)
+        c.fill = title_fill
+        c.alignment = Alignment(vertical="center", horizontal="left")
+    ws.row_dimensions[1].height = 24
+
+    header_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+    header_font = Font(bold=True, color="FFFFFF")
+    for col_idx, label in enumerate(headers, start=1):
+        cell = ws.cell(row=2, column=col_idx, value=label)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(vertical="center", horizontal="left")
+    ws.row_dimensions[2].height = 22
+
+    if cards:
+        for offset, card in enumerate(cards):
+            row_num = 3 + offset
+            ws.cell(row=row_num, column=1, value=card.term).alignment = Alignment(wrap_text=True, vertical="top")
+            ws.cell(row=row_num, column=2, value=card.definition).alignment = Alignment(wrap_text=True, vertical="top")
+            ws.cell(row=row_num, column=3, value=card.page_number if card.page_number is not None else "")
+            ws.cell(row=row_num, column=4, value=card.source_type)
+
+    ws.column_dimensions["A"].width = 32
+    ws.column_dimensions["B"].width = 58
+    if include_meta_cols:
+        ws.column_dimensions["C"].width = 10
+        ws.column_dimensions["D"].width = 14
+
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()
+
+
+def _match_header_columns(cells: list[str]) -> tuple[int, int] | None:
+    lowered = [c.lower() for c in cells]
+    t_idx = next((i for i, h in enumerate(lowered) if h in _TERM_HEADERS), None)
+    d_idx = next((i for i, h in enumerate(lowered) if h in _DEF_HEADERS), None)
+    if t_idx is not None and d_idx is not None and t_idx != d_idx:
+        return t_idx, d_idx
+    if lowered and (lowered[0] in _TERM_HEADERS or (len(lowered) > 1 and lowered[1] in _DEF_HEADERS)):
+        return 0, 1
+    return None
 
 
 def parse_xlsx_cards(raw_bytes: bytes) -> tuple[list[tuple[str, str]], int]:
@@ -171,40 +225,40 @@ def parse_xlsx_cards(raw_bytes: bytes) -> tuple[list[tuple[str, str]], int]:
         if ws is None:
             raise ValueError("File Excel không có sheet dữ liệu nào.")
 
-        term_col = 0
-        def_col = 1
-        header_checked = False
-        pairs: list[tuple[str, str]] = []
-        skipped = 0
-
+        non_empty_rows: list[list[str]] = []
         for raw_row in ws.iter_rows(values_only=True):
             cells = ["" if v is None else str(v).strip() for v in raw_row]
-            if not any(cells):
-                continue
-
-            if not header_checked:
-                header_checked = True
-                lowered = [c.lower() for c in cells]
-                t_idx = next((i for i, h in enumerate(lowered) if h in _TERM_HEADERS), None)
-                d_idx = next((i for i, h in enumerate(lowered) if h in _DEF_HEADERS), None)
-                if t_idx is not None and d_idx is not None and t_idx != d_idx:
-                    term_col, def_col = t_idx, d_idx
-                    continue
-                if lowered[0] in _TERM_HEADERS or (len(lowered) > 1 and lowered[1] in _DEF_HEADERS):
-                    continue
-
-            term = cells[term_col] if term_col < len(cells) else ""
-            definition = cells[def_col] if def_col < len(cells) else ""
-            if not term or not definition:
-                skipped += 1
-                continue
-
-            pairs.append((term, definition))
-            # shortcut: capped at 2000 rows per upload, stream/batch if larger imports are needed
-            if len(pairs) > MAX_EXCEL_IMPORT_ROWS:
-                raise ValueError(f"Mỗi lần import tối đa {MAX_EXCEL_IMPORT_ROWS} thẻ từ vựng.")
+            if any(cells):
+                non_empty_rows.append(cells)
+                # shortcut: capped at 2000 rows per upload (+5 metadata/header rows), stream if larger needed
+                if len(non_empty_rows) > MAX_EXCEL_IMPORT_ROWS + 5:
+                    raise ValueError(f"Mỗi lần import tối đa {MAX_EXCEL_IMPORT_ROWS} thẻ từ vựng.")
     finally:
         wb.close()
+
+    term_col = 0
+    def_col = 1
+    data_start = 0
+
+    # Scan top 5 non-empty rows so title/metadata banners (e.g. row 1 "Tên bộ thẻ") are skipped cleanly
+    for idx, cells in enumerate(non_empty_rows[:5]):
+        matched = _match_header_columns(cells)
+        if matched is not None:
+            term_col, def_col = matched
+            data_start = idx + 1
+            break
+
+    pairs: list[tuple[str, str]] = []
+    skipped = 0
+    for cells in non_empty_rows[data_start:]:
+        term = cells[term_col] if term_col < len(cells) else ""
+        definition = cells[def_col] if def_col < len(cells) else ""
+        if not term or not definition:
+            skipped += 1
+            continue
+        pairs.append((term, definition))
+        if len(pairs) > MAX_EXCEL_IMPORT_ROWS:
+            raise ValueError(f"Mỗi lần import tối đa {MAX_EXCEL_IMPORT_ROWS} thẻ từ vựng.")
 
     if not pairs:
         raise ValueError("Không tìm thấy dòng hợp lệ nào có đủ cả 2 cột Term và Definition.")

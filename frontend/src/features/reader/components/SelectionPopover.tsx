@@ -48,8 +48,8 @@ export const SelectionPopover: React.FC<SelectionPopoverProps> = ({
   <div
     className="selection-popover"
     style={{
-      left: `${Math.max(16, Math.min(window.innerWidth - 360, pendingSelection.anchorRect.left))}px`,
-      top: `${Math.max(72, Math.min(window.innerHeight - 280, pendingSelection.anchorRect.bottom + 8))}px`,
+      left: `${Math.max(12, Math.min(window.innerWidth - Math.min(352, window.innerWidth - 24), pendingSelection.anchorRect.left))}px`,
+      top: `${Math.max(64, Math.min(window.innerHeight - 260, pendingSelection.anchorRect.bottom + 8))}px`,
     }}
   >
     {!composerMode ? (

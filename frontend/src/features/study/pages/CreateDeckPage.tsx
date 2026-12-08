@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { ArrowLeft, Download, Plus, Trash2, Upload } from 'lucide-react';
+import { Download, Plus, Trash2, Upload } from 'lucide-react';
 import {
   addCardToVocabFileApi,
   createVocabFileApi,
@@ -8,13 +8,11 @@ import {
   downloadVocabExcelTemplateApi,
   importExcelToVocabFileApi,
 } from '../../../shared/api';
-import { useGoBack } from '../../../shared/hooks/useGoBack';
 import { useToast } from '../../../app/providers/ToastProvider';
 import { useStudyContext } from '../studyContext';
 
 export const CreateDeckPage: React.FC = () => {
   const navigate = useNavigate();
-  const goBackOrFallback = useGoBack();
   const { pushToast } = useToast();
   const { folders, pdfDocsForImport, refreshFolders } = useStudyContext();
 
@@ -98,14 +96,6 @@ export const CreateDeckPage: React.FC = () => {
             ngay.
           </p>
         </div>
-        <button
-          type="button"
-          className="btn-ghost-sm"
-          onClick={() => goBackOrFallback('/study/library')}
-          title="Quay lại trang trước đó"
-        >
-          <ArrowLeft size={14} /> Quay lại
-        </button>
       </div>
 
       <form className="study-create-deck-form" onSubmit={(e) => void handleSubmit(e)}>
@@ -193,7 +183,7 @@ export const CreateDeckPage: React.FC = () => {
                 type="button"
                 className="btn-ghost-sm"
                 onClick={() =>
-                  void downloadVocabExcelTemplateApi().catch((err) =>
+                  void downloadVocabExcelTemplateApi(deckName.trim()).catch((err) =>
                     pushToast('error', err instanceof Error ? err.message : 'Lỗi tải file mẫu'),
                   )
                 }

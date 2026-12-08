@@ -7,6 +7,7 @@ import {
   formatDelimiterLabel,
   unescapeDelimiter,
 } from '../../../utils/exportUtils';
+import { SlidingPillTabs } from '../../../shared/components/SlidingPillTabs';
 
 const TERM_DELIM_OPTIONS = [
   { label: 'Tab (\\t)', value: '\t' },
@@ -127,18 +128,18 @@ export const ExportConfigSidebar: React.FC<ExportConfigSidebarProps> = ({
 
       <div className="form-field">
         <label>Định dạng xuất</label>
-        <div className="format-segmented">
-          {(['xlsx', 'txt', 'csv'] as ExportFormat[]).map((fmt) => (
-            <button
-              key={fmt}
-              type="button"
-              className={`seg-btn ${activePreset.export_format === fmt ? 'active' : ''}`}
-              onClick={() => onUpdateActivePreset({ export_format: fmt })}
-            >
-              .{fmt.toUpperCase()}
-            </button>
-          ))}
-        </div>
+        <SlidingPillTabs<ExportFormat>
+          ariaLabel="Định dạng xuất file"
+          size="sm"
+          fullWidth
+          activeId={activePreset.export_format}
+          onChange={(fmt) => onUpdateActivePreset({ export_format: fmt })}
+          items={[
+            { id: 'xlsx', label: '.XLSX' },
+            { id: 'txt', label: '.TXT' },
+            { id: 'csv', label: '.CSV' },
+          ]}
+        />
       </div>
 
       {activePreset.export_format !== 'xlsx' && (

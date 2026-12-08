@@ -2,6 +2,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { AiRuntimeSettings } from '../../types/erd';
+import {
+  DEFAULT_KEYBOARD_SHORTCUTS,
+  mergeWithDefaultShortcuts,
+  type KeyboardShortcutsMap,
+} from '../../shared/constants/shortcuts';
 
 export type AppTheme = 'dark' | 'light';
 
@@ -14,6 +19,7 @@ export interface AppPreferences {
   ctrlWheelZoom: boolean;
   autoOcrOnUpload: boolean;
   flashcardFront: 'en' | 'vi';
+  shortcuts: KeyboardShortcutsMap;
 }
 
 interface PreferencesContextValue {
@@ -48,13 +54,21 @@ function loadInitialPreferences(): AppPreferences {
     const ctrl = localStorage.getItem('dekipdf_ctrl_wheel_zoom');
     const ocr = localStorage.getItem('dekipdf_auto_ocr');
     const front = localStorage.getItem('dekipdf_flashcard_front');
+    const rawShortcuts = localStorage.getItem('dekipdf_shortcuts');
+    const parsedShortcuts = rawShortcuts ? (JSON.parse(rawShortcuts) as Record<string, unknown>) : null;
     return {
       ctrlWheelZoom: ctrl === null ? true : ctrl === 'true',
       autoOcrOnUpload: ocr === null ? true : ocr === 'true',
       flashcardFront: front === 'vi' ? 'vi' : 'en',
+      shortcuts: mergeWithDefaultShortcuts(parsedShortcuts),
     };
   } catch {
-    return { ctrlWheelZoom: true, autoOcrOnUpload: true, flashcardFront: 'en' };
+    return {
+      ctrlWheelZoom: true,
+      autoOcrOnUpload: true,
+      flashcardFront: 'en',
+      shortcuts: { ...DEFAULT_KEYBOARD_SHORTCUTS },
+    };
   }
 }
 
@@ -140,7 +154,7 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ c
             },
           );
         })
-        .catch(() => {});
+        .catch(() => { });
     },
     [],
   );
@@ -167,6 +181,7 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ c
       localStorage.setItem('dekipdf_ctrl_wheel_zoom', String(nextPrefs.ctrlWheelZoom));
       localStorage.setItem('dekipdf_auto_ocr', String(nextPrefs.autoOcrOnUpload));
       localStorage.setItem('dekipdf_flashcard_front', nextPrefs.flashcardFront);
+      localStorage.setItem('dekipdf_shortcuts', JSON.stringify(nextPrefs.shortcuts));
     } catch {
       // ignore
     }
