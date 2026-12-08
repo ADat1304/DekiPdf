@@ -111,8 +111,8 @@ export function useStudyDeck({
 
   const currentCard = isLearnMode
     ? learnQueue.find((item) => item.card.id === activeLearnCardId)?.card ||
-      learnQueue[0]?.card ||
-      null
+    learnQueue[0]?.card ||
+    null
     : deck[currentIndex] || null;
 
   const handleShuffle = useCallback(() => {
@@ -183,12 +183,12 @@ export function useStudyDeck({
             totalCards: deck.length,
             knownCount: nextEasyIds.length,
           });
-          refreshSummaryPromise.then((d) => setSummary(d.summary)).catch(() => {});
+          refreshSummaryPromise.then((d) => setSummary(d.summary)).catch(() => { });
           onProgressChanged?.();
         } else {
           setIsFlipped(false);
           setShowContext(false);
-          refreshSummaryPromise.then((d) => setSummary(d.summary)).catch(() => {});
+          refreshSummaryPromise.then((d) => setSummary(d.summary)).catch(() => { });
           if (rating === 'easy') {
             onProgressChanged?.();
           }

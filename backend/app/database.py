@@ -67,6 +67,18 @@ def init_db_with_retry(max_attempts: int = 12, delay_seconds: float = 2.0) -> No
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE vocab_files ADD COLUMN last_opened_at DATETIME NULL"))
 
+    if "users" in table_names:
+        u_cols = {c["name"] for c in inspector.get_columns("users")}
+        user_additions = [
+            ("gdrive_refresh_token_enc", "TEXT NULL"),
+            ("gdrive_root_folder_id", "VARCHAR(128) NULL"),
+            ("gdrive_email", "VARCHAR(255) NULL"),
+        ]
+        for col_name, col_ddl in user_additions:
+            if col_name not in u_cols:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE users ADD COLUMN {col_name} {col_ddl}"))
+
     # Multi-user user_id additive migration & backfill
     user_scoped_tables = ["pdf_documents", "vocab_folders", "export_presets", "study_sessions"]
     for tbl in user_scoped_tables:

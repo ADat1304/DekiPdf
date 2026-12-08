@@ -336,9 +336,9 @@
 }
 
 .br05-alert {
-  background: rgba(255, 201, 60, 0.12);
-  border: 1px solid rgba(255, 201, 60, 0.35);
-  color: #fde68a;
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+  color: var(--warning-text);
   border-radius: 8px;
   padding: 9px 11px;
   display: flex;

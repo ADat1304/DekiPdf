@@ -2,9 +2,11 @@ import asyncio
 from contextlib import asynccontextmanager
 import hashlib
 from pathlib import Path
+from urllib.parse import urlencode
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
@@ -41,6 +43,8 @@ from app.schemas import (
     DocumentUpdateIn,
     DocumentUploadOut,
     DocumentWorkspaceOut,
+    ExportConfigIn,
+    ExportDraftIn,
     ExportPresetCreateIn,
     ExportPresetOut,
     ExportPresetUpdateIn,
@@ -49,6 +53,8 @@ from app.schemas import (
     ExtractionResponse,
     FlashcardDraftOut,
     FlashcardUpdateIn,
+    GdriveAuthorizeOut,
+    GdriveStatusOut,
     GoogleAuthIn,
     InkStrokeCreateIn,
     InkStrokeOut,
@@ -78,14 +84,22 @@ from app.schemas import (
 from app.services.ai_extractor import extract_flagged_items
 from app.services.auth_service import (
     create_access_token,
+    create_oauth_state,
     decode_access_token,
+    decode_oauth_state,
+    decrypt_secret,
+    encrypt_secret,
     hash_password,
     verify_google_id_token,
     verify_password,
 )
-from app.services.exporter import compile_export
+from app.services.exporter import build_excel_template_bytes, compile_export, parse_xlsx_cards
 from app.services.ocr_service import is_ocr_available, run_ocr_on_pdf_bytes
-from app.services.storage_service import PdfStorageService
+from app.services.storage_service import (
+    GOOGLE_DRIVE_OAUTH_SCOPE,
+    DriveCredentials,
+    PdfStorageService,
+)
 from app.services.study_service import apply_sm2_review, compute_deck_progress, lookup_pronunciation
 
 settings = get_settings()
@@ -114,8 +128,34 @@ app.add_middleware(
 )
 
 
-def _get_storage() -> PdfStorageService:
-    return PdfStorageService(settings)
+def _get_storage(user: User | None = None) -> PdfStorageService:
+    drive_creds: DriveCredentials | None = None
+    if user and user.gdrive_refresh_token_enc:
+        try:
+            rt = decrypt_secret(user.gdrive_refresh_token_enc)
+            if rt:
+                drive_creds = DriveCredentials(
+                    refresh_token=rt,
+                    root_folder_id=(user.gdrive_root_folder_id or "").strip(),
+                )
+        except Exception:
+            drive_creds = None
+    return PdfStorageService(settings, drive_creds=drive_creds)
+
+
+def _resolve_gdrive_redirect_uri(request: Request) -> str:
+    if settings.google_oauth_redirect_uri.strip():
+        return settings.google_oauth_redirect_uri.strip()
+    return str(request.url_for("gdrive_oauth_callback"))
+
+
+def _resolve_safe_frontend_origin(frontend_origin: str | None) -> str:
+    allowed = [o.rstrip("/") for o in settings.cors_origin_list]
+    if frontend_origin:
+        cleaned = frontend_origin.strip().rstrip("/")
+        if cleaned in allowed:
+            return cleaned
+    return allowed[0] if allowed else "http://localhost:5173"
 
 
 def get_current_user(
@@ -302,6 +342,119 @@ def get_me(current_user: User = Depends(get_current_user)) -> UserOut:
     return UserOut.model_validate(current_user)
 
 
+# --- Per-User Google Drive OAuth2 (drive.file scope) ---
+
+
+@app.get("/api/v1/gdrive/status", response_model=GdriveStatusOut)
+def gdrive_status(current_user: User = Depends(get_current_user)) -> GdriveStatusOut:
+    connected = bool(current_user.gdrive_refresh_token_enc and settings.has_gdrive_oauth_client)
+    folder_id = current_user.gdrive_root_folder_id if connected else None
+    return GdriveStatusOut(
+        oauth_configured=settings.has_gdrive_oauth_client,
+        connected=connected,
+        drive_email=current_user.gdrive_email if connected else None,
+        root_folder_id=folder_id,
+        root_folder_url=f"https://drive.google.com/drive/folders/{folder_id}" if folder_id else None,
+    )
+
+
+@app.get("/api/v1/gdrive/authorize", response_model=GdriveAuthorizeOut)
+def gdrive_authorize(
+    request: Request,
+    frontend_origin: str | None = None,
+    current_user: User = Depends(get_current_user),
+) -> GdriveAuthorizeOut:
+    if not settings.has_gdrive_oauth_client:
+        raise HTTPException(
+            status_code=503,
+            detail="Backend chưa cấu hình GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET trong backend/.env.",
+        )
+    safe_origin = _resolve_safe_frontend_origin(frontend_origin)
+    redirect_uri = _resolve_gdrive_redirect_uri(request)
+    state = create_oauth_state(current_user.id, safe_origin)
+    params = urlencode(
+        {
+            "client_id": settings.google_client_id.strip(),
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": GOOGLE_DRIVE_OAUTH_SCOPE,
+            "access_type": "offline",
+            "prompt": "consent",
+            "include_granted_scopes": "true",
+            "state": state,
+        }
+    )
+    return GdriveAuthorizeOut(auth_url=f"https://accounts.google.com/o/oauth2/v2/auth?{params}")
+
+
+@app.get("/api/v1/gdrive/callback", name="gdrive_oauth_callback")
+def gdrive_oauth_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    db: Session = Depends(get_db),
+) -> RedirectResponse:
+    default_origin = _resolve_safe_frontend_origin(None)
+    if not state:
+        return RedirectResponse(f"{default_origin}/settings?gdrive=error&reason=missing_state", status_code=302)
+
+    try:
+        payload = decode_oauth_state(state)
+    except ValueError:
+        return RedirectResponse(f"{default_origin}/settings?gdrive=error&reason=invalid_state", status_code=302)
+
+    safe_origin = _resolve_safe_frontend_origin(str(payload.get("origin") or ""))
+    if error:
+        return RedirectResponse(f"{safe_origin}/settings?gdrive=cancelled", status_code=302)
+    if not code:
+        return RedirectResponse(f"{safe_origin}/settings?gdrive=error&reason=missing_code", status_code=302)
+
+    user = db.query(User).filter(User.id == payload["sub"], User.is_active.is_(True)).first()
+    if not user:
+        return RedirectResponse(f"{safe_origin}/settings?gdrive=error&reason=user_not_found", status_code=302)
+
+    storage = _get_storage()
+    redirect_uri = _resolve_gdrive_redirect_uri(request)
+    try:
+        access_token, refresh_token = storage.exchange_oauth_code(code, redirect_uri)
+        if refresh_token:
+            user.gdrive_refresh_token_enc = encrypt_secret(refresh_token)
+        elif not user.gdrive_refresh_token_enc:
+            return RedirectResponse(
+                f"{safe_origin}/settings?gdrive=error&reason=missing_refresh_token",
+                status_code=302,
+            )
+        user.gdrive_root_folder_id = storage.ensure_user_root_folder(access_token, "DekiPdf")
+        drive_email = storage.fetch_drive_user_email(access_token)
+        if drive_email:
+            user.gdrive_email = drive_email
+        db.commit()
+    except Exception:
+        return RedirectResponse(f"{safe_origin}/settings?gdrive=error&reason=oauth_exchange_failed", status_code=302)
+
+    return RedirectResponse(f"{safe_origin}/settings?gdrive=connected", status_code=302)
+
+
+@app.delete("/api/v1/gdrive/disconnect")
+def gdrive_disconnect(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, bool]:
+    if current_user.gdrive_refresh_token_enc:
+        try:
+            rt = decrypt_secret(current_user.gdrive_refresh_token_enc)
+            if rt:
+                _get_storage().revoke_oauth_token(rt)
+        except Exception:
+            pass
+    current_user.gdrive_refresh_token_enc = None
+    current_user.gdrive_root_folder_id = None
+    current_user.gdrive_email = None
+    db.commit()
+    return {"disconnected": True}
+
+
 @app.get("/api/v1/health")
 def health_check() -> dict[str, object]:
     configured_provider = "heuristic"
@@ -415,7 +568,7 @@ async def upload_document(
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Lỗi OCR PDF scan: {exc}") from exc
 
-    storage = _get_storage()
+    storage = _get_storage(current_user)
     storage_key = f"{current_user.id[:8]}_{file_hash}"
     try:
         storage_type, storage_ref = storage.save_pdf(
@@ -424,7 +577,8 @@ async def upload_document(
             content=final_content,
         )
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Lỗi lưu file PDF ({settings.resolved_storage_mode}): {exc}") from exc
+        mode_label = "gdrive" if storage.is_gdrive_enabled else "local"
+        raise HTTPException(status_code=502, detail=f"Lỗi lưu file PDF ({mode_label}): {exc}") from exc
 
     doc = PdfDocument(
         user_id=current_user.id,
@@ -464,7 +618,7 @@ async def ocr_existing_document(
 
     doc = _get_owned_doc(db, doc_id, current_user.id)
 
-    storage = _get_storage()
+    storage = _get_storage(current_user)
     try:
         raw_bytes = storage.load_pdf(
             file_hash=doc.file_hash,
@@ -585,7 +739,7 @@ def download_document_pdf(
 ) -> Response:
     doc = _get_owned_doc(db, doc_id, current_user.id)
 
-    storage = _get_storage()
+    storage = _get_storage(current_user)
     try:
         pdf_bytes = storage.load_pdf(
             file_hash=doc.file_hash,
@@ -612,7 +766,7 @@ def delete_document(
 ) -> dict[str, bool]:
     doc = _get_owned_doc(db, doc_id, current_user.id)
 
-    storage = _get_storage()
+    storage = _get_storage(current_user)
     storage.delete_pdf(
         file_hash=f"{current_user.id[:8]}_{doc.file_hash}",
         storage_type=doc.storage_type,
@@ -1448,10 +1602,11 @@ def _build_vocab_file_out(db: Session, vf: VocabFile) -> VocabFileOut:
 def _sync_vocab_file_to_storage(db: Session, vf: VocabFile) -> str | None:
     """Serialize all cards of a VocabFile and sync JSON to Google Drive (and local cache)."""
     folder = db.query(VocabFolder).filter(VocabFolder.id == vf.folder_id).first()
-    storage = _get_storage()
+    owner = db.query(User).filter(User.id == folder.user_id).first() if folder and folder.user_id else None
+    storage = _get_storage(owner)
     warning: str | None = None
 
-    if folder and not folder.drive_folder_id and settings.resolved_storage_mode == "gdrive":
+    if folder and not folder.drive_folder_id and storage.is_gdrive_enabled:
         try:
             folder.drive_folder_id = storage.create_drive_folder(folder.name)
             db.flush()
@@ -1553,8 +1708,8 @@ def create_vocab_folder(
     drive_folder_id: str | None = None
     drive_warning: str | None = None
 
-    storage = _get_storage()
-    if settings.resolved_storage_mode == "gdrive" and settings.has_gdrive_credentials:
+    storage = _get_storage(current_user)
+    if storage.is_gdrive_enabled:
         try:
             drive_folder_id = storage.create_drive_folder(payload.name.strip())
         except Exception as exc:
@@ -1591,7 +1746,7 @@ def delete_vocab_folder(
 ) -> dict[str, bool]:
     folder = _get_owned_folder(db, folder_id, current_user.id)
 
-    storage = _get_storage()
+    storage = _get_storage(current_user)
     for vf in folder.files:
         storage.delete_vocab_file_storage(vf.id, vf.drive_file_id)
     storage.delete_drive_folder(folder.drive_folder_id)
@@ -1656,7 +1811,7 @@ def delete_vocab_file(
 ) -> dict[str, bool]:
     vf = _get_owned_vocab_file(db, file_id, current_user.id)
 
-    storage = _get_storage()
+    storage = _get_storage(current_user)
     storage.delete_vocab_file_storage(vf.id, vf.drive_file_id)
     db.delete(vf)
     db.commit()
@@ -1880,4 +2035,151 @@ def sync_vocab_file_drive(
     return VocabFileActionOut(
         file=_build_vocab_file_out(db, vf),
         drive_warning=drive_warning,
+    )
+
+
+@app.get("/api/v1/vocab/excel-template")
+def download_vocab_excel_template(
+    current_user: User = Depends(get_current_user),
+) -> Response:
+    _ = current_user
+    data = build_excel_template_bytes()
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": 'attachment; filename="dekipdf-vocab-template.xlsx"',
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
+
+
+@app.get("/api/v1/vocab/files/{file_id}/export-excel")
+def export_vocab_file_excel(
+    file_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> Response:
+    vf = _get_owned_vocab_file(db, file_id, current_user.id)
+    rows = (
+        db.query(FlashcardDraft)
+        .join(VocabFileCard, VocabFileCard.card_id == FlashcardDraft.id)
+        .filter(
+            VocabFileCard.vocab_file_id == file_id,
+            FlashcardDraft.review_status != "superseded",
+        )
+        .order_by(VocabFileCard.sort_order.asc(), FlashcardDraft.created_at.asc())
+        .all()
+    )
+    export_req = ExportRequest(
+        document_title=vf.name,
+        config=ExportConfigIn(export_format="xlsx", include_header=True),
+        cards=[
+            ExportDraftIn(
+                term=c.term,
+                definition=c.definition,
+                page_number=c.page_number,
+                source_type=c.source_type,
+            )
+            for c in rows
+        ],
+    )
+    data, media_type, disposition, _ = compile_export(export_req)
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": disposition,
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
+
+
+@app.post("/api/v1/vocab/files/{file_id}/import-excel", response_model=VocabFileActionOut)
+async def import_excel_cards_to_vocab_file(
+    file_id: str,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> VocabFileActionOut:
+    vf = _get_owned_vocab_file(db, file_id, current_user.id)
+
+    filename = (file.filename or "").lower()
+    if filename and not filename.endswith(".xlsx"):
+        raise HTTPException(status_code=400, detail="Chỉ hỗ trợ định dạng file Excel (.xlsx).")
+
+    raw_bytes = await file.read()
+    try:
+        pairs, skipped = parse_xlsx_cards(raw_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    existing_rows = (
+        db.query(FlashcardDraft.term, FlashcardDraft.definition)
+        .join(VocabFileCard, VocabFileCard.card_id == FlashcardDraft.id)
+        .filter(
+            VocabFileCard.vocab_file_id == file_id,
+            FlashcardDraft.review_status != "superseded",
+        )
+        .all()
+    )
+    seen = {(t.strip().lower(), d.strip().lower()) for t, d in existing_rows}
+
+    target_doc_id = vf.document_id or _get_or_create_manual_deck_doc(db, current_user.id).id
+    max_doc_order = (
+        db.query(func.max(FlashcardDraft.sort_order))
+        .filter(FlashcardDraft.document_id == target_doc_id)
+        .scalar()
+        or 0
+    )
+    max_file_order = (
+        db.query(func.max(VocabFileCard.sort_order))
+        .filter(VocabFileCard.vocab_file_id == file_id)
+        .scalar()
+        or 0
+    )
+
+    now = utcnow()
+    imported = 0
+    for term, definition in pairs:
+        key = (term.lower(), definition.lower())
+        if key in seen:
+            skipped += 1
+            continue
+        seen.add(key)
+        max_doc_order += 1
+        max_file_order += 1
+        draft = FlashcardDraft(
+            document_id=target_doc_id,
+            batch_id=None,
+            annotation_id=None,
+            term=term,
+            definition=definition,
+            page_number=None,
+            source_type="manual",
+            is_selected=True,
+            review_status="edited",
+            sort_order=max_doc_order,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(draft)
+        db.flush()
+        db.add(
+            VocabFileCard(
+                vocab_file_id=file_id,
+                card_id=draft.id,
+                sort_order=max_file_order,
+                added_at=now,
+            )
+        )
+        imported += 1
+
+    db.commit()
+    drive_warning = _sync_vocab_file_to_storage(db, vf)
+    return VocabFileActionOut(
+        file=_build_vocab_file_out(db, vf),
+        drive_warning=drive_warning,
+        imported_count=imported,
+        skipped_count=skipped,
     )

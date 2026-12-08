@@ -1,11 +1,19 @@
 import io
 import re
 from urllib.parse import quote
+from zipfile import BadZipFile
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils.exceptions import InvalidFileException
 
 from app.schemas import ExportConfigIn, ExportDraftIn, ExportRequest
+
+MAX_EXCEL_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_EXCEL_IMPORT_ROWS = 2000
+
+_TERM_HEADERS = {"term", "word", "vocabulary", "vocab", "english", "front", "thuật ngữ", "từ vựng", "từ mới", "mặt trước"}
+_DEF_HEADERS = {"definition", "meaning", "vietnamese", "back", "translation", "định nghĩa", "nghĩa", "giải thích", "mặt sau"}
 
 
 def _unescape_delimiter(value: str) -> str:
@@ -136,3 +144,68 @@ def compile_export(req: ExportRequest) -> tuple[bytes, str, str, list[int]]:
     data, conflicts = build_delimited_text(req.cards, req.config)
     media_type = "text/csv; charset=utf-8" if fmt == "csv" else "text/plain; charset=utf-8"
     return data, media_type, disposition, conflicts
+
+
+def build_excel_template_bytes() -> bytes:
+    """Return a clean .xlsx template with styled Term / Definition headers ready for user entry."""
+    return build_xlsx_bytes(
+        cards=[],
+        config=ExportConfigIn(export_format="xlsx", include_header=True),
+    )
+
+
+def parse_xlsx_cards(raw_bytes: bytes) -> tuple[list[tuple[str, str]], int]:
+    """Parse (term, definition) pairs from an uploaded .xlsx file. Returns (pairs, skipped_incomplete_rows)."""
+    if not raw_bytes:
+        raise ValueError("File Excel rỗng.")
+    if len(raw_bytes) > MAX_EXCEL_UPLOAD_BYTES:
+        raise ValueError("File Excel vượt quá giới hạn 5 MB.")
+
+    try:
+        wb = load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
+    except (BadZipFile, InvalidFileException, ValueError, KeyError) as exc:
+        raise ValueError("File không phải định dạng Excel (.xlsx) hợp lệ.") from exc
+
+    try:
+        ws = wb.active
+        if ws is None:
+            raise ValueError("File Excel không có sheet dữ liệu nào.")
+
+        term_col = 0
+        def_col = 1
+        header_checked = False
+        pairs: list[tuple[str, str]] = []
+        skipped = 0
+
+        for raw_row in ws.iter_rows(values_only=True):
+            cells = ["" if v is None else str(v).strip() for v in raw_row]
+            if not any(cells):
+                continue
+
+            if not header_checked:
+                header_checked = True
+                lowered = [c.lower() for c in cells]
+                t_idx = next((i for i, h in enumerate(lowered) if h in _TERM_HEADERS), None)
+                d_idx = next((i for i, h in enumerate(lowered) if h in _DEF_HEADERS), None)
+                if t_idx is not None and d_idx is not None and t_idx != d_idx:
+                    term_col, def_col = t_idx, d_idx
+                    continue
+                if lowered[0] in _TERM_HEADERS or (len(lowered) > 1 and lowered[1] in _DEF_HEADERS):
+                    continue
+
+            term = cells[term_col] if term_col < len(cells) else ""
+            definition = cells[def_col] if def_col < len(cells) else ""
+            if not term or not definition:
+                skipped += 1
+                continue
+
+            pairs.append((term, definition))
+            # shortcut: capped at 2000 rows per upload, stream/batch if larger imports are needed
+            if len(pairs) > MAX_EXCEL_IMPORT_ROWS:
+                raise ValueError(f"Mỗi lần import tối đa {MAX_EXCEL_IMPORT_ROWS} thẻ từ vựng.")
+    finally:
+        wb.close()
+
+    if not pairs:
+        raise ValueError("Không tìm thấy dòng hợp lệ nào có đủ cả 2 cột Term và Definition.")
+    return pairs, skipped

@@ -104,3 +104,55 @@ export async function syncVocabFileDriveApi(
   if (!res.ok) throw new Error(await parseError(res, 'Lỗi đồng bộ Google Drive'));
   return (await res.json()) as { file: VocabFile; drive_warning: string | null };
 }
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export async function downloadVocabExcelTemplateApi(): Promise<void> {
+  const res = await authFetch('/api/v1/vocab/excel-template');
+  if (!res.ok) throw new Error(await parseError(res, 'Lỗi tải file Excel mẫu'));
+  triggerBlobDownload(await res.blob(), 'dekipdf-vocab-template.xlsx');
+}
+
+export async function exportVocabFileExcelApi(fileId: string, fileName: string): Promise<void> {
+  const res = await authFetch(`/api/v1/vocab/files/${fileId}/export-excel`);
+  if (!res.ok) throw new Error(await parseError(res, 'Lỗi xuất file Excel'));
+  const safeStem =
+    fileName
+      .replace(/[^\w\s-]/g, '')
+      .trim()
+      .replace(/\s+/g, '-') || 'dekipdf-flashcards';
+  triggerBlobDownload(await res.blob(), `${safeStem}.xlsx`);
+}
+
+export async function importExcelToVocabFileApi(
+  fileId: string,
+  file: File,
+): Promise<{
+  file: VocabFile;
+  drive_warning: string | null;
+  imported_count: number;
+  skipped_count: number;
+}> {
+  const form = new FormData();
+  form.append('file', file);
+  const res = await authFetch(`/api/v1/vocab/files/${fileId}/import-excel`, {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Lỗi nhập từ vựng từ Excel'));
+  return (await res.json()) as {
+    file: VocabFile;
+    drive_warning: string | null;
+    imported_count: number;
+    skipped_count: number;
+  };
+}

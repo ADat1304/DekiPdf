@@ -1,7 +1,13 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { ArrowLeft, Plus, Trash2 } from 'lucide-react';
-import { addCardToVocabFileApi, createVocabFileApi, createVocabFolderApi } from '../../../shared/api';
+import { ArrowLeft, Download, Plus, Trash2, Upload } from 'lucide-react';
+import {
+  addCardToVocabFileApi,
+  createVocabFileApi,
+  createVocabFolderApi,
+  downloadVocabExcelTemplateApi,
+  importExcelToVocabFileApi,
+} from '../../../shared/api';
 import { useGoBack } from '../../../shared/hooks/useGoBack';
 import { useToast } from '../../../app/providers/ToastProvider';
 import { useStudyContext } from '../studyContext';
@@ -16,6 +22,8 @@ export const CreateDeckPage: React.FC = () => {
   const [folderId, setFolderId] = useState('');
   const [newFolderName, setNewFolderName] = useState('');
   const [importDocId, setImportDocId] = useState('');
+  const [excelFile, setExcelFile] = useState<File | null>(null);
+  const excelInputRef = useRef<HTMLInputElement | null>(null);
   const [rows, setRows] = useState<Array<{ term: string; definition: string }>>([
     { term: '', definition: '' },
     { term: '', definition: '' },
@@ -49,6 +57,14 @@ export const CreateDeckPage: React.FC = () => {
       });
       const createdFile = createdRes.file;
 
+      let excelImportedCount = 0;
+      let excelSkippedCount = 0;
+      if (excelFile) {
+        const excelRes = await importExcelToVocabFileApi(createdFile.id, excelFile);
+        excelImportedCount = excelRes.imported_count;
+        excelSkippedCount = excelRes.skipped_count;
+      }
+
       const validRows = rows.filter((r) => r.term.trim() && r.definition.trim());
       for (const row of validRows) {
         await addCardToVocabFileApi(createdFile.id, {
@@ -58,9 +74,11 @@ export const CreateDeckPage: React.FC = () => {
       }
 
       await refreshFolders();
+      const totalAdded = createdRes.imported_count + excelImportedCount + validRows.length;
+      const skipNote = excelSkippedCount > 0 ? `, bỏ qua ${excelSkippedCount} dòng trùng/thiếu` : '';
       pushToast(
         'success',
-        `Đã tạo bộ thẻ "${createdFile.name}"${validRows.length > 0 ? ` (${validRows.length} thẻ)` : ''}.`,
+        `Đã tạo bộ thẻ "${createdFile.name}"${totalAdded > 0 ? ` (${totalAdded} thẻ${skipNote})` : ''}.`,
       );
       navigate(`/study/file/${createdFile.id}`);
     } catch (err) {
@@ -141,6 +159,49 @@ export const CreateDeckPage: React.FC = () => {
               </select>
             </label>
           )}
+
+          <div className="form-field">
+            <span>Import từ file Excel (.xlsx — cột Term &amp; Definition)</span>
+            <input
+              ref={excelInputRef}
+              type="file"
+              accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              hidden
+              onChange={(e) => setExcelFile(e.target.files?.[0] || null)}
+            />
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <button
+                type="button"
+                className="btn-secondary-sm"
+                onClick={() => excelInputRef.current?.click()}
+              >
+                <Upload size={14} /> {excelFile ? excelFile.name : 'Chọn file Excel (.xlsx)'}
+              </button>
+              {excelFile && (
+                <button
+                  type="button"
+                  className="btn-ghost-sm"
+                  onClick={() => {
+                    setExcelFile(null);
+                    if (excelInputRef.current) excelInputRef.current.value = '';
+                  }}
+                >
+                  Bỏ chọn
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-ghost-sm"
+                onClick={() =>
+                  void downloadVocabExcelTemplateApi().catch((err) =>
+                    pushToast('error', err instanceof Error ? err.message : 'Lỗi tải file mẫu'),
+                  )
+                }
+              >
+                <Download size={14} /> Tải file mẫu (.xlsx)
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="study-create-rows-head">

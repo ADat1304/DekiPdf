@@ -19,6 +19,23 @@
   --emerald-soft: rgba(74, 222, 128, 0.14);
   --danger: #f87171;
   --danger-soft: rgba(248, 113, 113, 0.14);
+  --pdf-well-bg: #1e2024;
+  --flashcard-back-bg: #303339;
+  --selection-bg: rgba(255, 201, 60, 0.28);
+  --selection-text: #f3f4f6;
+  --warning-bg: rgba(255, 201, 60, 0.12);
+  --warning-border: rgba(255, 201, 60, 0.35);
+  --warning-text: #fde68a;
+  --info-bg: rgba(56, 189, 248, 0.16);
+  --info-border: rgba(56, 189, 248, 0.4);
+  --info-text: #7dd3fc;
+  --success-bg: rgba(74, 222, 128, 0.12);
+  --success-border: rgba(74, 222, 128, 0.4);
+  --success-text: #86efac;
+  --danger-border: rgba(248, 113, 113, 0.4);
+  --danger-text: #fca5a5;
+  --stale-bg: rgba(251, 146, 60, 0.16);
+  --stale-text: #fdba74;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
   --shadow-md: 0 12px 28px rgba(0, 0, 0, 0.42);
   --radius: 10px;
@@ -29,13 +46,129 @@
   color-scheme: dark;
 }
 
+:root[data-theme='light'] {
+  --bg-app: #f4f3ef;
+  --bg-surface: #ffffff;
+  --bg-subtle: #eceae4;
+  --border: #ddd9d0;
+  --border-strong: #c5bfb3;
+  --text-main: #1e2024;
+  --text-muted: #4e525c;
+  --text-light: #646873;
+  --primary: #b45309;
+  --primary-hover: #92400e;
+  --primary-soft: rgba(180, 83, 9, 0.11);
+  --on-primary: #ffffff;
+  --violet: #6d28d9;
+  --violet-soft: rgba(109, 40, 217, 0.1);
+  --amber: #b45309;
+  --amber-soft: rgba(180, 83, 9, 0.11);
+  --emerald: #15803d;
+  --emerald-soft: rgba(21, 128, 61, 0.11);
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.1);
+  --pdf-well-bg: #e5e2da;
+  --flashcard-back-bg: #fbfaf6;
+  --selection-bg: rgba(180, 83, 9, 0.2);
+  --selection-text: #1e2024;
+  --warning-bg: #fef3c7;
+  --warning-border: #f59e0b;
+  --warning-text: #92400e;
+  --info-bg: #e0f2fe;
+  --info-border: #38bdf8;
+  --info-text: #0369a1;
+  --success-bg: #dcfce7;
+  --success-border: #4ade80;
+  --success-text: #15803d;
+  --danger-border: #f87171;
+  --danger-text: #b91c1c;
+  --stale-bg: #ffedd5;
+  --stale-text: #c2410c;
+  --shadow-sm: 0 1px 2px rgba(28, 25, 23, 0.08);
+  --shadow-md: 0 10px 24px rgba(28, 25, 23, 0.12);
+  color-scheme: light;
+}
+
 * {
   box-sizing: border-box;
 }
 
 ::selection {
-  background: rgba(255, 201, 60, 0.28);
-  color: #f3f4f6;
+  background: var(--selection-bg);
+  color: var(--selection-text);
+}
+
+/* Lucian UX/UI Prompt #219 — Circular-reveal theme transition & toggle button */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+.u219-tg {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text-main);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.u219-tg:hover {
+  background: var(--bg-subtle);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.u219-tg:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.u219-tg svg {
+  grid-area: 1 / 1;
+  width: 16px;
+  height: 16px;
+  transition: transform 0.6s cubic-bezier(0.3, 1.4, 0.5, 1), opacity 0.35s ease;
+}
+
+.u219-tg.is-light .u219-sun {
+  opacity: 1;
+  transform: rotate(0deg);
+}
+
+.u219-tg.is-light .u219-moon {
+  opacity: 0;
+  transform: rotate(90deg);
+}
+
+.u219-tg.is-dark .u219-sun {
+  opacity: 0;
+  transform: rotate(-90deg);
+}
+
+.u219-tg.is-dark .u219-moon {
+  opacity: 1;
+  transform: rotate(0deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .u219-tg svg {
+    transition: none;
+  }
 }
 
 body {
@@ -308,8 +441,8 @@ textarea:focus-visible,
 }
 
 .storage-badge.gdrive {
-  background: rgba(56, 189, 248, 0.16);
-  color: #7dd3fc;
+  background: var(--info-bg);
+  color: var(--info-text);
 }
 
 .storage-badge.local {
