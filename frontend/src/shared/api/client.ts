@@ -40,18 +40,43 @@ export async function parseError(res: Response, fallback: string): Promise<strin
   return `${fallback} (${res.status})`;
 }
 
+let pendingApiCount = 0;
+const pendingListeners = new Set<() => void>();
+
+function notifyPendingListeners(): void {
+  pendingListeners.forEach((listener) => listener());
+}
+
+export function subscribePendingApi(listener: () => void): () => void {
+  pendingListeners.add(listener);
+  return () => {
+    pendingListeners.delete(listener);
+  };
+}
+
+export function getPendingApiCount(): number {
+  return pendingApiCount;
+}
+
 export async function authFetch(input: string, init?: RequestInit): Promise<Response> {
   const token = getAuthToken();
   const headers = new Headers(init?.headers || {});
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
   }
-  const res = await fetch(buildApiUrl(input), { ...init, headers });
-  if (res.status === 401 && !input.startsWith('/api/v1/auth/')) {
-    clearAuthToken();
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new Event('dekipdf:unauthorized'));
+  pendingApiCount += 1;
+  notifyPendingListeners();
+  try {
+    const res = await fetch(buildApiUrl(input), { ...init, headers });
+    if (res.status === 401 && !input.startsWith('/api/v1/auth/')) {
+      clearAuthToken();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('dekipdf:unauthorized'));
+      }
     }
+    return res;
+  } finally {
+    pendingApiCount = Math.max(0, pendingApiCount - 1);
+    notifyPendingListeners();
   }
-  return res;
 }

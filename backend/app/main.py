@@ -55,6 +55,10 @@ from app.schemas import (
     FlashcardDraftOut,
     FlashcardUpdateIn,
     GdriveAuthorizeOut,
+    GdriveImportPdfsIn,
+    GdriveImportPdfsOut,
+    GdrivePickerTokenOut,
+    GdriveRootFolderUpdateIn,
     GdriveStatusOut,
     GoogleAuthIn,
     InkStrokeCreateIn,
@@ -352,6 +356,7 @@ def gdrive_status(current_user: User = Depends(get_current_user)) -> GdriveStatu
     folder_id = current_user.gdrive_root_folder_id if connected else None
     return GdriveStatusOut(
         oauth_configured=settings.has_gdrive_oauth_client,
+        picker_configured=bool(settings.google_picker_api_key.strip()),
         connected=connected,
         drive_email=current_user.gdrive_email if connected else None,
         root_folder_id=folder_id,
@@ -454,6 +459,198 @@ def gdrive_disconnect(
     current_user.gdrive_email = None
     db.commit()
     return {"disconnected": True}
+
+
+@app.get("/api/v1/gdrive/picker-token", response_model=GdrivePickerTokenOut)
+def get_gdrive_picker_token(
+    current_user: User = Depends(get_current_user),
+) -> GdrivePickerTokenOut:
+    if not current_user.gdrive_refresh_token_enc:
+        raise HTTPException(
+            status_code=400,
+            detail="Bạn chưa kết nối Google Drive cá nhân. Hãy vào Cài đặt để kết nối trước.",
+        )
+    picker_key = settings.google_picker_api_key.strip()
+    if not picker_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Chưa cấu hình GOOGLE_PICKER_API_KEY trong backend/.env để mở Google Picker.",
+        )
+
+    storage = _get_storage(current_user)
+    try:
+        access_token = storage.get_fresh_access_token()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Không lấy được token Google Drive: {exc}") from exc
+
+    return GdrivePickerTokenOut(
+        access_token=access_token,
+        developer_key=picker_key,
+        app_id=settings.resolved_google_app_id,
+        root_folder_id=current_user.gdrive_root_folder_id,
+    )
+
+
+@app.patch("/api/v1/gdrive/root-folder", response_model=GdriveStatusOut)
+def update_gdrive_root_folder(
+    payload: GdriveRootFolderUpdateIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> GdriveStatusOut:
+    if not current_user.gdrive_refresh_token_enc:
+        raise HTTPException(status_code=400, detail="Bạn chưa kết nối Google Drive cá nhân.")
+    folder_id = payload.folder_id.strip()
+    current_user.gdrive_root_folder_id = folder_id
+    db.commit()
+    db.refresh(current_user)
+    return GdriveStatusOut(
+        oauth_configured=settings.has_gdrive_oauth_client,
+        picker_configured=bool(settings.google_picker_api_key.strip()),
+        connected=True,
+        drive_email=current_user.gdrive_email,
+        root_folder_id=folder_id,
+        root_folder_url=f"https://drive.google.com/drive/folders/{folder_id}",
+    )
+
+
+@app.post("/api/v1/gdrive/import-pdfs", response_model=GdriveImportPdfsOut)
+async def import_pdfs_from_gdrive(
+    payload: GdriveImportPdfsIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> GdriveImportPdfsOut:
+    if not current_user.gdrive_refresh_token_enc:
+        raise HTTPException(status_code=400, detail="Bạn chưa kết nối Google Drive cá nhân.")
+
+    storage = _get_storage(current_user)
+    target_ids: list[str] = [fid.strip() for fid in payload.file_ids if fid and fid.strip()]
+    warnings: list[str] = []
+
+    if payload.folder_id and payload.folder_id.strip():
+        try:
+            folder_pdfs = storage.list_drive_folder_pdfs(payload.folder_id.strip())
+            for item in folder_pdfs:
+                if item["id"] not in target_ids:
+                    target_ids.append(item["id"])
+            if not folder_pdfs and not target_ids:
+                warnings.append(
+                    "Không tìm thấy file PDF nào mà DekiPdf được phép đọc trong thư mục vừa chọn "
+                    "(với quyền drive.file an toàn, hãy chọn trực tiếp các file PDF bên trong thư mục trên Google Picker)."
+                )
+        except Exception as exc:
+            warnings.append(f"Không thể quét thư mục Drive: {exc}")
+
+    if not target_ids:
+        return GdriveImportPdfsOut(documents=[], imported_count=0, restored_count=0, skipped_count=0, warnings=warnings)
+
+    imported_docs: list[PdfDocumentOut] = []
+    imported_count = 0
+    restored_count = 0
+    skipped_count = 0
+    now = utcnow()
+
+    for drive_file_id in target_ids:
+        try:
+            raw_bytes, file_name, mime_type = storage.download_drive_file(drive_file_id)
+        except Exception as exc:
+            skipped_count += 1
+            warnings.append(f"Bỏ qua file {drive_file_id}: {exc}")
+            continue
+
+        if not raw_bytes:
+            skipped_count += 1
+            warnings.append(f"File '{file_name}' rỗng.")
+            continue
+
+        if mime_type != "application/pdf" and not file_name.lower().endswith(".pdf"):
+            skipped_count += 1
+            warnings.append(f"Bỏ qua '{file_name}' (chỉ hỗ trợ file PDF).")
+            continue
+
+        file_hash = hashlib.sha256(raw_bytes).hexdigest()
+        existing = (
+            db.query(PdfDocument)
+            .filter(PdfDocument.user_id == current_user.id, PdfDocument.file_hash == file_hash)
+            .first()
+        )
+        if existing:
+            existing.last_opened_at = now
+            db.commit()
+            db.refresh(existing)
+            imported_docs.append(PdfDocumentOut.model_validate(existing))
+            restored_count += 1
+            continue
+
+        final_content = raw_bytes
+        has_text_layer = True
+        if payload.auto_ocr and is_ocr_available():
+            try:
+                ocr_bytes, ocr_applied = await asyncio.to_thread(run_ocr_on_pdf_bytes, raw_bytes)
+                if ocr_applied:
+                    final_content = ocr_bytes
+                    has_text_layer = True
+            except Exception:
+                # Non-fatal: still import original PDF if OCR fails
+                pass
+
+        # Cache locally for instant reading; keep storage_ref linked to the user's Google Drive file
+        cache_key = f"{current_user.id[:8]}_{file_hash}"
+        cache_path = storage.cache_dir / f"{cache_key}.pdf"
+        try:
+            cache_path.write_bytes(final_content)
+        except Exception:
+            pass
+
+        clean_name = Path(file_name).name or "document.pdf"
+        title = Path(clean_name).stem or "Untitled PDF"
+        doc = PdfDocument(
+            user_id=current_user.id,
+            file_hash=file_hash,
+            file_name=clean_name,
+            title=title,
+            file_size_bytes=len(final_content),
+            total_pages=1,
+            has_text_layer=has_text_layer,
+            storage_type="gdrive",
+            storage_ref=drive_file_id,
+            last_export_preset_id="preset-quizlet-tab",
+            created_at=now,
+            last_opened_at=now,
+        )
+        db.add(doc)
+        db.commit()
+        db.refresh(doc)
+        imported_docs.append(PdfDocumentOut.model_validate(doc))
+        imported_count += 1
+
+    return GdriveImportPdfsOut(
+        documents=imported_docs,
+        imported_count=imported_count,
+        restored_count=restored_count,
+        skipped_count=skipped_count,
+        warnings=warnings,
+    )
+
+
+@app.post("/api/v1/gdrive/sync-root-folder", response_model=GdriveImportPdfsOut)
+async def sync_gdrive_root_folder(
+    auto_ocr: bool = True,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> GdriveImportPdfsOut:
+    if not current_user.gdrive_refresh_token_enc:
+        raise HTTPException(status_code=400, detail="Bạn chưa kết nối Google Drive cá nhân.")
+    if not current_user.gdrive_root_folder_id:
+        raise HTTPException(status_code=400, detail="Chưa có thư mục gốc Google Drive để đồng bộ.")
+    return await import_pdfs_from_gdrive(
+        GdriveImportPdfsIn(
+            file_ids=[],
+            folder_id=current_user.gdrive_root_folder_id,
+            auto_ocr=auto_ocr,
+        ),
+        db=db,
+        current_user=current_user,
+    )
 
 
 @app.get("/api/v1/health")

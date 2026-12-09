@@ -534,6 +534,7 @@ class AuthTokenOut(BaseModel):
 
 class GdriveStatusOut(BaseModel):
     oauth_configured: bool = False
+    picker_configured: bool = False
     connected: bool = False
     drive_email: str | None = None
     root_folder_id: str | None = None
@@ -542,3 +543,28 @@ class GdriveStatusOut(BaseModel):
 
 class GdriveAuthorizeOut(BaseModel):
     auth_url: str
+
+
+class GdrivePickerTokenOut(BaseModel):
+    access_token: str
+    developer_key: str
+    app_id: str
+    root_folder_id: str | None = None
+
+
+class GdriveRootFolderUpdateIn(BaseModel):
+    folder_id: str = Field(..., min_length=1, max_length=128)
+
+
+class GdriveImportPdfsIn(BaseModel):
+    file_ids: list[str] = Field(default_factory=list)
+    folder_id: str | None = None
+    auto_ocr: bool = True
+
+
+class GdriveImportPdfsOut(BaseModel):
+    documents: list[PdfDocumentOut] = Field(default_factory=list)
+    imported_count: int = 0
+    restored_count: int = 0
+    skipped_count: int = 0
+    warnings: list[str] = Field(default_factory=list)

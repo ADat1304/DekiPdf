@@ -7,6 +7,7 @@ import {
   Cpu,
   ExternalLink,
   FileText,
+  FolderOpen,
   Keyboard,
   KeyRound,
   RotateCcw,
@@ -20,10 +21,14 @@ import { usePreferences, type AppTheme } from '../../app/providers/PreferencesPr
 import { useToast } from '../../app/providers/ToastProvider';
 import {
   disconnectGdriveApi,
+  fetchGdrivePickerToken,
   fetchGdriveStatus,
   getGdriveAuthorizeUrl,
+  syncGdriveRootFolderApi,
+  updateGdriveRootFolderApi,
   type GdriveStatus,
 } from '../../shared/api';
+import { openDriveFolderPicker } from '../../shared/services/googlePicker';
 import { useGoBack } from '../../shared/hooks/useGoBack';
 import {
   DEFAULT_KEYBOARD_SHORTCUTS,
@@ -91,6 +96,36 @@ export const SettingsPage: React.FC = () => {
       pushToast('info', 'Đã ngắt kết nối Google Drive cá nhân.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Lỗi ngắt kết nối Google Drive');
+    } finally {
+      setGdriveBusy(false);
+    }
+  };
+
+  const handleChooseGdriveFolder = async () => {
+    setGdriveBusy(true);
+    try {
+      const tokenCfg = await fetchGdrivePickerToken();
+      const picked = await openDriveFolderPicker(tokenCfg);
+      if (!picked) return;
+      const updated = await updateGdriveRootFolderApi(picked.id);
+      setGdriveStatus(updated);
+      pushToast('info', `Đã đổi thư mục sang "${picked.name}". Đang đồng bộ file PDF bên trong...`);
+      try {
+        const synced = await syncGdriveRootFolderApi(preferences.autoOcrOnUpload);
+        const totalFound = synced.imported_count + synced.restored_count;
+        if (totalFound > 0) {
+          pushToast(
+            'success',
+            `Đã đồng bộ ${synced.imported_count} file PDF mới (${synced.restored_count} đã có sẵn) từ "${picked.name}".`,
+          );
+        } else {
+          pushToast('success', `Đã lưu thư mục "${picked.name}" làm thư mục gốc Google Drive.`);
+        }
+      } catch {
+        pushToast('success', `Đã lưu thư mục "${picked.name}" làm thư mục gốc Google Drive.`);
+      }
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Không thể chọn thư mục Google Drive');
     } finally {
       setGdriveBusy(false);
     }
@@ -489,6 +524,15 @@ export const SettingsPage: React.FC = () => {
                         <ExternalLink size={14} /> Mở thư mục
                       </a>
                     )}
+                    <button
+                      type="button"
+                      className="btn-secondary-sm"
+                      disabled={gdriveBusy}
+                      onClick={() => void handleChooseGdriveFolder()}
+                      title="Mở Google Picker để chọn thư mục lưu trữ khác trên Drive"
+                    >
+                      <FolderOpen size={14} /> Chọn thư mục khác
+                    </button>
                     <button
                       type="button"
                       className="btn-ghost-sm"

@@ -7,3 +7,51 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+interface Window {
+  google?: {
+    accounts?: {
+      id?: {
+        initialize: (opts: {
+          client_id: string;
+          callback: (response: { credential?: string }) => void;
+        }) => void;
+        renderButton: (
+          parent: HTMLElement,
+          options: {
+            theme?: string;
+            size?: string;
+            width?: number;
+            text?: string;
+            shape?: string;
+            locale?: string;
+          },
+        ) => void;
+      };
+    };
+  };
+}
+
+interface Window {
+  google?: {
+    accounts?: {
+      id?: {
+        initialize: (opts: {
+          client_id: string;
+          callback: (response: { credential?: string }) => void;
+        }) => void;
+        renderButton: (
+          parent: HTMLElement,
+          options: {
+            theme?: string;
+            size?: string;
+            width?: number;
+            text?: string;
+            shape?: string;
+            locale?: string;
+          },
+        ) => void;
+      };
+    };
+  };
+}

@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     google_refresh_token: str = ""
     google_drive_folder_id: str = ""
     google_oauth_redirect_uri: str = ""
+    google_picker_api_key: str = ""
+    google_app_id: str = ""
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
@@ -61,6 +63,17 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def resolved_google_app_id(self) -> str:
+        if self.google_app_id.strip():
+            return self.google_app_id.strip()
+        cid = self.google_client_id.strip() or self.google_auth_client_id.strip()
+        if "-" in cid:
+            prefix = cid.split("-", 1)[0]
+            if prefix.isdigit():
+                return prefix
+        return ""
 
     @property
     def has_gdrive_oauth_client(self) -> bool:

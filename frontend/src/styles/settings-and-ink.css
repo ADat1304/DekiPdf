@@ -458,7 +458,6 @@
   margin: 0;
   padding: 2px 12px 2px 4px;
   border: none;
-  outline: none;
   background: transparent;
   font-family: var(--font-ui);
   font-weight: 600;
@@ -471,7 +470,9 @@
 }
 
 .pdf-typewriter-inline-input:focus-visible {
-  outline: none;
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+  border-radius: 4px;
 }
 
 .pdf-typewriter-inline-input::placeholder {
@@ -890,14 +891,7 @@
   height: 12px;
   margin: 0;
   border-radius: 999px;
-  background: linear-gradient(to right,
-      #ff0000 0%,
-      #ffff00 17%,
-      #00ff00 33%,
-      #00ffff 50%,
-      #0000ff 67%,
-      #ff00ff 83%,
-      #ff0000 100%);
+  background: linear-gradient(in hsl longer hue to right, hsl(0 100% 50%), hsl(0 100% 50%));
   cursor: pointer;
 }
 
