@@ -13,7 +13,10 @@ GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 GOOGLE_DRIVE_UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files"
 GOOGLE_DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files"
 GOOGLE_DRIVE_ABOUT_URL = "https://www.googleapis.com/drive/v3/about"
-GOOGLE_DRIVE_OAUTH_SCOPE = "https://www.googleapis.com/auth/drive.file"
+GOOGLE_DRIVE_OAUTH_SCOPE = (
+    "https://www.googleapis.com/auth/drive.file "
+    "https://www.googleapis.com/auth/drive.readonly"
+)
 
 
 @dataclass(frozen=True)
@@ -401,3 +404,64 @@ class PdfStorageService:
             httpx.post(GOOGLE_REVOKE_URL, params={"token": token}, timeout=10.0)
         except Exception:
             pass
+
+    def get_fresh_access_token(self) -> str:
+        """Return a fresh Google Drive OAuth2 access token for the active credentials."""
+        return self._get_drive_access_token()
+
+    def download_drive_file(self, drive_file_id: str) -> tuple[bytes, str, str]:
+        """Download a file's (bytes, file_name, mime_type) from Google Drive using active OAuth token."""
+        token = self._get_drive_access_token()
+        meta_resp = httpx.get(
+            f"{GOOGLE_DRIVE_FILES_URL}/{drive_file_id}",
+            params={"fields": "id,name,mimeType"},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=20.0,
+        )
+        if meta_resp.status_code == 404:
+            raise FileNotFoundError("Không tìm thấy file trên Google Drive (hoặc chưa được cấp quyền qua Picker).")
+        meta_resp.raise_for_status()
+        meta = meta_resp.json()
+        file_name = str(meta.get("name") or f"{drive_file_id}.pdf").strip()
+        mime_type = str(meta.get("mimeType") or "application/pdf").strip()
+
+        dl_resp = httpx.get(
+            f"{GOOGLE_DRIVE_FILES_URL}/{drive_file_id}",
+            params={"alt": "media"},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=60.0,
+        )
+        dl_resp.raise_for_status()
+        return dl_resp.content, file_name, mime_type
+
+    def list_drive_folder_pdfs(self, folder_id: str) -> list[dict[str, str]]:
+        """List accessible PDF files directly inside a Google Drive folder."""
+        token = self._get_drive_access_token()
+        q = (
+            f"'{folder_id}' in parents and "
+            "mimeType='application/pdf' and trashed=false"
+        )
+        resp = httpx.get(
+            GOOGLE_DRIVE_FILES_URL,
+            params={
+                "q": q,
+                "fields": "files(id,name,mimeType)",
+                "orderBy": "modifiedTime desc",
+                "pageSize": 50,
+                "includeItemsFromAllDrives": "true",
+                "supportsAllDrives": "true",
+            },
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=20.0,
+        )
+        resp.raise_for_status()
+        raw_files = resp.json().get("files") or []
+        return [
+            {
+                "id": str(item["id"]),
+                "name": str(item.get("name") or "document.pdf"),
+                "mimeType": str(item.get("mimeType") or "application/pdf"),
+            }
+            for item in raw_files
+            if item.get("id")
+        ]

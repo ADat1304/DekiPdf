@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import {
   BookOpen,
@@ -7,13 +7,28 @@ import {
   FolderOpen,
   GraduationCap,
   HardDrive,
+  RefreshCw,
   Trash2,
 } from 'lucide-react';
 import { isManualDeckDoc, useDocuments } from '../../app/providers/DocumentsProvider';
+import { usePreferences } from '../../app/providers/PreferencesProvider';
+import { useToast } from '../../app/providers/ToastProvider';
+import {
+  fetchGdrivePickerToken,
+  fetchGdriveStatus,
+  importPdfsFromGdriveApi,
+  syncGdriveRootFolderApi,
+} from '../../shared/api';
+import { openDrivePdfPicker } from '../../shared/services/googlePicker';
 
 export const LibraryPage: React.FC = () => {
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const { preferences } = usePreferences();
+  const { pushToast } = useToast();
+  const [isImportingDrive, setIsImportingDrive] = useState(false);
+  const [isSyncingDrive, setIsSyncingDrive] = useState(false);
+  const [driveConnected, setDriveConnected] = useState(false);
   const {
     recentDocs,
     isUploadingPdf,
@@ -27,6 +42,9 @@ export const LibraryPage: React.FC = () => {
   useEffect(() => {
     clearActiveDoc();
     void refreshRecentDocs();
+    void fetchGdriveStatus()
+      .then((st) => setDriveConnected(st.connected))
+      .catch(() => setDriveConnected(false));
   }, [clearActiveDoc, refreshRecentDocs]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -35,6 +53,79 @@ export const LibraryPage: React.FC = () => {
     const buffer = await file.arrayBuffer();
     await uploadAndOpenPdf(buffer, file.name);
     e.target.value = '';
+  };
+
+  const handleImportFromGoogleDrive = async () => {
+    if (isImportingDrive) return;
+    setIsImportingDrive(true);
+    try {
+      const status = await fetchGdriveStatus();
+      if (!status.connected) {
+        pushToast('info', 'Hãy kết nối Google Drive cá nhân trong trang Cài đặt trước khi nhập file.');
+        navigate('/settings');
+        return;
+      }
+      const tokenCfg = await fetchGdrivePickerToken();
+      const picked = await openDrivePdfPicker(tokenCfg);
+      if (!picked || (picked.fileIds.length === 0 && !picked.folderId)) {
+        return;
+      }
+
+      pushToast('info', 'Đang tải và nhập file PDF từ Google Drive...');
+      const result = await importPdfsFromGdriveApi({
+        file_ids: picked.fileIds,
+        folder_id: picked.folderId,
+        auto_ocr: preferences.autoOcrOnUpload,
+      });
+
+      await refreshRecentDocs();
+      if (result.warnings.length > 0) {
+        pushToast('info', result.warnings[0]);
+      }
+      if (result.documents.length > 0) {
+        const totalOk = result.imported_count + result.restored_count;
+        pushToast(
+          'success',
+          `Đã nhập ${totalOk} tài liệu PDF từ Google Drive${result.restored_count > 0 ? ` (${result.restored_count} tài liệu đã có sẵn)` : ''}.`,
+        );
+        if (result.documents.length === 1) {
+          navigate(`/reader/${result.documents[0].id}`);
+        }
+      }
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Lỗi nhập file từ Google Drive');
+    } finally {
+      setIsImportingDrive(false);
+    }
+  };
+
+  const handleSyncDriveFolder = async () => {
+    if (isSyncingDrive) return;
+    setIsSyncingDrive(true);
+    try {
+      pushToast('info', 'Đang quét các file PDF trong thư mục Google Drive của bạn...');
+      const result = await syncGdriveRootFolderApi(preferences.autoOcrOnUpload);
+      await refreshRecentDocs();
+      if (result.imported_count > 0) {
+        pushToast(
+          'success',
+          `Đã đồng bộ thêm ${result.imported_count} file PDF mới từ thư mục Google Drive.`,
+        );
+      } else if (result.restored_count > 0) {
+        pushToast(
+          'info',
+          `Tất cả ${result.restored_count} file PDF trong thư mục Drive đã có sẵn trong Thư viện.`,
+        );
+      } else if (result.warnings.length > 0) {
+        pushToast('info', result.warnings[0]);
+      } else {
+        pushToast('info', 'Không tìm thấy file PDF mới nào trong thư mục Google Drive đã chọn.');
+      }
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Lỗi đồng bộ thư mục Google Drive');
+    } finally {
+      setIsSyncingDrive(false);
+    }
   };
 
   return (
@@ -61,15 +152,35 @@ export const LibraryPage: React.FC = () => {
               type="button"
               className="btn-primary-sm"
               onClick={() => fileInputRef.current?.click()}
-              disabled={isUploadingPdf}
+              disabled={isUploadingPdf || isImportingDrive}
             >
               <FolderOpen size={15} /> Chọn file PDF
             </button>
             <button
               type="button"
               className="btn-secondary-sm"
+              onClick={() => void handleImportFromGoogleDrive()}
+              disabled={isUploadingPdf || isImportingDrive || isSyncingDrive}
+              title="Duyệt thư mục trên Google Drive và nhập file PDF vào DekiPdf"
+            >
+              <Cloud size={15} /> {isImportingDrive ? 'Đang nhập Drive...' : 'Nhập từ Google Drive'}
+            </button>
+            {driveConnected && (
+              <button
+                type="button"
+                className="btn-secondary-sm"
+                onClick={() => void handleSyncDriveFolder()}
+                disabled={isUploadingPdf || isImportingDrive || isSyncingDrive}
+                title="Quét và đồng bộ toàn bộ file PDF trong thư mục gốc Google Drive vào Thư viện"
+              >
+                <RefreshCw size={14} /> {isSyncingDrive ? 'Đang đồng bộ...' : 'Đồng bộ Drive'}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-secondary-sm"
               onClick={() => void loadSamplePdf()}
-              disabled={isUploadingPdf}
+              disabled={isUploadingPdf || isImportingDrive}
             >
               <BookOpen size={15} /> Mở PDF mẫu
             </button>

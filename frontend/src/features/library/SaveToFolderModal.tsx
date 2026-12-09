@@ -82,13 +82,21 @@ export const SaveToFolderModal: React.FC = () => {
   };
 
   return (
-    <div
+    <dialog
+      open
       className="modal-backdrop"
-      onClick={() => !isSaving && closeSaveToFolder()}
+      aria-modal="true"
+      aria-labelledby="save-folder-modal-title"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !isSaving) closeSaveToFolder();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && !isSaving) closeSaveToFolder();
+      }}
     >
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card">
         <div className="modal-header">
-          <h3>Lưu bộ thẻ vào thư mục</h3>
+          <h3 id="save-folder-modal-title">Lưu bộ thẻ vào thư mục</h3>
           <button
             type="button"
             className="btn-icon"
@@ -157,6 +165,6 @@ export const SaveToFolderModal: React.FC = () => {
           </div>
         </form>
       </div>
-    </div>
+    </dialog>
   );
 };

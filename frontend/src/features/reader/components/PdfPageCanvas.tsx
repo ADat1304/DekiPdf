@@ -624,8 +624,10 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
           return (
             <React.Fragment key={ann.id}>
               {ann.anchor_json.rects.map((rect, idx) => (
-                <div
+                <button
                   key={`${ann.id}-${idx}`}
+                  type="button"
+                  aria-label={ann.selected_text || ann.user_input || 'Chọn mục đánh dấu'}
                   onClick={() => onSelectAnnotation(ann.id)}
                   className={`pdf-highlight-rect ${ann.item_type === 'note' ? 'is-note-rect' : ''} ${isFocused ? 'is-focused' : ''}`}
                   style={{
@@ -633,6 +635,8 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
                     top: `${rect.y * 100}%`,
                     width: `${rect.width * 100}%`,
                     height: `${rect.height * 100}%`,
+                    padding: 0,
+                    border: 'none',
                     backgroundColor: ann.item_type === 'note' ? 'rgba(139, 92, 246, 0.22)' : bgColor,
                   }}
                 />
@@ -871,7 +875,6 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
               top: `${typewriterDraft.point.y * 100}%`,
               width: `${typewriterDraft.widthNorm * 100}%`,
             }}
-            onClick={(ev) => ev.stopPropagation()}
             onPointerDown={(ev) => ev.stopPropagation()}
           >
             <div className="pdf-tw-microbar">

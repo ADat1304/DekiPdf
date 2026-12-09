@@ -5,6 +5,7 @@ import { AppShell } from './AppShell';
 import { AuthPage } from '../features/auth/AuthPage';
 import { LibraryPage } from '../features/library/LibraryPage';
 import { SettingsPage } from '../features/settings/SettingsPage';
+import { LoadingSpinner } from '../shared/components/ApiLoadingIndicator';
 
 const ReaderPage = lazy(() => import('../features/reader/ReaderPage'));
 const ReviewPage = lazy(() => import('../features/review/ReviewPage'));
@@ -12,7 +13,9 @@ const StudyRoutes = lazy(() => import('../features/study/StudyRoutes'));
 
 const RouteFallback: React.FC = () => (
   <div className="welcome-screen">
-    <div className="empty-state-lg">Đang tải...</div>
+    <div className="empty-state-lg">
+      <LoadingSpinner size={28} label="Đang tải..." />
+    </div>
   </div>
 );
 
@@ -22,7 +25,9 @@ export const AppRouter: React.FC = () => {
   if (!authChecked) {
     return (
       <div className="auth-page">
-        <div className="auth-loading-card">Đang kiểm tra phiên đăng nhập...</div>
+        <div className="auth-loading-card">
+          <LoadingSpinner size={22} label="Đang kiểm tra phiên đăng nhập..." />
+        </div>
       </div>
     );
   }

@@ -5,6 +5,7 @@ import { PreferencesProvider } from './app/providers/PreferencesProvider';
 import { AuthProvider } from './app/providers/AuthProvider';
 import { DocumentsProvider } from './app/providers/DocumentsProvider';
 import { AppRouter } from './app/AppRouter';
+import { GlobalApiLoader } from './shared/components/ApiLoadingIndicator';
 
 export const App: React.FC = () => (
   <ErrorBoundary>
@@ -13,6 +14,7 @@ export const App: React.FC = () => (
         <AuthProvider>
           <DocumentsProvider>
             <AppRouter />
+            <GlobalApiLoader />
           </DocumentsProvider>
         </AuthProvider>
       </PreferencesProvider>

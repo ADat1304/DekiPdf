@@ -757,7 +757,8 @@ def test_per_user_gdrive_oauth_flow_and_token_encryption(monkeypatch):
     assert auth_res.status_code == 200
     auth_url = auth_res.json()["auth_url"]
     qs = parse_qs(urlparse(auth_url).query)
-    assert qs["scope"] == ["https://www.googleapis.com/auth/drive.file"]
+    assert "https://www.googleapis.com/auth/drive.file" in qs["scope"][0]
+    assert "https://www.googleapis.com/auth/drive.readonly" in qs["scope"][0]
     assert qs["access_type"] == ["offline"]
     state_param = qs["state"][0]
 
@@ -777,3 +778,104 @@ def test_per_user_gdrive_oauth_flow_and_token_encryption(monkeypatch):
     disc = client.delete("/api/v1/gdrive/disconnect")
     assert disc.status_code == 200
     assert client.get("/api/v1/gdrive/status").json()["connected"] is False
+
+
+def test_gdrive_picker_token_root_folder_and_import_pdfs(monkeypatch, tmp_path):
+    from urllib.parse import parse_qs, urlparse
+    from app.services.storage_service import PdfStorageService
+
+    monkeypatch.setattr(main_module.settings, "google_client_id", "1234567890-abc.apps.googleusercontent.com")
+    monkeypatch.setattr(main_module.settings, "google_client_secret", "fake-client-secret")
+    monkeypatch.setattr(main_module.settings, "google_picker_api_key", "AIzaFakePickerKey")
+    monkeypatch.setattr(main_module.settings, "local_storage_dir", str(tmp_path))
+
+    monkeypatch.setattr(
+        PdfStorageService,
+        "exchange_oauth_code",
+        lambda self, code, redirect_uri: ("fake-access-token", "fake-refresh-token"),
+    )
+    monkeypatch.setattr(
+        PdfStorageService,
+        "ensure_user_root_folder",
+        lambda self, access_token, folder_name="DekiPdf": "drive-folder-default",
+    )
+    monkeypatch.setattr(
+        PdfStorageService,
+        "fetch_drive_user_email",
+        lambda self, access_token: "picker@gmail.com",
+    )
+    monkeypatch.setattr(
+        PdfStorageService,
+        "get_fresh_access_token",
+        lambda self: "fresh-picker-access-token",
+    )
+    monkeypatch.setattr(PdfStorageService, "revoke_oauth_token", lambda self, token: None)
+
+    sample_pdf_bytes = f"%PDF-1.4\n%picker-test-{uuid.uuid4().hex}\n".encode("utf-8")
+    monkeypatch.setattr(
+        PdfStorageService,
+        "download_drive_file",
+        lambda self, drive_file_id: (sample_pdf_bytes, "Drive Lesson.pdf", "application/pdf"),
+    )
+    monkeypatch.setattr(
+        PdfStorageService,
+        "list_drive_folder_pdfs",
+        lambda self, folder_id: [{"id": "drive-pdf-777", "name": "Drive Lesson.pdf", "mimeType": "application/pdf"}],
+    )
+
+    # Connect Drive first
+    auth_url = client.get("/api/v1/gdrive/authorize?frontend_origin=http://localhost:5173").json()["auth_url"]
+    state_param = parse_qs(urlparse(auth_url).query)["state"][0]
+    assert client.get(f"/api/v1/gdrive/callback?code=ok&state={state_param}", follow_redirects=False).status_code == 302
+
+    imported_doc_id = None
+    try:
+        # 1. Picker token endpoint
+        pt = client.get("/api/v1/gdrive/picker-token")
+        assert pt.status_code == 200
+        pt_body = pt.json()
+        assert pt_body["access_token"] == "fresh-picker-access-token"
+        assert pt_body["developer_key"] == "AIzaFakePickerKey"
+        assert pt_body["app_id"] == "1234567890"
+        assert pt_body["root_folder_id"] == "drive-folder-default"
+
+        # 2. Update root folder via Picker selection
+        rf = client.patch("/api/v1/gdrive/root-folder", json={"folder_id": "user-chosen-folder-42"})
+        assert rf.status_code == 200
+        assert rf.json()["root_folder_id"] == "user-chosen-folder-42"
+        assert rf.json()["root_folder_url"] == "https://drive.google.com/drive/folders/user-chosen-folder-42"
+
+        # 3. Import PDF from Google Drive via Picker file_id
+        imp = client.post(
+            "/api/v1/gdrive/import-pdfs",
+            json={"file_ids": ["drive-pdf-777"], "auto_ocr": False},
+        )
+        assert imp.status_code == 200
+        imp_body = imp.json()
+        assert imp_body["imported_count"] == 1
+        assert imp_body["restored_count"] == 0
+        assert len(imp_body["documents"]) == 1
+        doc = imp_body["documents"][0]
+        imported_doc_id = doc["id"]
+        assert doc["title"] == "Drive Lesson"
+        assert doc["storage_type"] == "gdrive"
+        assert doc["storage_ref"] == "drive-pdf-777"
+
+        # 4. Re-importing same PDF deduplicates cleanly
+        imp2 = client.post(
+            "/api/v1/gdrive/import-pdfs",
+            json={"file_ids": ["drive-pdf-777"], "auto_ocr": False},
+        )
+        assert imp2.status_code == 200
+        assert imp2.json()["imported_count"] == 0
+        assert imp2.json()["restored_count"] == 1
+
+        # 5. Sync root folder pulls PDFs directly from user's chosen Drive folder
+        sync_res = client.post("/api/v1/gdrive/sync-root-folder?auto_ocr=false")
+        assert sync_res.status_code == 200
+        assert sync_res.json()["restored_count"] == 1
+        assert len(sync_res.json()["documents"]) == 1
+    finally:
+        if imported_doc_id:
+            client.delete(f"/api/v1/documents/{imported_doc_id}")
+        client.delete("/api/v1/gdrive/disconnect")

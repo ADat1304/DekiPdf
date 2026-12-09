@@ -1,4 +1,4 @@
-import type { AuthConfig, AuthTokenResponse, AuthUser } from '../../types/erd';
+import type { AuthConfig, AuthTokenResponse, AuthUser, PdfDocument } from '../../types/erd';
 import { authFetch, clearAuthToken, getAuthToken, parseError } from './client';
 
 export interface HealthStatus {
@@ -83,10 +83,26 @@ export async function fetchCurrentUser(): Promise<AuthUser | null> {
 
 export interface GdriveStatus {
   oauth_configured: boolean;
+  picker_configured?: boolean;
   connected: boolean;
   drive_email: string | null;
   root_folder_id: string | null;
   root_folder_url: string | null;
+}
+
+export interface GdrivePickerToken {
+  access_token: string;
+  developer_key: string;
+  app_id: string;
+  root_folder_id: string | null;
+}
+
+export interface GdriveImportPdfsResponse {
+  documents: PdfDocument[];
+  imported_count: number;
+  restored_count: number;
+  skipped_count: number;
+  warnings: string[];
 }
 
 export async function fetchGdriveStatus(): Promise<GdriveStatus> {
@@ -107,4 +123,46 @@ export async function getGdriveAuthorizeUrl(): Promise<string> {
 export async function disconnectGdriveApi(): Promise<void> {
   const res = await authFetch('/api/v1/gdrive/disconnect', { method: 'DELETE' });
   if (!res.ok) throw new Error(await parseError(res, 'Không thể ngắt kết nối Google Drive'));
+}
+
+export async function fetchGdrivePickerToken(): Promise<GdrivePickerToken> {
+  const res = await authFetch('/api/v1/gdrive/picker-token');
+  if (!res.ok) throw new Error(await parseError(res, 'Không thể mở Google Drive Picker'));
+  return (await res.json()) as GdrivePickerToken;
+}
+
+export async function updateGdriveRootFolderApi(folderId: string): Promise<GdriveStatus> {
+  const res = await authFetch('/api/v1/gdrive/root-folder', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ folder_id: folderId }),
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Không thể cập nhật thư mục gốc Google Drive'));
+  return (await res.json()) as GdriveStatus;
+}
+
+export async function importPdfsFromGdriveApi(payload: {
+  file_ids?: string[];
+  folder_id?: string | null;
+  auto_ocr?: boolean;
+}): Promise<GdriveImportPdfsResponse> {
+  const res = await authFetch('/api/v1/gdrive/import-pdfs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      file_ids: payload.file_ids || [],
+      folder_id: payload.folder_id || null,
+      auto_ocr: payload.auto_ocr ?? true,
+    }),
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Không thể nhập file PDF từ Google Drive'));
+  return (await res.json()) as GdriveImportPdfsResponse;
+}
+
+export async function syncGdriveRootFolderApi(autoOcr = true): Promise<GdriveImportPdfsResponse> {
+  const res = await authFetch(`/api/v1/gdrive/sync-root-folder?auto_ocr=${autoOcr ? 'true' : 'false'}`, {
+    method: 'POST',
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Không thể đồng bộ thư mục Google Drive'));
+  return (await res.json()) as GdriveImportPdfsResponse;
 }
