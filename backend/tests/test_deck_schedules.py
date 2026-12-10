@@ -1,8 +1,9 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import sys
 import uuid
 
+from fastapi.testclient import TestClient
 import pytest
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -10,7 +11,10 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from app.database import SessionLocal, init_db_with_retry
+from app.main import app
 from app.models import (
+    DailyCardProgress,
+    DailyStudyPlan,
     DeckStudySchedule,
     FlashcardDraft,
     PdfDocument,
@@ -18,7 +22,9 @@ from app.models import (
     VocabFile,
     VocabFileCard,
     VocabFolder,
+    utcnow,
 )
+from app.services.auth_service import create_access_token
 
 
 @pytest.fixture
@@ -275,3 +281,210 @@ def test_prescheduled_stage_0_completed_early_pulls_forward(db_session):
         (day1, 0, "completed"),
         (day2, 1, "scheduled"),
     ]
+
+
+def _authed_client(db, user_id: str) -> TestClient:
+    user = db.query(User).filter(User.id == user_id).first()
+    token = create_access_token(user_id, user.email if user else "test@example.com")
+    return TestClient(app, headers={"Authorization": f"Bearer {token}"})
+
+
+def test_calendar_and_day_detail_across_past_today_future(db_session):
+    from app.services.dashboard_service import (
+        add_deck_to_daily_plan,
+        build_dashboard_today,
+        record_daily_card_review,
+    )
+
+    today = datetime.now(timezone.utc).date()
+    day1 = today - timedelta(days=2)
+    day2 = today - timedelta(days=1)
+
+    uid, vf, cards = _seed_user_and_deck(db_session, deck_name="Cal Deck", card_terms=["k1", "k2"])
+    add_deck_to_daily_plan(db_session, uid, day1, vf.id)
+    for c in cards:
+        record_daily_card_review(db_session, uid, day1, vf.id, c.id, "easy")
+    # Trigger rollover on today (day2 stage 1 was missed -> rolled to today)
+    build_dashboard_today(db_session, uid, today)
+
+    c = _authed_client(db_session, uid)
+    month_str = today.strftime("%Y-%m")
+    cal_res = c.get(f"/api/v1/dashboard/calendar?month={month_str}&today={today.isoformat()}")
+    assert cal_res.status_code == 200, cal_res.text
+    cal = cal_res.json()
+    days_by_iso = {d["date"]: d for d in cal["days"]}
+
+    assert days_by_iso[today.isoformat()]["scheduled_count"] >= 1
+    if day2.month == today.month:
+        assert days_by_iso[day2.isoformat()]["rescheduled_count"] == 1
+        assert days_by_iso[day2.isoformat()]["day_status"] == "missed"
+    if day1.month == today.month:
+        assert days_by_iso[day1.isoformat()]["completed_count"] >= 1
+
+    # Past missed day detail
+    res_day2 = c.get(f"/api/v1/dashboard/day?date={day2.isoformat()}&today={today.isoformat()}")
+    assert res_day2.status_code == 200, res_day2.text
+    d2 = res_day2.json()
+    assert d2["relation"] == "past"
+    assert len(d2["items"]) == 1
+    assert d2["items"][0]["status"] == "rescheduled"
+    assert d2["items"][0]["shifted_to_date"] == today.isoformat()
+
+    # Future projected day detail (+3d from today's active stage 1 -> stage 2)
+    future_stage2 = today + timedelta(days=3)
+    res_fut = c.get(f"/api/v1/dashboard/day?date={future_stage2.isoformat()}&today={today.isoformat()}")
+    assert res_fut.status_code == 200, res_fut.text
+    df = res_fut.json()
+    assert df["relation"] == "future"
+    assert any(
+        item["vocab_file_id"] == vf.id
+        and item["status"] == "projected"
+        and item["is_projected"] is True
+        and item["stage_index"] == 2
+        for item in df["items"]
+    )
+
+
+def test_past_day_fallback_renders_early_practice_checked_in_plan(db_session):
+    today = datetime.now(timezone.utc).date()
+    past = today - timedelta(days=2)
+
+    uid, vf, cards = _seed_user_and_deck(db_session, deck_name="Early Only", card_terms=["e1"])
+    plan = DailyStudyPlan(
+        user_id=uid,
+        study_date=past,
+        deck_ids_json=[vf.id],
+        had_overdue_srs=False,
+        synthesis_completed_at=utcnow(),
+        checked_in_at=utcnow(),
+        streak_after_checkin=1,
+    )
+    db_session.add(plan)
+    db_session.flush()
+    db_session.add(
+        DailyCardProgress(
+            plan_id=plan.id,
+            vocab_file_id=vf.id,
+            card_id=cards[0].id,
+            is_easy=True,
+            forgot_count_today=0,
+            last_rating="easy",
+        )
+    )
+    db_session.commit()
+
+    c = _authed_client(db_session, uid)
+    res = c.get(f"/api/v1/dashboard/day?date={past.isoformat()}&today={today.isoformat()}")
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["checked_in"] is True
+    assert len(body["items"]) == 1
+    assert body["items"][0]["vocab_file_id"] == vf.id
+    assert body["items"][0]["status"] == "completed"
+    assert body["items"][0]["easy_cards_count"] == 1
+
+
+def test_preschedule_future_deck_and_guardrails(db_session):
+    today = datetime.now(timezone.utc).date()
+    future = today + timedelta(days=3)
+    past = today - timedelta(days=1)
+
+    uid, vf, _ = _seed_user_and_deck(db_session, deck_name="PreSched Deck", card_terms=["p1"])
+    _, empty_vf, _ = _seed_user_and_deck(db_session, user_id=uid, deck_name="Empty Deck", card_terms=[])
+
+    c = _authed_client(db_session, uid)
+    # Past date rejected
+    r_past = c.post(
+        "/api/v1/dashboard/schedule",
+        json={"vocab_file_id": vf.id, "target_date": past.isoformat(), "today": today.isoformat()},
+    )
+    assert r_past.status_code == 400
+
+    # Empty deck rejected
+    r_empty = c.post(
+        "/api/v1/dashboard/schedule",
+        json={"vocab_file_id": empty_vf.id, "target_date": future.isoformat(), "today": today.isoformat()},
+    )
+    assert r_empty.status_code == 400
+
+    # Valid future pre-schedule succeeds
+    r_ok = c.post(
+        "/api/v1/dashboard/schedule",
+        json={"vocab_file_id": vf.id, "target_date": future.isoformat(), "today": today.isoformat()},
+    )
+    assert r_ok.status_code == 200, r_ok.text
+    body = r_ok.json()
+    sched_item = next(i for i in body["items"] if i["vocab_file_id"] == vf.id)
+    assert sched_item["status"] == "scheduled"
+    assert sched_item["can_remove"] is True
+    assert sched_item["schedule_id"] is not None
+
+    # Duplicate pre-schedule rejected with 400
+    r_dup = c.post(
+        "/api/v1/dashboard/schedule",
+        json={
+            "vocab_file_id": vf.id,
+            "target_date": (future + timedelta(days=1)).isoformat(),
+            "today": today.isoformat(),
+        },
+    )
+    assert r_dup.status_code == 400
+
+    # Delete future schedule restores next_review_date = None
+    r_del = c.delete(
+        f"/api/v1/dashboard/schedule/{sched_item['schedule_id']}?today={today.isoformat()}"
+    )
+    assert r_del.status_code == 200, r_del.text
+    db_session.expire_all()
+    vf_reloaded = db_session.query(VocabFile).filter(VocabFile.id == vf.id).first()
+    assert vf_reloaded is not None and vf_reloaded.next_review_date is None
+
+
+def test_calendar_rejects_invalid_month_and_far_dates(db_session):
+    today = datetime.now(timezone.utc).date()
+    uid, _, _ = _seed_user_and_deck(db_session, deck_name="Val Deck", card_terms=["v1"])
+    c = _authed_client(db_session, uid)
+
+    assert c.get(f"/api/v1/dashboard/calendar?month=2026-13&today={today.isoformat()}").status_code == 400
+    assert c.get(f"/api/v1/dashboard/calendar?month=bad&today={today.isoformat()}").status_code == 400
+    far = today + timedelta(days=365 * 10)
+    assert c.get(f"/api/v1/dashboard/day?date={far.isoformat()}&today={today.isoformat()}").status_code == 400
+
+
+def test_deck_roadmap_endpoint_returns_history_active_and_upcoming(db_session):
+    from app.services.dashboard_service import (
+        add_deck_to_daily_plan,
+        record_daily_card_review,
+    )
+
+    today = datetime.now(timezone.utc).date()
+    day1 = today - timedelta(days=2)
+    day2 = today - timedelta(days=1)
+
+    uid, vf, cards = _seed_user_and_deck(db_session, deck_name="Roadmap Deck", card_terms=["r1"])
+    add_deck_to_daily_plan(db_session, uid, day1, vf.id)
+    record_daily_card_review(db_session, uid, day1, vf.id, cards[0].id, "easy")
+
+    c = _authed_client(db_session, uid)
+    res = c.get(f"/api/v1/study/vocab-files/{vf.id}/roadmap?today={today.isoformat()}")
+    assert res.status_code == 200, res.text
+    rm = res.json()
+    assert rm["has_started"] is True
+    assert rm["completed_count"] == 1
+    assert rm["rescheduled_count"] == 1
+    assert [(h["scheduled_date"], h["status"]) for h in rm["history"]] == [
+        (day1.isoformat(), "completed"),
+        (day2.isoformat(), "rescheduled"),
+    ]
+    assert rm["active"] is not None
+    assert rm["active"]["scheduled_date"] == today.isoformat()
+    assert rm["active"]["shifted_from_date"] == day2.isoformat()
+    assert [u["stage_index"] for u in rm["upcoming"]] == [2, 3, 4, 5, 6]
+    # Projected chain from today's stage 1: +3, +7, +14, +30, +60
+    expected_dates = []
+    cur = today
+    for delta in (3, 7, 14, 30, 60):
+        cur = cur + timedelta(days=delta)
+        expected_dates.append(cur.isoformat())
+    assert [u["projected_date"] for u in rm["upcoming"]] == expected_dates
+

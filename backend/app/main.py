@@ -43,7 +43,11 @@ from app.schemas import (
     DailySynthesisCompleteIn,
     DailySynthesisCompleteOut,
     DailySynthesisOut,
+    DashboardCalendarOut,
+    DashboardDayDetailOut,
     DashboardTodayOut,
+    DeckRoadmapOut,
+    DeckScheduleCreateIn,
     DocumentOcrOut,
     DocumentStudyDeckOut,
     DocumentSummaryOut,
@@ -113,12 +117,17 @@ from app.services.storage_service import (
 )
 from app.services.dashboard_service import (
     add_deck_to_daily_plan,
+    build_dashboard_calendar,
+    build_dashboard_day_detail,
     build_dashboard_today,
+    build_deck_roadmap,
     complete_daily_synthesis,
+    delete_deck_schedule,
     get_daily_easy_map,
     get_synthesis_cards,
     record_daily_card_review,
     remove_deck_from_daily_plan,
+    schedule_deck_for_date,
     validate_study_date,
 )
 from app.services.study_service import apply_sm2_review, compute_deck_progress, lookup_pronunciation
@@ -1837,6 +1846,60 @@ def post_dashboard_today_synthesis_complete(
 ) -> DailySynthesisCompleteOut:
     target_date = validate_study_date(payload.date)
     return complete_daily_synthesis(db, current_user.id, target_date)
+
+
+@app.get("/api/v1/dashboard/calendar", response_model=DashboardCalendarOut)
+def get_dashboard_calendar(
+    month: str,
+    today: date_type | None = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DashboardCalendarOut:
+    ref_today = validate_study_date(today or datetime.now(timezone.utc).date())
+    return build_dashboard_calendar(db, current_user.id, month, ref_today)
+
+
+@app.get("/api/v1/dashboard/day", response_model=DashboardDayDetailOut)
+def get_dashboard_day(
+    date: date_type,
+    today: date_type | None = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DashboardDayDetailOut:
+    ref_today = validate_study_date(today or datetime.now(timezone.utc).date())
+    return build_dashboard_day_detail(db, current_user.id, date, ref_today)
+
+
+@app.post("/api/v1/dashboard/schedule", response_model=DashboardDayDetailOut)
+def post_dashboard_schedule(
+    payload: DeckScheduleCreateIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DashboardDayDetailOut:
+    ref_today = validate_study_date(payload.today or datetime.now(timezone.utc).date())
+    return schedule_deck_for_date(db, current_user.id, payload.vocab_file_id, payload.target_date, ref_today)
+
+
+@app.delete("/api/v1/dashboard/schedule/{schedule_id}", response_model=DashboardDayDetailOut)
+def delete_dashboard_schedule_endpoint(
+    schedule_id: str,
+    today: date_type | None = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DashboardDayDetailOut:
+    ref_today = validate_study_date(today or datetime.now(timezone.utc).date())
+    return delete_deck_schedule(db, current_user.id, schedule_id, ref_today)
+
+
+@app.get("/api/v1/study/vocab-files/{file_id}/roadmap", response_model=DeckRoadmapOut)
+def get_vocab_file_roadmap(
+    file_id: str,
+    today: date_type | None = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DeckRoadmapOut:
+    ref_today = validate_study_date(today or datetime.now(timezone.utc).date())
+    return build_deck_roadmap(db, current_user.id, file_id, ref_today)
 
 
 @app.post("/api/v1/study/sessions", response_model=StudySessionOut)
