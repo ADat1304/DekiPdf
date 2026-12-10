@@ -1,31 +1,53 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Cloud, FileText, Plus, Search } from 'lucide-react';
+import { getLocalDateIso } from '../../../shared/api';
 import { useStudyContext } from '../studyContext';
+
+function formatShortIsoDate(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const parts = iso.split('-');
+  if (parts.length !== 3) return iso;
+  return `${parts[2]}/${parts[1]}`;
+}
 
 export const StudyLibraryPage: React.FC = () => {
   const navigate = useNavigate();
   const { folders } = useStudyContext();
   const [searchQuery, setSearchQuery] = useState('');
 
+  const todayIso = useMemo(() => getLocalDateIso(), []);
+
   const allDecksByDate = useMemo(
     () =>
       folders
         .flatMap((folder) =>
-          folder.files.map((vf) => ({
-            id: vf.id,
-            title: vf.name,
-            folderName: folder.name,
-            cardCount: vf.card_count,
-            masteredCount: vf.mastered_count ?? 0,
-            dueCount: vf.due_count ?? 0,
-            progressPct: vf.progress_pct ?? 0,
-            createdAt: vf.created_at,
-            hasDrive: Boolean(vf.drive_file_id),
-          })),
+          folder.files.map((vf) => {
+            const isFutureSrs = Boolean(vf.next_review_date && vf.next_review_date > todayIso);
+            const isDueToday = Boolean(vf.next_review_date && vf.next_review_date <= todayIso);
+            const easyToday = vf.easy_today_count ?? 0;
+            const displayPct = isFutureSrs ? 100 : (vf.daily_progress_pct ?? 0);
+            const statusBadge = isFutureSrs
+              ? `Hẹn ôn ${formatShortIsoDate(vf.next_review_date)}`
+              : isDueToday
+                ? vf.stage_label || 'Đến hạn hôm nay'
+                : 'Chưa lên lộ trình';
+            return {
+              id: vf.id,
+              title: vf.name,
+              folderName: folder.name,
+              cardCount: vf.card_count,
+              easyToday,
+              isFutureSrs,
+              statusBadge,
+              progressPct: displayPct,
+              createdAt: vf.created_at,
+              hasDrive: Boolean(vf.drive_file_id),
+            };
+          }),
         )
         .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
-    [folders],
+    [folders, todayIso],
   );
 
   const q = searchQuery.trim().toLowerCase();
@@ -119,14 +141,14 @@ export const StudyLibraryPage: React.FC = () => {
                     <span className="study-library-deck-main">
                       <strong className="study-recent-row-title">{item.title}</strong>
                       <span className="study-recent-row-meta">
-                        {item.cardCount} thẻ · {item.folderName} · {item.masteredCount}/
-                        {item.cardCount} đã thuộc
+                        {item.cardCount} thẻ · {item.folderName} ·{' '}
+                        {item.isFutureSrs
+                          ? 'Đã hoàn thành đợt gần nhất'
+                          : `${item.easyToday}/${item.cardCount} Dễ hôm nay`}
                       </span>
                     </span>
                     <span className="study-library-deck-right">
-                      {item.dueCount > 0 && (
-                        <span className="study-due-badge">{item.dueCount} cần ôn</span>
-                      )}
+                      <span className="study-due-badge">{item.statusBadge}</span>
                       {item.hasDrive && (
                         <span className="storage-badge gdrive">
                           <Cloud size={11} /> Drive

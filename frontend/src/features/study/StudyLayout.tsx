@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Outlet, useLocation } from 'react-router';
 import { Folder } from 'lucide-react';
 import type { StudyOverview, VocabFolderWithProgress } from '../../types/erd';
-import { fetchStudyOverview } from '../../shared/api';
+import { fetchStudyOverview, getLocalDateIso } from '../../shared/api';
 import { isStudyLearnPath } from '../../shared/utils/studyRoutes';
 import { isManualDeckDoc, useDocuments } from '../../app/providers/DocumentsProvider';
 import { useToast } from '../../app/providers/ToastProvider';
@@ -23,7 +23,7 @@ export const StudyLayout: React.FC = () => {
 
   const refreshFolders = useCallback(async () => {
     try {
-      const data = await fetchStudyOverview();
+      const data = await fetchStudyOverview(getLocalDateIso());
       setOverview(data);
       setFolders(data.folders);
       setExpandedFolders((prev) => {

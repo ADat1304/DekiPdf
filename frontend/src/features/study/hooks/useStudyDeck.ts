@@ -33,6 +33,7 @@ interface UseStudyDeckOptions {
   isLearnMode: boolean;
   isFlipActive: boolean;
   dailyDate?: string | null;
+  enforceSequentialLock?: boolean;
   onError: (message: string) => void;
   onLockedError?: (message: string) => void;
   onProgressChanged?: () => void;
@@ -44,6 +45,7 @@ export function useStudyDeck({
   isLearnMode,
   isFlipActive,
   dailyDate = null,
+  enforceSequentialLock = true,
   onError,
   onLockedError,
   onProgressChanged,
@@ -149,7 +151,13 @@ export function useStudyDeck({
         await submitCardReview(
           currentCard.id,
           rating,
-          isDailyMode && dailyDate ? { studyDate: dailyDate, vocabFileId: targetId } : null,
+          isDailyMode && dailyDate
+            ? {
+                studyDate: dailyDate,
+                vocabFileId: targetId,
+                enforceSequentialLock,
+              }
+            : null,
         );
 
         const nextMastery = rating === 'easy' ? 'mastered' : 'learning';
@@ -230,6 +238,7 @@ export function useStudyDeck({
       dailyDate,
       deck.length,
       easyIds,
+      enforceSequentialLock,
       isDailyMode,
       isSubmitting,
       learnQueue,
