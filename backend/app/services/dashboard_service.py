@@ -1,4 +1,6 @@
+import calendar
 from datetime import date, datetime, timedelta, timezone
+import re
 
 from fastapi import HTTPException
 from sqlalchemy import func
@@ -19,6 +21,10 @@ from app.schemas import (
     DailySynthesisCardOut,
     DailySynthesisCompleteOut,
     DailySynthesisOut,
+    DashboardCalendarDayOut,
+    DashboardCalendarDayStatus,
+    DashboardCalendarOut,
+    DashboardDayDetailOut,
     DashboardDeckOut,
     DashboardDeckStatus,
     DashboardForecastDayOut,
@@ -26,6 +32,12 @@ from app.schemas import (
     DashboardTodayOut,
     DashboardWeekDayOut,
     DashboardWeekStatus,
+    DayRelation,
+    DayScheduleItemOut,
+    DayScheduleItemStatus,
+    DeckRoadmapEntryOut,
+    DeckRoadmapOut,
+    DeckRoadmapUpcomingOut,
     StudyRating,
 )
 
@@ -1046,4 +1058,641 @@ def build_dashboard_today(
         synthesis_completed=plan.synthesis_completed_at is not None,
         forgotten_today=forgotten_today,
         forecast_7d=forecast_7d,
+    )
+
+
+MONTH_RE = re.compile(r"^(\d{4})-(\d{2})$")
+
+
+def validate_inspection_date(target_date: date, ref_today: date) -> date:
+    """Ensure calendar/day inspection dates stay within +/- 5 years of today."""
+    if abs((target_date - ref_today).days) > 366 * 5:
+        raise HTTPException(
+            status_code=400,
+            detail="Ngày tra cứu vượt quá phạm vi cho phép (±5 năm).",
+        )
+    return target_date
+
+
+def parse_calendar_month(month_str: str, ref_today: date) -> tuple[date, date]:
+    match = MONTH_RE.match((month_str or "").strip())
+    if not match:
+        raise HTTPException(status_code=400, detail="Định dạng tháng không hợp lệ (cần YYYY-MM).")
+    year = int(match.group(1))
+    month = int(match.group(2))
+    if month < 1 or month > 12:
+        raise HTTPException(status_code=400, detail="Tháng phải nằm trong khoảng 01 đến 12.")
+    _, last_day = calendar.monthrange(year, month)
+    start_date = date(year, month, 1)
+    validate_inspection_date(start_date, ref_today)
+    return start_date, date(year, month, last_day)
+
+
+def project_future_milestones(
+    stage_index: int,
+    anchor_date: date,
+    *,
+    max_date: date | None = None,
+    stop_at_stage_6: bool = True,
+) -> list[tuple[int, date]]:
+    """Project upcoming Ebbinghaus milestones strictly AFTER the active (stage_index, anchor_date)."""
+    projected: list[tuple[int, date]] = []
+    curr_stage = max(0, int(stage_index or 0))
+    curr_date = anchor_date
+    max_stage = len(DECK_SRS_INTERVALS_DAYS)
+
+    # Guard against runaway loops on huge horizons
+    for _ in range(40):
+        next_stage, interval_days = _next_stage_and_interval(curr_stage)
+        next_date = curr_date + timedelta(days=interval_days)
+        if max_date is not None and next_date > max_date:
+            break
+        projected.append((next_stage, next_date))
+        curr_stage = next_stage
+        curr_date = next_date
+        if stop_at_stage_6 and curr_stage >= max_stage:
+            break
+    return projected
+
+
+def _fallback_past_plan_items(
+    db: Session,
+    plan: DailyStudyPlan,
+    existing_fids: set[str],
+    file_meta: dict[str, tuple[VocabFile, VocabFolder, int]],
+) -> list[DayScheduleItemOut]:
+    """Build read-only items from legacy/early-practice DailyStudyPlan decks lacking schedule rows."""
+    deck_ids = [fid for fid in (plan.deck_ids_json or []) if fid not in existing_fids and fid in file_meta]
+    if not deck_ids:
+        return []
+    card_ids_by_file = _get_active_card_ids_by_file(db, deck_ids)
+    easy_rows = (
+        db.query(DailyCardProgress.vocab_file_id, DailyCardProgress.card_id)
+        .filter(
+            DailyCardProgress.plan_id == plan.id,
+            DailyCardProgress.vocab_file_id.in_(deck_ids),
+            DailyCardProgress.is_easy.is_(True),
+        )
+        .all()
+    )
+    easy_by_file: dict[str, set[str]] = {fid: set() for fid in deck_ids}
+    for fid, cid in easy_rows:
+        if cid in card_ids_by_file.get(fid, []):
+            easy_by_file.setdefault(fid, set()).add(cid)
+
+    items: list[DayScheduleItemOut] = []
+    for fid in deck_ids:
+        vf, folder, _ = file_meta[fid]
+        total = len(card_ids_by_file.get(fid, []))
+        easy_cnt = len(easy_by_file.get(fid, set()))
+        is_done = total > 0 and easy_cnt >= total
+        pct = 100 if is_done else (min(99, round((easy_cnt / total) * 100)) if total > 0 else 0)
+        items.append(
+            DayScheduleItemOut(
+                schedule_id=None,
+                vocab_file_id=vf.id,
+                folder_id=folder.id,
+                folder_name=folder.name,
+                deck_name=vf.name,
+                stage_index=int(vf.srs_stage or 0),
+                stage_label="Ôn sớm" if plan.checked_in_at is not None else "Đã học",
+                status="completed" if is_done else "rescheduled",
+                is_projected=False,
+                original_date=plan.study_date,
+                total_cards=total,
+                easy_cards_count=easy_cnt,
+                progress_pct=pct,
+                completed_at=plan.checked_in_at if is_done else None,
+                can_remove=False,
+            )
+        )
+    return items
+
+
+def build_dashboard_calendar(
+    db: Session,
+    user_id: str,
+    month_str: str,
+    today: date,
+) -> DashboardCalendarOut:
+    sync_user_deck_schedules(db, user_id, today, commit=True)
+    month_start, month_end = parse_calendar_month(month_str, today)
+
+    files_with_counts = _get_user_active_vocab_files_with_counts(db, user_id)
+    active_file_ids = {vf.id for vf, _, cnt in files_with_counts if cnt > 0}
+
+    plans_in_month = {
+        p.study_date: p
+        for p in db.query(DailyStudyPlan)
+        .filter(
+            DailyStudyPlan.user_id == user_id,
+            DailyStudyPlan.study_date >= month_start,
+            DailyStudyPlan.study_date <= month_end,
+        )
+        .all()
+    }
+
+    sched_in_month = (
+        db.query(DeckStudySchedule)
+        .filter(
+            DeckStudySchedule.user_id == user_id,
+            DeckStudySchedule.scheduled_date >= month_start,
+            DeckStudySchedule.scheduled_date <= month_end,
+        )
+        .all()
+    )
+    sched_by_day: dict[date, list[DeckStudySchedule]] = {}
+    for row in sched_in_month:
+        sched_by_day.setdefault(row.scheduled_date, []).append(row)
+
+    # Project future milestones for all active scheduled decks into [max(today+1, month_start) .. month_end]
+    projected_by_day: dict[date, set[str]] = {}
+    if month_end > today:
+        active_scheds = (
+            db.query(DeckStudySchedule)
+            .filter(
+                DeckStudySchedule.user_id == user_id,
+                DeckStudySchedule.status == "scheduled",
+            )
+            .all()
+        )
+        for arow in active_scheds:
+            if arow.vocab_file_id not in active_file_ids:
+                continue
+            for _, proj_date in project_future_milestones(
+                arow.stage_index,
+                arow.scheduled_date,
+                max_date=month_end,
+                stop_at_stage_6=False,
+            ):
+                if proj_date > today and month_start <= proj_date <= month_end:
+                    projected_by_day.setdefault(proj_date, set()).add(arow.vocab_file_id)
+
+    days_out: list[DashboardCalendarDayOut] = []
+    curr = month_start
+    while curr <= month_end:
+        day_rows = sched_by_day.get(curr, [])
+        plan = plans_in_month.get(curr)
+        checked_in = bool(plan and plan.checked_in_at is not None)
+
+        completed_cnt = sum(1 for r in day_rows if r.status == "completed")
+        scheduled_cnt = sum(1 for r in day_rows if r.status == "scheduled")
+        rescheduled_cnt = sum(1 for r in day_rows if r.status == "rescheduled")
+        missed_mandatory_cnt = sum(
+            1 for r in day_rows if r.status == "rescheduled" and int(r.stage_index or 0) >= 1
+        )
+        # Fallback count for legacy/early-practice past plans
+        if curr < today and plan and plan.deck_ids_json:
+            covered_fids = {r.vocab_file_id for r in day_rows}
+            extra_fids = [fid for fid in plan.deck_ids_json if fid not in covered_fids and fid in active_file_ids]
+            if extra_fids and checked_in:
+                completed_cnt += len(extra_fids)
+
+        proj_fids = projected_by_day.get(curr, set())
+        # Don't double-count a deck already scheduled on that date
+        scheduled_fids = {r.vocab_file_id for r in day_rows}
+        projected_cnt = len(proj_fids - scheduled_fids)
+        deck_count = completed_cnt + scheduled_cnt + rescheduled_cnt + projected_cnt
+
+        day_status: DashboardCalendarDayStatus
+        if curr == today:
+            if checked_in:
+                day_status = "checked_in"
+            elif scheduled_cnt > 0 or completed_cnt > 0:
+                day_status = "today_pending"
+            else:
+                day_status = "rest"
+        elif curr < today:
+            if checked_in:
+                day_status = "checked_in"
+            elif missed_mandatory_cnt > 0:
+                day_status = "missed"
+            elif completed_cnt > 0:
+                day_status = "completed"
+            elif rescheduled_cnt > 0:
+                day_status = "missed"
+            else:
+                day_status = "rest"
+        else:
+            if scheduled_cnt > 0:
+                day_status = "scheduled"
+            elif projected_cnt > 0:
+                day_status = "projected"
+            else:
+                day_status = "rest"
+
+        days_out.append(
+            DashboardCalendarDayOut(
+                date=curr,
+                is_today=curr == today,
+                is_past=curr < today,
+                is_future=curr > today,
+                checked_in=checked_in,
+                day_status=day_status,
+                completed_count=completed_cnt,
+                scheduled_count=scheduled_cnt,
+                rescheduled_count=rescheduled_cnt,
+                projected_count=projected_cnt,
+                deck_count=deck_count,
+            )
+        )
+        curr += timedelta(days=1)
+
+    return DashboardCalendarOut(
+        month=month_start.strftime("%Y-%m"),
+        today=today,
+        days=days_out,
+    )
+
+
+def build_dashboard_day_detail(
+    db: Session,
+    user_id: str,
+    target_date: date,
+    today: date,
+) -> DashboardDayDetailOut:
+    validate_inspection_date(target_date, today)
+    sync_user_deck_schedules(db, user_id, today, commit=True)
+
+    files_with_counts = _get_user_active_vocab_files_with_counts(db, user_id)
+    file_meta = {vf.id: (vf, folder, cnt) for vf, folder, cnt in files_with_counts}
+
+    relation: DayRelation
+    if target_date < today:
+        relation = "past"
+    elif target_date == today:
+        relation = "today"
+    else:
+        relation = "future"
+
+    if relation == "today":
+        dash = build_dashboard_today(db, user_id, today)
+        sched_by_file = {
+            r.vocab_file_id: r
+            for r in db.query(DeckStudySchedule)
+            .filter(
+                DeckStudySchedule.user_id == user_id,
+                DeckStudySchedule.scheduled_date == today,
+            )
+            .all()
+        }
+        items = [
+            DayScheduleItemOut(
+                schedule_id=sched_by_file[d.vocab_file_id].id if d.vocab_file_id in sched_by_file else None,
+                vocab_file_id=d.vocab_file_id,
+                folder_id=d.folder_id,
+                folder_name=d.folder_name,
+                deck_name=d.name,
+                stage_index=d.srs_stage,
+                stage_label=d.stage_label,
+                status=d.status,
+                is_projected=False,
+                original_date=(
+                    sched_by_file[d.vocab_file_id].original_date
+                    if d.vocab_file_id in sched_by_file
+                    else today
+                ),
+                shifted_from_date=d.shifted_from_date,
+                shifted_to_date=None,
+                total_cards=d.total_cards,
+                easy_cards_count=d.easy_today_count,
+                progress_pct=d.progress_pct,
+                completed_at=(
+                    sched_by_file[d.vocab_file_id].completed_at
+                    if d.vocab_file_id in sched_by_file
+                    else None
+                ),
+                can_remove=d.can_remove,
+            )
+            for d in dash.decks
+        ]
+        return DashboardDayDetailOut(
+            date=today,
+            today=today,
+            relation="today",
+            checked_in=dash.checked_in_today,
+            checked_in_at=dash.checked_in_at,
+            synthesis_completed=dash.synthesis_completed,
+            had_overdue_srs=dash.had_overdue_srs,
+            items=items,
+        )
+
+    plan = (
+        db.query(DailyStudyPlan)
+        .filter(
+            DailyStudyPlan.user_id == user_id,
+            DailyStudyPlan.study_date == target_date,
+        )
+        .first()
+    )
+
+    persisted_rows = (
+        db.query(DeckStudySchedule)
+        .filter(
+            DeckStudySchedule.user_id == user_id,
+            DeckStudySchedule.scheduled_date == target_date,
+        )
+        .order_by(DeckStudySchedule.created_at.asc())
+        .all()
+    )
+
+    items_out: list[DayScheduleItemOut] = []
+    covered_fids: set[str] = set()
+
+    for row in persisted_rows:
+        meta = file_meta.get(row.vocab_file_id)
+        if not meta:
+            continue
+        vf, folder, live_cnt = meta
+        covered_fids.add(vf.id)
+        total = row.total_cards_count if (relation == "past" and row.total_cards_count > 0) else live_cnt
+        easy = int(row.easy_cards_count or 0)
+        pct = 100 if row.status == "completed" else (min(99, round((easy / total) * 100)) if total > 0 else 0)
+        can_remove = relation == "future" and row.status == "scheduled" and int(row.stage_index or 0) == 0
+        items_out.append(
+            DayScheduleItemOut(
+                schedule_id=row.id,
+                vocab_file_id=vf.id,
+                folder_id=folder.id,
+                folder_name=folder.name,
+                deck_name=vf.name,
+                stage_index=int(row.stage_index or 0),
+                stage_label=_stage_label(int(row.stage_index or 0)),
+                status=row.status,
+                is_projected=False,
+                original_date=row.original_date,
+                shifted_from_date=row.shifted_from_date,
+                shifted_to_date=row.shifted_to_date,
+                total_cards=total,
+                easy_cards_count=easy,
+                progress_pct=pct,
+                completed_at=row.completed_at,
+                can_remove=can_remove,
+            )
+        )
+
+    if relation == "past" and plan is not None:
+        items_out.extend(_fallback_past_plan_items(db, plan, covered_fids, file_meta))
+
+    if relation == "future":
+        active_scheds = (
+            db.query(DeckStudySchedule)
+            .filter(
+                DeckStudySchedule.user_id == user_id,
+                DeckStudySchedule.status == "scheduled",
+            )
+            .all()
+        )
+        for arow in active_scheds:
+            if arow.vocab_file_id in covered_fids:
+                continue
+            meta = file_meta.get(arow.vocab_file_id)
+            if not meta or meta[2] <= 0:
+                continue
+            vf, folder, live_cnt = meta
+            for proj_stage, proj_date in project_future_milestones(
+                arow.stage_index,
+                arow.scheduled_date,
+                max_date=target_date,
+                stop_at_stage_6=False,
+            ):
+                if proj_date == target_date:
+                    covered_fids.add(vf.id)
+                    items_out.append(
+                        DayScheduleItemOut(
+                            schedule_id=None,
+                            vocab_file_id=vf.id,
+                            folder_id=folder.id,
+                            folder_name=folder.name,
+                            deck_name=vf.name,
+                            stage_index=proj_stage,
+                            stage_label=_stage_label(proj_stage),
+                            status="projected",
+                            is_projected=True,
+                            original_date=target_date,
+                            total_cards=live_cnt,
+                            easy_cards_count=0,
+                            progress_pct=0,
+                            can_remove=False,
+                        )
+                    )
+                    break
+
+    return DashboardDayDetailOut(
+        date=target_date,
+        today=today,
+        relation=relation,
+        checked_in=bool(plan and plan.checked_in_at is not None),
+        checked_in_at=plan.checked_in_at if plan else None,
+        synthesis_completed=bool(plan and plan.synthesis_completed_at is not None),
+        had_overdue_srs=bool(plan and plan.had_overdue_srs),
+        items=items_out,
+    )
+
+
+def schedule_deck_for_date(
+    db: Session,
+    user_id: str,
+    vocab_file_id: str,
+    target_date: date,
+    today: date,
+) -> DashboardDayDetailOut:
+    validate_inspection_date(target_date, today)
+    if target_date < today:
+        raise HTTPException(
+            status_code=400,
+            detail="Không thể lên lịch bộ thẻ vào ngày trong quá khứ.",
+        )
+
+    sync_user_deck_schedules(db, user_id, today, commit=True)
+    vf = _get_owned_vocab_file(db, user_id, vocab_file_id)
+    card_ids = _get_active_card_ids_by_file(db, [vf.id]).get(vf.id, [])
+    if len(card_ids) == 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Bộ thẻ này chưa có thẻ nào để lên lịch.",
+        )
+
+    if target_date == today:
+        add_deck_to_daily_plan(db, user_id, today, vf.id)
+        return build_dashboard_day_detail(db, user_id, today, today)
+
+    existing_active = _get_active_schedule_row(db, vf.id)
+    if existing_active is not None or (vf.srs_stage or 0) > 0 or vf.last_completed_date is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="Bộ thẻ này đã nằm trong lộ trình ôn tập rồi.",
+        )
+
+    _create_schedule_row_idempotent(
+        db,
+        user_id=user_id,
+        vocab_file_id=vf.id,
+        stage_index=0,
+        scheduled_date=target_date,
+        original_date=target_date,
+        status="scheduled",
+        easy_cards_count=0,
+        total_cards_count=len(card_ids),
+    )
+    vf.srs_stage = 0
+    vf.next_review_date = target_date
+    db.commit()
+    return build_dashboard_day_detail(db, user_id, target_date, today)
+
+
+def delete_deck_schedule(
+    db: Session,
+    user_id: str,
+    schedule_id: str,
+    today: date,
+) -> DashboardDayDetailOut:
+    sync_user_deck_schedules(db, user_id, today, commit=True)
+    row = (
+        db.query(DeckStudySchedule)
+        .filter(
+            DeckStudySchedule.id == schedule_id,
+            DeckStudySchedule.user_id == user_id,
+        )
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy lịch học này.")
+    if row.status != "scheduled" or int(row.stage_index or 0) != 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Chỉ có thể hủy lịch bài mới chưa hoàn thành.",
+        )
+
+    target_date = row.scheduled_date
+    vf_id = row.vocab_file_id
+    if target_date == today:
+        remove_deck_from_daily_plan(db, user_id, today, vf_id)
+        return build_dashboard_day_detail(db, user_id, today, today)
+
+    vf = db.query(VocabFile).filter(VocabFile.id == vf_id).first()
+    db.delete(row)
+    if vf is not None and vf.last_completed_date is None and (vf.srs_stage or 0) == 0:
+        vf.next_review_date = None
+    db.commit()
+    return build_dashboard_day_detail(db, user_id, target_date, today)
+
+
+def build_deck_roadmap(
+    db: Session,
+    user_id: str,
+    vocab_file_id: str,
+    today: date,
+) -> DeckRoadmapOut:
+    sync_user_deck_schedules(db, user_id, today, commit=True)
+    vf = _get_owned_vocab_file(db, user_id, vocab_file_id)
+    folder = db.query(VocabFolder).filter(VocabFolder.id == vf.folder_id).first()
+    folder_name = folder.name if folder else "Thư mục"
+
+    active_cards = _get_active_card_ids_by_file(db, [vf.id]).get(vf.id, [])
+    total_cards = len(active_cards)
+
+    all_rows = (
+        db.query(DeckStudySchedule)
+        .filter(
+            DeckStudySchedule.user_id == user_id,
+            DeckStudySchedule.vocab_file_id == vf.id,
+        )
+        .order_by(DeckStudySchedule.scheduled_date.asc(), DeckStudySchedule.created_at.asc())
+        .all()
+    )
+
+    today_easy_cnt = 0
+    today_plan = (
+        db.query(DailyStudyPlan)
+        .filter(
+            DailyStudyPlan.user_id == user_id,
+            DailyStudyPlan.study_date == today,
+        )
+        .first()
+    )
+    if today_plan and active_cards:
+        today_easy_cnt = (
+            db.query(func.count(DailyCardProgress.id))
+            .filter(
+                DailyCardProgress.plan_id == today_plan.id,
+                DailyCardProgress.vocab_file_id == vf.id,
+                DailyCardProgress.is_easy.is_(True),
+                DailyCardProgress.card_id.in_(active_cards),
+            )
+            .scalar()
+            or 0
+        )
+
+    history: list[DeckRoadmapEntryOut] = []
+    active_entry: DeckRoadmapEntryOut | None = None
+    active_row: DeckStudySchedule | None = None
+    completed_count = 0
+    rescheduled_count = 0
+
+    for row in all_rows:
+        is_today_active = row.status == "scheduled" and row.scheduled_date == today
+        row_total = total_cards if row.status == "scheduled" else (row.total_cards_count or total_cards)
+        row_easy = today_easy_cnt if is_today_active else int(row.easy_cards_count or 0)
+        pct = (
+            100
+            if row.status == "completed"
+            else (min(99, round((row_easy / row_total) * 100)) if row_total > 0 else 0)
+        )
+        entry = DeckRoadmapEntryOut(
+            schedule_id=row.id,
+            stage_index=int(row.stage_index or 0),
+            stage_label=_stage_label(int(row.stage_index or 0)),
+            scheduled_date=row.scheduled_date,
+            original_date=row.original_date,
+            shifted_from_date=row.shifted_from_date,
+            shifted_to_date=row.shifted_to_date,
+            status=row.status,
+            easy_cards_count=row_easy,
+            total_cards_count=row_total,
+            progress_pct=pct,
+            completed_at=row.completed_at,
+        )
+        if row.status == "scheduled":
+            active_entry = entry
+            active_row = row
+        else:
+            history.append(entry)
+            if row.status == "completed":
+                completed_count += 1
+            elif row.status == "rescheduled":
+                rescheduled_count += 1
+
+    upcoming: list[DeckRoadmapUpcomingOut] = []
+    if active_row is not None:
+        for proj_stage, proj_date in project_future_milestones(
+            active_row.stage_index,
+            active_row.scheduled_date,
+            stop_at_stage_6=True,
+        ):
+            upcoming.append(
+                DeckRoadmapUpcomingOut(
+                    stage_index=proj_stage,
+                    stage_label=_stage_label(proj_stage),
+                    projected_date=proj_date,
+                )
+            )
+
+    has_started = bool(all_rows)
+    curr_stage = int(active_row.stage_index) if active_row is not None else int(vf.srs_stage or 0)
+    return DeckRoadmapOut(
+        vocab_file_id=vf.id,
+        deck_name=vf.name,
+        folder_id=vf.folder_id,
+        folder_name=folder_name,
+        total_cards=total_cards,
+        has_started=has_started,
+        current_stage=curr_stage,
+        current_stage_label=_stage_label(curr_stage) if has_started else "Chưa bắt đầu",
+        next_review_date=active_row.scheduled_date if active_row is not None else vf.next_review_date,
+        completed_count=completed_count,
+        rescheduled_count=rescheduled_count,
+        history=history,
+        active=active_entry,
+        upcoming=upcoming,
     )

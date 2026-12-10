@@ -673,3 +673,118 @@ class DailySynthesisCompleteOut(BaseModel):
     current_streak: int = 1
     best_streak: int = 1
     synthesis_completed: bool = True
+
+
+DashboardCalendarDayStatus = Literal[
+    "checked_in",
+    "completed",
+    "today_pending",
+    "missed",
+    "scheduled",
+    "projected",
+    "rest",
+]
+DayRelation = Literal["past", "today", "future"]
+DayScheduleItemStatus = Literal[
+    "completed",
+    "active",
+    "locked",
+    "rescheduled",
+    "scheduled",
+    "projected",
+]
+
+
+class DashboardCalendarDayOut(BaseModel):
+    date: date
+    is_today: bool = False
+    is_past: bool = False
+    is_future: bool = False
+    checked_in: bool = False
+    day_status: DashboardCalendarDayStatus
+    completed_count: int = 0
+    scheduled_count: int = 0
+    rescheduled_count: int = 0
+    projected_count: int = 0
+    deck_count: int = 0
+
+
+class DashboardCalendarOut(BaseModel):
+    month: str
+    today: date
+    days: list[DashboardCalendarDayOut] = Field(default_factory=list)
+
+
+class DayScheduleItemOut(BaseModel):
+    schedule_id: str | None = None
+    vocab_file_id: str
+    folder_id: str
+    folder_name: str
+    deck_name: str
+    stage_index: int = 0
+    stage_label: str
+    status: DayScheduleItemStatus
+    is_projected: bool = False
+    original_date: date | None = None
+    shifted_from_date: date | None = None
+    shifted_to_date: date | None = None
+    total_cards: int = 0
+    easy_cards_count: int = 0
+    progress_pct: int = 0
+    completed_at: datetime | None = None
+    can_remove: bool = False
+
+
+class DashboardDayDetailOut(BaseModel):
+    date: date
+    today: date
+    relation: DayRelation
+    checked_in: bool = False
+    checked_in_at: datetime | None = None
+    synthesis_completed: bool = False
+    had_overdue_srs: bool = False
+    items: list[DayScheduleItemOut] = Field(default_factory=list)
+
+
+class DeckScheduleCreateIn(BaseModel):
+    vocab_file_id: str = Field(..., min_length=1)
+    target_date: date
+    today: date | None = None
+
+
+class DeckRoadmapEntryOut(BaseModel):
+    schedule_id: str
+    stage_index: int
+    stage_label: str
+    scheduled_date: date
+    original_date: date
+    shifted_from_date: date | None = None
+    shifted_to_date: date | None = None
+    status: Literal["scheduled", "completed", "rescheduled"]
+    easy_cards_count: int = 0
+    total_cards_count: int = 0
+    progress_pct: int = 0
+    completed_at: datetime | None = None
+
+
+class DeckRoadmapUpcomingOut(BaseModel):
+    stage_index: int
+    stage_label: str
+    projected_date: date
+
+
+class DeckRoadmapOut(BaseModel):
+    vocab_file_id: str
+    deck_name: str
+    folder_id: str
+    folder_name: str
+    total_cards: int = 0
+    has_started: bool = False
+    current_stage: int = 0
+    current_stage_label: str
+    next_review_date: date | None = None
+    completed_count: int = 0
+    rescheduled_count: int = 0
+    history: list[DeckRoadmapEntryOut] = Field(default_factory=list)
+    active: DeckRoadmapEntryOut | None = None
+    upcoming: list[DeckRoadmapUpcomingOut] = Field(default_factory=list)
