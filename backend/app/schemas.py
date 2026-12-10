@@ -604,6 +604,7 @@ class DashboardDeckOut(BaseModel):
     progress_pct: int = 0
     status: DashboardDeckStatus
     next_review_date: date | None = None
+    shifted_from_date: date | None = None
 
 
 class DashboardForgottenWordOut(BaseModel):
