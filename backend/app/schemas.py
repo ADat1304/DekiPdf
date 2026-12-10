@@ -351,6 +351,7 @@ class CardReviewIn(BaseModel):
     rating: StudyRating
     study_date: date | None = None
     vocab_file_id: str | None = None
+    enforce_sequential_lock: bool = True
 
 
 class StudyCardCreateIn(BaseModel):
@@ -466,6 +467,11 @@ class StudyDeckProgressOut(BaseModel):
     drive_synced: bool = False
     folder_id: str | None = None
     folder_name: str | None = None
+    srs_stage: int = 0
+    stage_label: str | None = None
+    next_review_date: date | None = None
+    easy_today_count: int = 0
+    daily_progress_pct: int | None = None
 
 
 class VocabFileProgressOut(VocabFileOut):
@@ -474,6 +480,9 @@ class VocabFileProgressOut(VocabFileOut):
     new_count: int = 0
     due_count: int = 0
     progress_pct: int = 0
+    stage_label: str | None = None
+    easy_today_count: int = 0
+    daily_progress_pct: int | None = None
 
 
 class VocabFolderWithProgressOut(BaseModel):

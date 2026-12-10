@@ -488,3 +488,145 @@ def test_deck_roadmap_endpoint_returns_history_active_and_upcoming(db_session):
         expected_dates.append(cur.isoformat())
     assert [u["projected_date"] for u in rm["upcoming"]] == expected_dates
 
+
+def test_study_unlocked_partial_review_does_not_block_dashboard_checkin(db_session):
+    today = datetime.now(timezone.utc).date()
+    tomorrow = today + timedelta(days=1)
+
+    uid, vf_a, cards_a = _seed_user_and_deck(db_session, deck_name="Plan Deck", card_terms=["a1"])
+    _, vf_b, cards_b = _seed_user_and_deck(
+        db_session, user_id=uid, deck_name="Unstarted Deck", card_terms=["b1", "b2", "b3"]
+    )
+
+    c = _authed_client(db_session, uid)
+    # Add Deck A to today's plan and complete it
+    assert c.post(
+        "/api/v1/dashboard/today/decks",
+        json={"date": today.isoformat(), "vocab_file_id": vf_a.id},
+    ).status_code == 200
+    assert c.post(
+        f"/api/v1/study/cards/{cards_a[0].id}/review",
+        json={"rating": "easy", "study_date": today.isoformat(), "vocab_file_id": vf_a.id},
+    ).status_code == 200
+
+    # Partially review 1 of 3 cards of unstarted Deck B from /study (enforce_sequential_lock=False)
+    r_part = c.post(
+        f"/api/v1/study/cards/{cards_b[0].id}/review",
+        json={
+            "rating": "easy",
+            "study_date": today.isoformat(),
+            "vocab_file_id": vf_b.id,
+            "enforce_sequential_lock": False,
+        },
+    )
+    assert r_part.status_code == 200, r_part.text
+
+    # Deck B must NOT block today's Dashboard synthesis/check-in
+    dash = c.get(f"/api/v1/dashboard/today?date={today.isoformat()}").json()
+    assert [d["vocab_file_id"] for d in dash["decks"]] == [vf_a.id]
+    assert dash["synthesis_unlocked"] is True
+    assert c.post(
+        "/api/v1/dashboard/today/synthesis/complete",
+        json={"date": today.isoformat()},
+    ).status_code == 200
+
+    # Deck B's partial progress is tracked today and resets cleanly to False on tomorrow
+    cards_today = c.get(
+        f"/api/v1/vocab/files/{vf_b.id}/study-cards?filter=all&study_date={today.isoformat()}"
+    ).json()["cards"]
+    assert sum(1 for item in cards_today if item["is_easy_today"] is True) == 1
+
+    cards_tomorrow = c.get(
+        f"/api/v1/vocab/files/{vf_b.id}/study-cards?filter=all&study_date={tomorrow.isoformat()}"
+    ).json()["cards"]
+    assert sum(1 for item in cards_tomorrow if item["is_easy_today"] is True) == 0
+
+
+def test_study_unlocked_100pct_easy_auto_enrolls_new_deck_into_srs(db_session):
+    today = datetime.now(timezone.utc).date()
+    tomorrow = today + timedelta(days=1)
+
+    uid, vf_b, cards_b = _seed_user_and_deck(
+        db_session, deck_name="Free Study Deck", card_terms=["f1", "f2"]
+    )
+    c = _authed_client(db_session, uid)
+
+    for card in cards_b:
+        r = c.post(
+            f"/api/v1/study/cards/{card.id}/review",
+            json={
+                "rating": "easy",
+                "study_date": today.isoformat(),
+                "vocab_file_id": vf_b.id,
+                "enforce_sequential_lock": False,
+            },
+        )
+        assert r.status_code == 200, r.text
+
+    db_session.expire_all()
+    vf_reloaded = db_session.query(VocabFile).filter(VocabFile.id == vf_b.id).first()
+    assert vf_reloaded is not None
+    assert vf_reloaded.srs_stage == 1
+    assert vf_reloaded.next_review_date == tomorrow
+    assert vf_reloaded.last_completed_date == today
+
+    rows = (
+        db_session.query(DeckStudySchedule)
+        .filter(DeckStudySchedule.vocab_file_id == vf_b.id)
+        .order_by(DeckStudySchedule.scheduled_date.asc())
+        .all()
+    )
+    assert [(r.scheduled_date, r.stage_index, r.status) for r in rows] == [
+        (today, 0, "completed"),
+        (tomorrow, 1, "scheduled"),
+    ]
+
+
+def test_study_overview_with_study_date_resets_daily_progress_at_midnight(db_session):
+    today = datetime.now(timezone.utc).date()
+    tomorrow = today + timedelta(days=1)
+
+    uid, vf_a, cards_a = _seed_user_and_deck(db_session, deck_name="Done Deck", card_terms=["d1"])
+    _, vf_b, cards_b = _seed_user_and_deck(
+        db_session, user_id=uid, deck_name="Partial Deck", card_terms=["p1", "p2"]
+    )
+    c = _authed_client(db_session, uid)
+
+    # Complete vf_a (now scheduled for tomorrow at stage 1)
+    assert c.post(
+        f"/api/v1/study/cards/{cards_a[0].id}/review",
+        json={
+            "rating": "easy",
+            "study_date": today.isoformat(),
+            "vocab_file_id": vf_a.id,
+            "enforce_sequential_lock": False,
+        },
+    ).status_code == 200
+
+    # Partial 1/2 easy on unstarted vf_b
+    assert c.post(
+        f"/api/v1/study/cards/{cards_b[0].id}/review",
+        json={
+            "rating": "easy",
+            "study_date": today.isoformat(),
+            "vocab_file_id": vf_b.id,
+            "enforce_sequential_lock": False,
+        },
+    ).status_code == 200
+
+    ov_today = c.get(f"/api/v1/study/overview?study_date={today.isoformat()}").json()
+    files_today = {f["id"]: f for folder in ov_today["folders"] for f in folder["files"]}
+    assert files_today[vf_a.id]["daily_progress_pct"] == 100
+    assert files_today[vf_a.id]["srs_stage"] == 1
+    assert files_today[vf_a.id]["next_review_date"] == tomorrow.isoformat()
+    assert files_today[vf_b.id]["daily_progress_pct"] == 50
+    assert files_today[vf_b.id]["easy_today_count"] == 1
+
+    ov_tomorrow = c.get(f"/api/v1/study/overview?study_date={tomorrow.isoformat()}").json()
+    files_tomorrow = {f["id"]: f for folder in ov_tomorrow["folders"] for f in folder["files"]}
+    assert files_tomorrow[vf_a.id]["daily_progress_pct"] == 0
+    assert files_tomorrow[vf_a.id]["easy_today_count"] == 0
+    assert files_tomorrow[vf_b.id]["daily_progress_pct"] == 0
+    assert files_tomorrow[vf_b.id]["easy_today_count"] == 0
+
+

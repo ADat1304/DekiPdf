@@ -589,31 +589,50 @@ def record_daily_card_review(
     card_id: str,
     rating: StudyRating,
     commit: bool = True,
+    enforce_sequential_lock: bool = True,
 ) -> None:
     vf = _get_owned_vocab_file(db, user_id, vocab_file_id)
     plan = get_or_sync_daily_plan(db, user_id, study_date)
     deck_ids, card_ids_by_file, easy_by_file = _deck_completion_snapshot(db, plan)
 
-    if vf.id not in deck_ids:
-        raise HTTPException(
-            status_code=400,
-            detail="Bộ thẻ này không nằm trong lộ trình hôm nay.",
-        )
-
-    deck_idx = deck_ids.index(vf.id)
-    for prev_fid in deck_ids[:deck_idx]:
-        prev_cards = card_ids_by_file.get(prev_fid, [])
-        if prev_cards and len(easy_by_file.get(prev_fid, set())) < len(prev_cards):
+    if enforce_sequential_lock:
+        if vf.id not in deck_ids:
             raise HTTPException(
-                status_code=409,
-                detail="Vui lòng hoàn thành 100% Dễ cho bài trước đó trước khi mở bài này.",
+                status_code=400,
+                detail="Bộ thẻ này không nằm trong lộ trình hôm nay.",
             )
 
-    active_cards = card_ids_by_file.get(vf.id, [])
+        deck_idx = deck_ids.index(vf.id)
+        for prev_fid in deck_ids[:deck_idx]:
+            prev_cards = card_ids_by_file.get(prev_fid, [])
+            if prev_cards and len(easy_by_file.get(prev_fid, set())) < len(prev_cards):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Vui lòng hoàn thành 100% Dễ cho bài trước đó trước khi mở bài này.",
+                )
+
+    active_cards = card_ids_by_file.get(vf.id)
+    if active_cards is None:
+        active_cards = _get_active_card_ids_by_file(db, [vf.id]).get(vf.id, [])
     if card_id not in active_cards:
         return
 
-    was_already_completed = len(active_cards) > 0 and len(easy_by_file.get(vf.id, set())) >= len(active_cards)
+    if vf.id in easy_by_file:
+        existing_easy_ids = set(easy_by_file[vf.id])
+    else:
+        existing_easy_ids = {
+            cid
+            for (cid,) in db.query(DailyCardProgress.card_id)
+            .filter(
+                DailyCardProgress.plan_id == plan.id,
+                DailyCardProgress.vocab_file_id == vf.id,
+                DailyCardProgress.is_easy.is_(True),
+            )
+            .all()
+            if cid in active_cards
+        }
+
+    was_already_completed = len(active_cards) > 0 and len(existing_easy_ids) >= len(active_cards)
 
     row = (
         db.query(DailyCardProgress)
@@ -646,14 +665,17 @@ def record_daily_card_review(
     db.flush()
 
     # Check if deck just reached 100% easy today -> advance SRS schedule if due (not early practice)
-    easy_now = set(easy_by_file.get(vf.id, set()))
+    easy_now = set(existing_easy_ids)
     if row.is_easy:
         easy_now.add(card_id)
     else:
         easy_now.discard(card_id)
 
     if len(active_cards) > 0 and len(easy_now) >= len(active_cards):
-        _advance_deck_srs_if_due(db, user_id, vf, study_date, len(active_cards))
+        advanced = _advance_deck_srs_if_due(db, user_id, vf, study_date, len(active_cards))
+        if advanced and vf.id not in deck_ids:
+            plan.deck_ids_json = [*deck_ids, vf.id]
+            plan.updated_at = utcnow()
     else:
         active_row = _get_active_schedule_row(db, vf.id)
         if active_row is not None and active_row.scheduled_date == study_date:
@@ -663,6 +685,49 @@ def record_daily_card_review(
 
     if commit:
         db.commit()
+
+
+def get_daily_easy_counts_by_file(
+    db: Session,
+    user_id: str,
+    study_date: date,
+    cards_by_file: dict[str, list[str]],
+) -> dict[str, int]:
+    """Return {vocab_file_id: easy_today_count} for the given local study_date."""
+    sync_user_deck_schedules(db, user_id, study_date, commit=True)
+    plan = (
+        db.query(DailyStudyPlan)
+        .filter(
+            DailyStudyPlan.user_id == user_id,
+            DailyStudyPlan.study_date == study_date,
+        )
+        .first()
+    )
+    if not plan or not cards_by_file:
+        return {fid: 0 for fid in cards_by_file}
+
+    fids = list(cards_by_file.keys())
+    rows = (
+        db.query(DailyCardProgress.vocab_file_id, DailyCardProgress.card_id)
+        .filter(
+            DailyCardProgress.plan_id == plan.id,
+            DailyCardProgress.vocab_file_id.in_(fids),
+            DailyCardProgress.is_easy.is_(True),
+        )
+        .all()
+    )
+    active_sets = {fid: set(cids) for fid, cids in cards_by_file.items()}
+    counts: dict[str, int] = {fid: 0 for fid in fids}
+    for fid, cid in rows:
+        if cid in active_sets.get(fid, set()):
+            counts[fid] = counts.get(fid, 0) + 1
+    return counts
+
+
+def stage_label_for_vocab_file(vf: VocabFile) -> str | None:
+    if vf.next_review_date is None and (vf.srs_stage or 0) == 0 and vf.last_completed_date is None:
+        return None
+    return _stage_label(int(vf.srs_stage or 0))
 
 
 def get_daily_easy_map(
