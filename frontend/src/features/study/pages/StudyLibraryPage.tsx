@@ -23,15 +23,18 @@ export const StudyLibraryPage: React.FC = () => {
       folders
         .flatMap((folder) =>
           folder.files.map((vf) => {
-            const isFutureSrs = Boolean(vf.next_review_date && vf.next_review_date > todayIso);
+            const isFutureDate = Boolean(vf.next_review_date && vf.next_review_date > todayIso);
+            const isFutureSrs = isFutureDate && (vf.srs_stage ?? 0) >= 1;
             const isDueToday = Boolean(vf.next_review_date && vf.next_review_date <= todayIso);
             const easyToday = vf.easy_today_count ?? 0;
             const displayPct = isFutureSrs ? 100 : (vf.daily_progress_pct ?? 0);
             const statusBadge = isFutureSrs
               ? `Hẹn ôn ${formatShortIsoDate(vf.next_review_date)}`
-              : isDueToday
-                ? vf.stage_label || 'Đến hạn hôm nay'
-                : 'Chưa lên lộ trình';
+              : isFutureDate
+                ? `Hẹn học ${formatShortIsoDate(vf.next_review_date)}`
+                : isDueToday
+                  ? vf.stage_label || 'Đến hạn hôm nay'
+                  : 'Chưa lên lộ trình';
             return {
               id: vf.id,
               title: vf.name,

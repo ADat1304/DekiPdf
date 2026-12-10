@@ -49,9 +49,11 @@ export const StudyHomePage: React.FC = () => {
       easyToday: number,
       dailyPct: number | null | undefined,
       nextReview: string | null | undefined,
+      srsStage: number | undefined,
       stageLabel: string | null | undefined,
     ) => {
-      const isFutureSrs = Boolean(nextReview && nextReview > todayIso);
+      const isFutureDate = Boolean(nextReview && nextReview > todayIso);
+      const isFutureSrs = isFutureDate && (srsStage ?? 0) >= 1;
       const isDueToday = Boolean(nextReview && nextReview <= todayIso);
       if (isFutureSrs) {
         return {
@@ -60,6 +62,12 @@ export const StudyHomePage: React.FC = () => {
         };
       }
       const pct = dailyPct ?? 0;
+      if (isFutureDate) {
+        return {
+          displayPct: pct,
+          metaText: `${easyToday}/${totalCards} Dễ hôm nay (${pct}%) · Hẹn học ${formatShortIsoDate(nextReview)}`,
+        };
+      }
       if (isDueToday) {
         return {
           displayPct: pct,
@@ -80,6 +88,7 @@ export const StudyHomePage: React.FC = () => {
           item.easy_today_count ?? 0,
           item.daily_progress_pct,
           item.next_review_date,
+          item.srs_stage,
           item.stage_label,
         );
         return {
@@ -101,6 +110,7 @@ export const StudyHomePage: React.FC = () => {
           vf.easy_today_count ?? 0,
           vf.daily_progress_pct,
           vf.next_review_date,
+          vf.srs_stage,
           vf.stage_label,
         );
         return {

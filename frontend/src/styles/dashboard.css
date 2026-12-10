@@ -1239,7 +1239,7 @@ button.dash-week-cell.is-selected {
 .dash-deck-row.is-day-completed .dash-step-num {
   background: var(--emerald);
   border-color: var(--emerald);
-  color: #ffffff;
+  color: var(--on-primary);
 }
 
 .dash-deck-row.is-day-rescheduled {
@@ -1441,6 +1441,7 @@ button.dash-week-cell.is-selected {
 }
 
 .deck-roadmap-panel {
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -1584,7 +1585,7 @@ button.dash-week-cell.is-selected {
 .deck-tl-item.is-completed .deck-tl-node {
   background: var(--emerald);
   border-color: var(--emerald);
-  color: #ffffff;
+  color: var(--on-primary);
 }
 
 .deck-tl-item.is-rescheduled .deck-tl-node {
@@ -1596,7 +1597,7 @@ button.dash-week-cell.is-selected {
 .deck-tl-item.is-active .deck-tl-node {
   background: var(--primary);
   border-color: var(--primary);
-  color: #ffffff;
+  color: var(--on-primary);
   box-shadow: 0 0 0 4px var(--primary-soft);
 }
 

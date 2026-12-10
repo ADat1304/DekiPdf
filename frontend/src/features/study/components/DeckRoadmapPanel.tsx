@@ -125,7 +125,7 @@ export const DeckRoadmapPanel: React.FC<DeckRoadmapPanelProps> = ({
         </div>
 
         <div className="deck-roadmap-cta">
-          {!roadmap.has_started ? (
+          {!roadmap.active ? (
             <button
               type="button"
               className="btn-primary-sm"

@@ -48,7 +48,7 @@ interface DeckPageProps {
 
 export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false }) => {
   const { fileId, docId } = useParams<{ fileId?: string; docId?: string }>();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
   const isDailyMode = isLearnMode && kind === 'vocab_file' && searchParams.get('daily') === '1';
@@ -62,18 +62,36 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
   const { pushToast } = useToast();
   const { folders, pdfDocsForImport, refreshFolders } = useStudyContext();
 
+  const tabParam = searchParams.get('tab');
   const [viewMode, setViewMode] = useState<ViewMode>(() =>
-    kind === 'vocab_file' && searchParams.get('tab') === 'roadmap' ? 'roadmap' : 'flip',
+    kind === 'vocab_file' && tabParam === 'roadmap' ? 'roadmap' : 'flip',
   );
   const [filter, setFilter] = useState<StudyFilter>('all');
 
   useEffect(() => {
-    if (kind === 'vocab_file' && searchParams.get('tab') === 'roadmap') {
+    if (kind === 'vocab_file' && tabParam === 'roadmap') {
       setViewMode('roadmap');
-    } else if (kind !== 'vocab_file' && viewMode === 'roadmap') {
-      setViewMode('flip');
+    } else if (kind !== 'vocab_file') {
+      setViewMode((prev) => (prev === 'roadmap' ? 'flip' : prev));
     }
-  }, [kind, searchParams, viewMode]);
+  }, [kind, tabParam]);
+
+  const handleChangeViewMode = useCallback(
+    (nextMode: ViewMode) => {
+      setViewMode(nextMode);
+      const currentTab = searchParams.get('tab');
+      if (nextMode === 'roadmap' && currentTab !== 'roadmap') {
+        const nextParams = new URLSearchParams(searchParams);
+        nextParams.set('tab', 'roadmap');
+        setSearchParams(nextParams, { replace: true });
+      } else if (nextMode !== 'roadmap' && currentTab === 'roadmap') {
+        const nextParams = new URLSearchParams(searchParams);
+        nextParams.delete('tab');
+        setSearchParams(nextParams, { replace: true });
+      }
+    },
+    [searchParams, setSearchParams],
+  );
   const [showAddForm, setShowAddForm] = useState(false);
   const [importDocChoice, setImportDocChoice] = useState('');
   const [isSyncingDrive, setIsSyncingDrive] = useState(false);
@@ -386,7 +404,7 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
                     <button
                       type="button"
                       className="deck-banner-srs-pill"
-                      onClick={() => setViewMode('roadmap')}
+                      onClick={() => handleChangeViewMode('roadmap')}
                       title="Xem lộ trình & lịch sử học của bộ thẻ này"
                     >
                       <Calendar size={11} aria-hidden="true" /> {bannerSrsLabel}
@@ -520,7 +538,7 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
                 ariaLabel="Chế độ xem thẻ"
                 size="sm"
                 activeId={viewMode}
-                onChange={setViewMode}
+                onChange={handleChangeViewMode}
                 items={[
                   {
                     id: 'flip',

@@ -164,88 +164,97 @@ def sync_user_deck_schedules(
 
     Returns True if any overdue mandatory SRS row (stage_index >= 1) was rolled over.
     """
-    files_with_counts = _get_user_active_vocab_files_with_counts(db, user_id)
-    file_map = {vf.id: (vf, cnt) for vf, _, cnt in files_with_counts}
+    is_sqlite = bool(db.bind is not None and db.bind.dialect.name == "sqlite")
 
-    active_rows = (
-        db.query(DeckStudySchedule)
-        .filter(
-            DeckStudySchedule.user_id == user_id,
-            DeckStudySchedule.status == "scheduled",
-        )
-        .all()
-    )
-    active_by_file: dict[str, list[DeckStudySchedule]] = {}
-    for r in active_rows:
-        active_by_file.setdefault(r.vocab_file_id, []).append(r)
+    for attempt in range(2):
+        try:
+            files_with_counts = _get_user_active_vocab_files_with_counts(db, user_id)
+            file_map = {vf.id: (vf, cnt) for vf, _, cnt in files_with_counts}
 
-    mutated = False
-
-    # 1. Lazy backfill for legacy VocabFiles with next_review_date but no active schedule row
-    for vf, _, cnt in files_with_counts:
-        if cnt > 0 and vf.next_review_date is not None and vf.id not in active_by_file:
-            created = _create_schedule_row_idempotent(
-                db,
-                user_id=user_id,
-                vocab_file_id=vf.id,
-                stage_index=int(vf.srs_stage or 0),
-                scheduled_date=vf.next_review_date,
-                original_date=vf.next_review_date,
-                status="scheduled",
-                easy_cards_count=0,
-                total_cards_count=cnt,
+            active_query = db.query(DeckStudySchedule).filter(
+                DeckStudySchedule.user_id == user_id,
+                DeckStudySchedule.status == "scheduled",
             )
-            active_by_file.setdefault(vf.id, []).append(created)
-            mutated = True
+            if not is_sqlite:
+                active_query = active_query.with_for_update()
+            active_rows = active_query.all()
 
-    # 2. Roll over overdue scheduled rows (scheduled_date < today)
-    missed_mandatory = False
-    for fid, rows in list(active_by_file.items()):
-        vf_entry = file_map.get(fid)
-        cnt = vf_entry[1] if vf_entry else 0
-        vf = vf_entry[0] if vf_entry else None
-        for row in rows:
-            if row.scheduled_date >= today:
-                continue
-            if cnt <= 0 or vf is None:
-                db.delete(row)
-                if vf is not None:
-                    vf.next_review_date = None
-                mutated = True
-                continue
+            active_by_file: dict[str, list[DeckStudySchedule]] = {}
+            for r in active_rows:
+                active_by_file.setdefault(r.vocab_file_id, []).append(r)
 
-            if int(row.stage_index or 0) >= 1:
-                missed_mandatory = True
+            mutated = False
 
-            old_date = row.scheduled_date
-            row.status = "rescheduled"
-            row.shifted_to_date = today
-            row.updated_at = utcnow()
-            db.flush()
+            # 1. Lazy backfill for legacy VocabFiles with next_review_date but no active schedule row
+            for vf, _, cnt in files_with_counts:
+                if cnt > 0 and vf.next_review_date is not None and vf.id not in active_by_file:
+                    created = _create_schedule_row_idempotent(
+                        db,
+                        user_id=user_id,
+                        vocab_file_id=vf.id,
+                        stage_index=int(vf.srs_stage or 0),
+                        scheduled_date=vf.next_review_date,
+                        original_date=vf.next_review_date,
+                        status="scheduled",
+                        easy_cards_count=0,
+                        total_cards_count=cnt,
+                    )
+                    active_by_file.setdefault(vf.id, []).append(created)
+                    mutated = True
 
-            _create_schedule_row_idempotent(
-                db,
-                user_id=user_id,
-                vocab_file_id=fid,
-                stage_index=int(row.stage_index or 0),
-                scheduled_date=today,
-                original_date=row.original_date,
-                shifted_from_date=old_date,
-                status="scheduled",
-                easy_cards_count=0,
-                total_cards_count=cnt,
-            )
-            vf.next_review_date = today
-            vf.srs_stage = int(row.stage_index or 0)
-            mutated = True
+            # 2. Clean up empty decks (regardless of scheduled_date) & roll over overdue rows
+            missed_mandatory = False
+            for fid, rows in list(active_by_file.items()):
+                vf_entry = file_map.get(fid)
+                cnt = vf_entry[1] if vf_entry else 0
+                vf = vf_entry[0] if vf_entry else None
+                for row in rows:
+                    if cnt <= 0 or vf is None:
+                        db.delete(row)
+                        if vf is not None:
+                            vf.next_review_date = None
+                        mutated = True
+                        continue
+                    if row.scheduled_date >= today:
+                        continue
 
-    if mutated:
-        if commit:
-            db.commit()
-        else:
-            db.flush()
+                    if int(row.stage_index or 0) >= 1:
+                        missed_mandatory = True
 
-    return missed_mandatory
+                    old_date = row.scheduled_date
+                    row.status = "rescheduled"
+                    row.shifted_to_date = today
+                    row.updated_at = utcnow()
+                    db.flush()
+
+                    _create_schedule_row_idempotent(
+                        db,
+                        user_id=user_id,
+                        vocab_file_id=fid,
+                        stage_index=int(row.stage_index or 0),
+                        scheduled_date=today,
+                        original_date=row.original_date,
+                        shifted_from_date=old_date,
+                        status="scheduled",
+                        easy_cards_count=0,
+                        total_cards_count=cnt,
+                    )
+                    vf.next_review_date = today
+                    vf.srs_stage = int(row.stage_index or 0)
+                    mutated = True
+
+            if mutated:
+                if commit:
+                    db.commit()
+                else:
+                    db.flush()
+
+            return missed_mandatory
+        except IntegrityError:
+            db.rollback()
+            if attempt == 1:
+                raise
+    return False
 
 
 def _get_owned_vocab_file(db: Session, user_id: str, vocab_file_id: str) -> VocabFile:
@@ -1145,12 +1154,16 @@ def parse_calendar_month(month_str: str, ref_today: date) -> tuple[date, date]:
         raise HTTPException(status_code=400, detail="Định dạng tháng không hợp lệ (cần YYYY-MM).")
     year = int(match.group(1))
     month = int(match.group(2))
-    if month < 1 or month > 12:
-        raise HTTPException(status_code=400, detail="Tháng phải nằm trong khoảng 01 đến 12.")
-    _, last_day = calendar.monthrange(year, month)
-    start_date = date(year, month, 1)
+    if year < 1 or year > 9999 or month < 1 or month > 12:
+        raise HTTPException(status_code=400, detail="Năm hoặc tháng không hợp lệ (cần YYYY-MM).")
+    try:
+        _, last_day = calendar.monthrange(year, month)
+        start_date = date(year, month, 1)
+        end_date = date(year, month, last_day)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Ngày tháng không hợp lệ.") from exc
     validate_inspection_date(start_date, ref_today)
-    return start_date, date(year, month, last_day)
+    return start_date, end_date
 
 
 def project_future_milestones(
@@ -1469,6 +1482,8 @@ def build_dashboard_day_detail(
         if not meta:
             continue
         vf, folder, live_cnt = meta
+        if relation == "future" and live_cnt <= 0:
+            continue
         covered_fids.add(vf.id)
         total = row.total_cards_count if (relation == "past" and row.total_cards_count > 0) else live_cnt
         easy = int(row.easy_cards_count or 0)
@@ -1578,16 +1593,16 @@ def schedule_deck_for_date(
             detail="Bộ thẻ này chưa có thẻ nào để lên lịch.",
         )
 
-    if target_date == today:
-        add_deck_to_daily_plan(db, user_id, today, vf.id)
-        return build_dashboard_day_detail(db, user_id, today, today)
-
     existing_active = _get_active_schedule_row(db, vf.id)
     if existing_active is not None or (vf.srs_stage or 0) > 0 or vf.last_completed_date is not None:
         raise HTTPException(
             status_code=400,
             detail="Bộ thẻ này đã nằm trong lộ trình ôn tập rồi.",
         )
+
+    if target_date == today:
+        add_deck_to_daily_plan(db, user_id, today, vf.id)
+        return build_dashboard_day_detail(db, user_id, today, today)
 
     _create_schedule_row_idempotent(
         db,
@@ -1745,6 +1760,12 @@ def build_deck_roadmap(
 
     has_started = bool(all_rows)
     curr_stage = int(active_row.stage_index) if active_row is not None else int(vf.srs_stage or 0)
+    if active_row is not None:
+        curr_label = _stage_label(curr_stage)
+    elif has_started:
+        curr_label = "Chưa lên lịch"
+    else:
+        curr_label = "Chưa bắt đầu"
     return DeckRoadmapOut(
         vocab_file_id=vf.id,
         deck_name=vf.name,
@@ -1753,7 +1774,7 @@ def build_deck_roadmap(
         total_cards=total_cards,
         has_started=has_started,
         current_stage=curr_stage,
-        current_stage_label=_stage_label(curr_stage) if has_started else "Chưa bắt đầu",
+        current_stage_label=curr_label,
         next_review_date=active_row.scheduled_date if active_row is not None else vf.next_review_date,
         completed_count=completed_count,
         rescheduled_count=rescheduled_count,
