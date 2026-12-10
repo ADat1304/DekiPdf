@@ -5,6 +5,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     Column,
+    Date,
     DateTime,
     Enum as SqlEnum,
     Float,
@@ -377,6 +378,9 @@ class VocabFile(Base):
     drive_file_id = Column(String(255), nullable=True)
     last_synced_at = Column(DateTime, nullable=True)
     last_opened_at = Column(DateTime, nullable=True)
+    srs_stage = Column(Integer, nullable=False, default=0)
+    next_review_date = Column(Date, nullable=True, index=True)
+    last_completed_date = Column(Date, nullable=True)
     created_at = Column(DateTime, nullable=False, default=utcnow)
     updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
@@ -407,3 +411,73 @@ class VocabFileCard(Base):
     added_at = Column(DateTime, nullable=False, default=utcnow)
 
     vocab_file = relationship("VocabFile", back_populates="card_links")
+
+
+class DailyStudyPlan(Base):
+    __tablename__ = "daily_study_plans"
+    __table_args__ = (
+        UniqueConstraint("user_id", "study_date", name="uq_daily_plan_user_date"),
+        Index("ix_daily_plan_user_checked", "user_id", "checked_in_at"),
+    )
+
+    id = Column(String(36), primary_key=True, default=new_uuid)
+    user_id = Column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    study_date = Column(Date, nullable=False, index=True)
+    deck_ids_json = Column(JSON, nullable=False, default=list)
+    had_overdue_srs = Column(Boolean, nullable=False, default=False)
+    synthesis_completed_at = Column(DateTime, nullable=True)
+    checked_in_at = Column(DateTime, nullable=True)
+    streak_after_checkin = Column(Integer, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+    card_progress_rows = relationship(
+        "DailyCardProgress",
+        back_populates="plan",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class DailyCardProgress(Base):
+    __tablename__ = "daily_card_progress"
+    __table_args__ = (
+        UniqueConstraint(
+            "plan_id",
+            "vocab_file_id",
+            "card_id",
+            name="uq_daily_card_plan_file_card",
+        ),
+        Index("ix_daily_card_plan_file", "plan_id", "vocab_file_id"),
+    )
+
+    id = Column(String(36), primary_key=True, default=new_uuid)
+    plan_id = Column(
+        String(36),
+        ForeignKey("daily_study_plans.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    vocab_file_id = Column(
+        String(36),
+        ForeignKey("vocab_files.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    card_id = Column(
+        String(36),
+        ForeignKey("flashcard_drafts.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    is_easy = Column(Boolean, nullable=False, default=False)
+    forgot_count_today = Column(Integer, nullable=False, default=0)
+    last_rating = Column(
+        SqlEnum("again", "hard", "good", "easy", name="daily_card_rating_enum"),
+        nullable=True,
+    )
+    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+    plan = relationship("DailyStudyPlan", back_populates="card_progress_rows")

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useNavigate, useParams, useSearchParams } from 'react-router';
 import {
   ArrowLeft,
   BookOpen,
@@ -19,6 +19,8 @@ import {
 import type { StudyFilter, VocabFile, VocabFolder } from '../../../types/erd';
 import {
   exportVocabFileExcelApi,
+  fetchDashboardToday,
+  getLocalDateIso,
   importExcelToVocabFileApi,
   importPdfToVocabFileApi,
   removeCardFromVocabFileApi,
@@ -44,7 +46,11 @@ interface DeckPageProps {
 
 export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false }) => {
   const { fileId, docId } = useParams<{ fileId?: string; docId?: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+
+  const isDailyMode = isLearnMode && kind === 'vocab_file' && searchParams.get('daily') === '1';
+  const dailyDate = useMemo(() => (isDailyMode ? getLocalDateIso() : null), [isDailyMode]);
 
   const { activeDoc, recentDocs, refreshRecentDocs } = useDocuments();
   const { preferences } = usePreferences();
@@ -98,12 +104,46 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
     void refreshFolders();
   }, [refreshFolders]);
 
+  const handleLockedDeck = useCallback(
+    (msg: string) => {
+      pushToast('info', msg);
+      navigate('/dashboard', { replace: true });
+    },
+    [navigate, pushToast],
+  );
+
+  // Route guard for locked daily decks opened via direct URL
+  useEffect(() => {
+    if (!isDailyMode || !fileId || !dailyDate) return;
+    let cancelled = false;
+    void fetchDashboardToday(dailyDate)
+      .then((dash) => {
+        if (cancelled) return;
+        const entry = dash.decks.find((d) => d.vocab_file_id === fileId);
+        if (!entry) {
+          pushToast('info', 'Bộ thẻ này chưa nằm trong lộ trình hôm nay.');
+          navigate('/dashboard', { replace: true });
+        } else if (entry.status === 'locked') {
+          pushToast('info', 'Vui lòng hoàn thành 100% Dễ cho bài trước đó trước khi mở bài này.');
+          navigate('/dashboard', { replace: true });
+        }
+      })
+      .catch(() => {
+        // Fallback: server-side 409 still protects reviews
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [dailyDate, fileId, isDailyMode, navigate, pushToast]);
+
   const study = useStudyDeck({
     target,
-    filter,
+    filter: isDailyMode ? 'all' : filter,
     isLearnMode,
     isFlipActive: effectiveViewMode === 'flip',
+    dailyDate,
     onError: handleStudyError,
+    onLockedError: handleLockedDeck,
     onProgressChanged: handleProgressChanged,
   });
 
@@ -133,8 +173,9 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
         ? `/study/doc/${target.id}/learn`
         : '/study/all/learn';
 
-  const exitLearnUrl =
-    target.kind === 'vocab_file'
+  const exitLearnUrl = isDailyMode
+    ? '/dashboard'
+    : target.kind === 'vocab_file'
       ? `/study/file/${target.id}`
       : target.kind === 'doc'
         ? `/study/doc/${target.id}`
@@ -602,6 +643,7 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
           isFlipped={study.isFlipped}
           showContext={study.showContext}
           isLearnMode={isLearnMode}
+          isDailyMode={isDailyMode}
           isSubmitting={study.isSubmitting}
           roundFinished={study.roundFinished}
           easyIds={study.easyIds}

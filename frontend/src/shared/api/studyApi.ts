@@ -27,13 +27,31 @@ export async function fetchStudyDeck(
   return (await res.json()) as DocumentStudyDeck;
 }
 
-export async function submitCardReview(cardId: string, rating: StudyRating): Promise<void> {
+export class LockedDeckError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'LockedDeckError';
+  }
+}
+
+export async function submitCardReview(
+  cardId: string,
+  rating: StudyRating,
+  dailyContext?: { studyDate: string; vocabFileId: string } | null,
+): Promise<void> {
+  const payload = dailyContext
+    ? { rating, study_date: dailyContext.studyDate, vocab_file_id: dailyContext.vocabFileId }
+    : { rating };
   const res = await authFetch(`/api/v1/study/cards/${cardId}/review`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ rating }),
+    body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error(await parseError(res, 'Lỗi lưu kết quả ôn tập'));
+  if (!res.ok) {
+    const msg = await parseError(res, 'Lỗi lưu kết quả ôn tập');
+    if (res.status === 409) throw new LockedDeckError(msg);
+    throw new Error(msg);
+  }
 }
 
 export async function createStudyCardApi(payload: {

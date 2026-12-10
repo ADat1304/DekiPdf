@@ -5,3 +5,4 @@ export * from './annotationsApi';
 export * from './flashcardsApi';
 export * from './studyApi';
 export * from './vocabApi';
+export * from './dashboardApi';

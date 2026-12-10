@@ -29,6 +29,7 @@ interface FlashcardStageProps {
   isFlipped: boolean;
   showContext: boolean;
   isLearnMode: boolean;
+  isDailyMode?: boolean;
   isSubmitting: boolean;
   roundFinished: boolean;
   easyIds: string[];
@@ -59,6 +60,7 @@ export const FlashcardStage: React.FC<FlashcardStageProps> = ({
   isFlipped,
   showContext,
   isLearnMode,
+  isDailyMode = false,
   isSubmitting,
   roundFinished,
   easyIds,
@@ -109,12 +111,25 @@ export const FlashcardStage: React.FC<FlashcardStageProps> = ({
           </div>
         </div>
         <div className="hero-cta-row">
-          <button type="button" className="btn-primary-lg" onClick={onRestartRound}>
-            <RotateCcw size={16} /> Học lại từ đầu
-          </button>
-          <button type="button" className="btn-secondary-lg" onClick={onExitLearnMode}>
-            Quay lại bộ thẻ
-          </button>
+          {isDailyMode ? (
+            <>
+              <button type="button" className="btn-primary-lg" onClick={onExitLearnMode}>
+                Quay về Lộ trình hôm nay
+              </button>
+              <button type="button" className="btn-secondary-lg" onClick={onRestartRound}>
+                <RotateCcw size={16} /> Ôn lại lần nữa
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="btn-primary-lg" onClick={onRestartRound}>
+                <RotateCcw size={16} /> Học lại từ đầu
+              </button>
+              <button type="button" className="btn-secondary-lg" onClick={onExitLearnMode}>
+                Quay lại bộ thẻ
+              </button>
+            </>
+          )}
         </div>
       </div>
     );

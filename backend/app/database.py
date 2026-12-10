@@ -63,9 +63,16 @@ def init_db_with_retry(max_attempts: int = 12, delay_seconds: float = 2.0) -> No
     table_names = set(inspector.get_table_names())
     if "vocab_files" in table_names:
         vf_cols = {c["name"] for c in inspector.get_columns("vocab_files")}
-        if "last_opened_at" not in vf_cols:
-            with engine.begin() as conn:
-                conn.execute(text("ALTER TABLE vocab_files ADD COLUMN last_opened_at DATETIME NULL"))
+        vf_additions = [
+            ("last_opened_at", "DATETIME NULL"),
+            ("srs_stage", "INTEGER NOT NULL DEFAULT 0"),
+            ("next_review_date", "DATE NULL"),
+            ("last_completed_date", "DATE NULL"),
+        ]
+        for col_name, col_ddl in vf_additions:
+            if col_name not in vf_cols:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE vocab_files ADD COLUMN {col_name} {col_ddl}"))
 
     if "users" in table_names:
         u_cols = {c["name"] for c in inspector.get_columns("users")}

@@ -39,7 +39,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const setAuthenticatedUser = useCallback(
     (user: AuthUser) => {
       setCurrentUser(user);
-      navigate('/library', { replace: true });
+      navigate('/dashboard', { replace: true });
       pushToast('success', `Chào mừng ${user.display_name}!`);
     },
     [navigate, pushToast],

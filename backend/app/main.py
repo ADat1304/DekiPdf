@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import date as date_type, datetime, timezone
 import hashlib
 from pathlib import Path
 from urllib.parse import quote
@@ -38,6 +39,11 @@ from app.schemas import (
     AuthTokenOut,
     CardReviewIn,
     CardStudyProgressOut,
+    DailyPlanAddDeckIn,
+    DailySynthesisCompleteIn,
+    DailySynthesisCompleteOut,
+    DailySynthesisOut,
+    DashboardTodayOut,
     DocumentOcrOut,
     DocumentStudyDeckOut,
     DocumentSummaryOut,
@@ -104,6 +110,16 @@ from app.services.storage_service import (
     GOOGLE_DRIVE_OAUTH_SCOPE,
     DriveCredentials,
     PdfStorageService,
+)
+from app.services.dashboard_service import (
+    add_deck_to_daily_plan,
+    build_dashboard_today,
+    complete_daily_synthesis,
+    get_daily_easy_map,
+    get_synthesis_cards,
+    record_daily_card_review,
+    remove_deck_from_daily_plan,
+    validate_study_date,
 )
 from app.services.study_service import apply_sm2_review, compute_deck_progress, lookup_pronunciation
 
@@ -1744,6 +1760,18 @@ def review_study_card(
 ) -> CardStudyProgressOut:
     _get_owned_draft(db, card_id, current_user.id)
 
+    if payload.study_date is not None and payload.vocab_file_id:
+        valid_date = validate_study_date(payload.study_date)
+        record_daily_card_review(
+            db,
+            current_user.id,
+            valid_date,
+            payload.vocab_file_id,
+            card_id,
+            payload.rating,
+            commit=False,
+        )
+
     prog = db.query(CardStudyProgress).filter(CardStudyProgress.card_id == card_id).first()
     if not prog:
         prog = CardStudyProgress(card_id=card_id)
@@ -1753,6 +1781,62 @@ def review_study_card(
     db.commit()
     db.refresh(prog)
     return CardStudyProgressOut.model_validate(prog)
+
+
+# --- Daily Learning Dashboard & Spaced-Repetition Plan ---
+
+
+@app.get("/api/v1/dashboard/today", response_model=DashboardTodayOut)
+def get_dashboard_today(
+    date: date_type | None = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DashboardTodayOut:
+    target_date = validate_study_date(date or datetime.now(timezone.utc).date())
+    return build_dashboard_today(db, current_user.id, target_date)
+
+
+@app.post("/api/v1/dashboard/today/decks", response_model=DashboardTodayOut)
+def post_dashboard_today_deck(
+    payload: DailyPlanAddDeckIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DashboardTodayOut:
+    target_date = validate_study_date(payload.date)
+    add_deck_to_daily_plan(db, current_user.id, target_date, payload.vocab_file_id)
+    return build_dashboard_today(db, current_user.id, target_date)
+
+
+@app.delete("/api/v1/dashboard/today/decks/{vocab_file_id}", response_model=DashboardTodayOut)
+def delete_dashboard_today_deck(
+    vocab_file_id: str,
+    date: date_type | None = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DashboardTodayOut:
+    target_date = validate_study_date(date or datetime.now(timezone.utc).date())
+    remove_deck_from_daily_plan(db, current_user.id, target_date, vocab_file_id)
+    return build_dashboard_today(db, current_user.id, target_date)
+
+
+@app.get("/api/v1/dashboard/today/synthesis", response_model=DailySynthesisOut)
+def get_dashboard_today_synthesis(
+    date: date_type | None = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DailySynthesisOut:
+    target_date = validate_study_date(date or datetime.now(timezone.utc).date())
+    return get_synthesis_cards(db, current_user.id, target_date)
+
+
+@app.post("/api/v1/dashboard/today/synthesis/complete", response_model=DailySynthesisCompleteOut)
+def post_dashboard_today_synthesis_complete(
+    payload: DailySynthesisCompleteIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DailySynthesisCompleteOut:
+    target_date = validate_study_date(payload.date)
+    return complete_daily_synthesis(db, current_user.id, target_date)
 
 
 @app.post("/api/v1/study/sessions", response_model=StudySessionOut)
@@ -2020,12 +2104,18 @@ def delete_vocab_file(
 def get_vocab_file_study_cards(
     file_id: str,
     filter: str = "all",
+    study_date: date_type | None = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> DocumentStudyDeckOut:
     vf = _get_owned_vocab_file(db, file_id, current_user.id)
     vf.last_opened_at = utcnow()
     db.commit()
+
+    daily_easy_map: dict[str, bool] | None = None
+    if study_date is not None:
+        valid_date = validate_study_date(study_date)
+        daily_easy_map = get_daily_easy_map(db, current_user.id, valid_date, file_id)
 
     rows = (
         db.query(FlashcardDraft, CardStudyProgress, AnnotationItem.context_text)
@@ -2074,6 +2164,7 @@ def get_vocab_file_study_cards(
                 last_reviewed_at=prog.last_reviewed_at if prog else None,
                 next_review_at=next_rev,
                 is_due=is_due,
+                is_easy_today=(daily_easy_map.get(draft.id, False) if daily_easy_map is not None else None),
             )
         )
 

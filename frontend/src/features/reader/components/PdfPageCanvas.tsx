@@ -114,6 +114,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
   const [typewriterDraft, setTypewriterDraft] = useState<{
     point: InkPoint;
     widthNorm: number;
+    isManualWidth: boolean;
     fontSize: number;
     color: string;
     text: string;
@@ -129,6 +130,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
 
   const editorBoxRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const sizerRef = useRef<HTMLDivElement | null>(null);
   const typewriterDraftRef = useRef(typewriterDraft);
   typewriterDraftRef.current = typewriterDraft;
 
@@ -276,11 +278,15 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
         void commitTypewriterDraft();
         return;
       }
-      const defaultWidth = Math.min(0.46, Math.max(0.22, 0.97 - pt.x));
-      const clampedX = Math.min(pt.x, Math.max(0.01, 0.97 - defaultWidth));
+      const initialWidthNorm = Math.min(
+        0.35,
+        Math.max(0.14, 92 / Math.max(240, pageDims.width)),
+      );
+      const clampedX = Math.min(pt.x, Math.max(0.01, 0.98 - initialWidthNorm));
       setTypewriterDraft({
         point: { x: +clampedX.toFixed(4), y: pt.y },
-        widthNorm: +defaultWidth.toFixed(4),
+        widthNorm: +initialWidthNorm.toFixed(4),
+        isManualWidth: false,
         fontSize: typewriterFontSize,
         color: drawColor,
         text: '',
@@ -351,7 +357,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
         await onCreateInkStroke({
           page_number: pageNumber,
           tool: 'rectangle',
-          color: drawColor,
+          color: '#1c1917',
           stroke_width: strokeWidth,
           opacity: 1.0,
           points_json: [rect.start, rect.end],
@@ -375,7 +381,9 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
     const editingStroke = draft.editingStroke;
     const pt = draft.point;
     const rightEdgeX = +Math.min(0.99, pt.x + draft.widthNorm).toFixed(4);
-    const pointsPayload: InkPoint[] = [pt, { x: rightEdgeX, y: pt.y }];
+    const pointsPayload: InkPoint[] = draft.isManualWidth
+      ? [pt, { x: rightEdgeX, y: pt.y }]
+      : [pt];
     setTypewriterDraft(null);
 
     if (editingId) {
@@ -416,15 +424,35 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
     ta.setSelectionRange(len, len);
   }, [isTypewriterOpen]);
 
-  // Auto-grow textarea height to fit lines seamlessly on the PDF
+  // Auto-fit box width to typed characters (unless manually resized) and auto-grow height
   useLayoutEffect(() => {
     const ta = textareaRef.current;
     if (!ta) return;
+
+    const draft = typewriterDraftRef.current;
+    if (draft && !draft.isManualWidth && sizerRef.current && pageDims.width > 0) {
+      const measuredPx = sizerRef.current.offsetWidth;
+      const minWidthPx = Math.min(88, pageDims.width * 0.42);
+      const maxWidthPx = Math.max(minWidthPx, (0.99 - draft.point.x) * pageDims.width);
+      const targetPx = Math.max(minWidthPx, Math.min(maxWidthPx, measuredPx + 14));
+      const targetNorm = +(targetPx / pageDims.width).toFixed(4);
+      if (Math.abs(targetNorm - draft.widthNorm) > 0.002) {
+        if (editorBoxRef.current) {
+          editorBoxRef.current.style.width = `${targetNorm * 100}%`;
+        }
+        setTypewriterDraft((prev) =>
+          prev && !prev.isManualWidth ? { ...prev, widthNorm: targetNorm } : prev,
+        );
+      }
+    }
+
     ta.style.height = 'auto';
     ta.style.height = `${Math.max(24, ta.scrollHeight)}px`;
   }, [
     typewriterDraft?.text,
     typewriterDraft?.widthNorm,
+    typewriterDraft?.isManualWidth,
+    typewriterDraft?.point.x,
     typewriterDraft?.fontSize,
     pageDims.width,
   ]);
@@ -485,16 +513,24 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
         prev ? { ...prev, point: { x: +nextX.toFixed(4), y: +nextY.toFixed(4) } } : null,
       );
     } else if (action.mode === 'resize-e') {
-      const maxW = Math.max(0.12, 0.99 - action.startPoint.x);
-      const nextW = Math.max(0.12, Math.min(maxW, action.startWidthNorm + dxNorm));
-      setTypewriterDraft((prev) => (prev ? { ...prev, widthNorm: +nextW.toFixed(4) } : null));
+      const maxW = Math.max(0.1, 0.99 - action.startPoint.x);
+      const nextW = Math.max(0.1, Math.min(maxW, action.startWidthNorm + dxNorm));
+      setTypewriterDraft((prev) =>
+        prev ? { ...prev, widthNorm: +nextW.toFixed(4), isManualWidth: true } : null,
+      );
     } else if (action.mode === 'resize-se') {
-      const maxW = Math.max(0.12, 0.99 - action.startPoint.x);
-      const nextW = Math.max(0.12, Math.min(maxW, action.startWidthNorm + dxNorm));
+      const maxW = Math.max(0.1, 0.99 - action.startPoint.x);
+      const nextW = Math.max(0.1, Math.min(maxW, action.startWidthNorm + dxNorm));
       const scaleRatio = Math.max(0.55, Math.min(2.6, nextW / Math.max(0.08, action.startWidthNorm)));
       const nextFont = Math.max(10, Math.min(48, Math.round(action.startFontSize * scaleRatio)));
       setTypewriterDraft((prev) =>
-        prev ? { ...prev, widthNorm: +nextW.toFixed(4), fontSize: nextFont } : null,
+        prev
+          ? {
+            ...prev,
+            fontSize: nextFont,
+            widthNorm: prev.isManualWidth ? +nextW.toFixed(4) : prev.widthNorm,
+          }
+          : null,
       );
     }
   };
@@ -576,10 +612,11 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
 
     setDraggingTwItem(null);
     const anchor = drag.startAnchor;
-    const fallbackWidth = Math.min(0.5, Math.max(0.24, 0.97 - anchor.x));
+    const fallbackWidth = Math.min(0.35, Math.max(0.14, 92 / Math.max(240, pageDims.width)));
     setTypewriterDraft({
       point: anchor,
       widthNorm: drag.widthNorm ?? +fallbackWidth.toFixed(4),
+      isManualWidth: drag.widthNorm !== null,
       fontSize: Math.max(10, Math.min(48, Math.round(drag.stroke.stroke_width || typewriterFontSize))),
       color: drag.stroke.color || drawColor,
       text: drag.stroke.text_content || '',
@@ -722,7 +759,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
                     height={h}
                     fill="transparent"
                     stroke="transparent"
-                    strokeWidth={scaledWidth + 14}
+                    strokeWidth={scaledWidth + Math.max(8, Math.round(strokeWidth * 4.5 * scale))}
                   />
                 )}
               </g>
@@ -763,7 +800,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
                   d={d}
                   fill="none"
                   stroke="transparent"
-                  strokeWidth={scaledWidth + 16}
+                  strokeWidth={scaledWidth + Math.max(8, Math.round(strokeWidth * 4.5 * scale))}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
@@ -792,9 +829,9 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
             y={Math.min(draftRect.start.y, draftRect.end.y) * pageDims.height}
             width={Math.abs(draftRect.end.x - draftRect.start.x) * pageDims.width}
             height={Math.abs(draftRect.end.y - draftRect.start.y) * pageDims.height}
-            fill={drawColor}
+            fill="#1c1917"
             fillOpacity={0.08}
-            stroke={drawColor}
+            stroke="#1c1917"
             strokeWidth={Math.max(1, strokeWidth * widthScale)}
             strokeDasharray="4 3"
             rx={2}
@@ -848,10 +885,14 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
               onKeyDown={(ev) => {
                 if (ev.key === 'Enter' && activeTool === 'typewriter') {
                   ev.preventDefault();
-                  const fallbackWidth = Math.min(0.5, Math.max(0.24, 0.97 - baseAnchor.x));
+                  const fallbackWidth = Math.min(
+                    0.35,
+                    Math.max(0.14, 92 / Math.max(240, pageDims.width)),
+                  );
                   setTypewriterDraft({
                     point: baseAnchor,
                     widthNorm: savedWidthNorm ?? +fallbackWidth.toFixed(4),
+                    isManualWidth: savedWidthNorm !== null,
                     fontSize: Math.max(10, Math.min(48, Math.round(item.stroke_width || typewriterFontSize))),
                     color: item.color || drawColor,
                     text: item.text_content || '',
@@ -943,6 +984,17 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
               >
                 <Check size={13} />
               </button>
+            </div>
+
+            <div
+              ref={sizerRef}
+              className="pdf-tw-sizer"
+              aria-hidden="true"
+              style={{
+                fontSize: `${Math.max(10, typewriterDraft.fontSize * widthScale)}px`,
+              }}
+            >
+              {typewriterDraft.text || 'Nhập chữ...'}
             </div>
 
             <textarea

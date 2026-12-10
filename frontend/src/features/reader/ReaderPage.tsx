@@ -43,6 +43,15 @@ import { SlidingPillTabs } from '../../shared/components/SlidingPillTabs';
 
 type SidebarTab = 'annotations' | 'tools';
 
+const MOBILE_TOOL_LABELS: Record<ActiveDrawTool, string> = {
+  select: 'Chọn chữ',
+  pencil: 'Bút chì',
+  highlighter: 'Bút dạ quang',
+  eraser: 'Cục tẩy',
+  rectangle: 'Khung chữ nhật',
+  typewriter: 'Gõ chữ',
+};
+
 const EMPTY_ANNOTATIONS: AnnotationItem[] = [];
 const EMPTY_STROKES: InkStroke[] = [];
 const RENDER_BUFFER_PAGES = 2;
@@ -923,25 +932,37 @@ export const ReaderPage: React.FC = () => {
           onResetTool={() => setActiveTool('select')}
           onSaveToFolder={() => openSaveToFolder(doc, draftCount)}
           onOpenPageNote={handleOpenPageNote}
+          canUndo={inkHistory.canUndo}
+          onUndo={() => void inkHistory.undo()}
         />
 
         {!doc.has_text_layer && !isOcrBannerDismissed && (
           <div className="br01-warning-banner" role="alert">
-            <AlertTriangle size={18} className="br01-warning-icon" />
+            <AlertTriangle size={16} className="br01-warning-icon" />
             <div className="br01-warning-text">
-              <strong>Phát hiện PDF scan ảnh (BR-01):</strong> File chưa có text layer để bôi đen
-              trực tiếp. Bạn có thể chạy OCR tự động (Tesseract) để tạo lớp chữ, hoặc dùng nút{' '}
-              <strong>“Thêm Note trang”</strong>.
+              <span className="br01-warning-full">
+                <strong>Phát hiện PDF scan ảnh (BR-01):</strong> File chưa có text layer để bôi đen
+                trực tiếp. Bạn có thể chạy OCR tự động (Tesseract) để tạo lớp chữ, hoặc dùng nút{' '}
+                <strong>“Thêm Note trang”</strong>.
+              </span>
+              <span className="br01-warning-short">
+                <strong>PDF scan</strong> · Chưa có lớp chữ
+              </span>
             </div>
             <div className="br01-warning-actions">
               <button
                 type="button"
-                className="btn-primary-sm"
+                className="btn-primary-sm br01-ocr-btn"
                 disabled={isRunningOcr}
                 onClick={() => void handleRunOcr()}
               >
                 <ScanText size={13} />
-                {isRunningOcr ? 'Đang chạy OCR...' : 'Chạy OCR nhận diện chữ'}
+                <span className="br01-ocr-label-full">
+                  {isRunningOcr ? 'Đang chạy OCR...' : 'Chạy OCR nhận diện chữ'}
+                </span>
+                <span className="br01-ocr-label-short">
+                  {isRunningOcr ? 'Đang OCR...' : 'Chạy OCR'}
+                </span>
               </button>
               <button
                 type="button"
@@ -996,9 +1017,15 @@ export const ReaderPage: React.FC = () => {
 
         <GooeyToolPicker
           activeTool={activeTool}
+          drawColor={drawColor}
+          strokeWidth={strokeWidth}
+          typewriterFontSize={typewriterFontSize}
           annotationsCount={annotations.length}
           hidden={isMobileSheetOpen}
           onSelectTool={handleGooeySelectTool}
+          onChangeDrawColor={setDrawColor}
+          onChangeStrokeWidth={setStrokeWidth}
+          onChangeTypewriterFontSize={setTypewriterFontSize}
           onOpenPanel={handleOpenMobilePanel}
         />
 
@@ -1023,37 +1050,62 @@ export const ReaderPage: React.FC = () => {
         )}
       </section>
 
+      {isMobileSheetOpen && (
+        <button
+          type="button"
+          className="reader-sheet-backdrop"
+          aria-label="Đóng bảng công cụ"
+          onClick={() => setIsMobileSheetOpen(false)}
+        />
+      )}
+
       <aside className={`annotation-sidebar ${isMobileSheetOpen ? 'is-mobile-open' : ''}`}>
+        <div className="mobile-sheet-grabber" aria-hidden="true" />
         <div className="sidebar-mode-tabs">
-          <SlidingPillTabs<SidebarTab>
-            ariaLabel="Chế độ thanh bên"
-            size="sm"
-            fullWidth
-            activeId={sidebarTab}
-            onChange={(nextTab) => {
-              setSidebarTab(nextTab);
-            }}
-            items={[
-              {
-                id: 'annotations',
-                label: (
-                  <>
-                    <StickyNote size={14} /> Mục đánh dấu
-                  </>
-                ),
-                badge: annotations.length,
-              },
-              {
-                id: 'tools',
-                label: (
-                  <>
-                    <Wrench size={14} /> Công cụ
-                  </>
-                ),
-                badge: inkStrokes.length > 0 ? inkStrokes.length : undefined,
-              },
-            ]}
-          />
+          <div className="sidebar-tabs-desktop">
+            <SlidingPillTabs<SidebarTab>
+              ariaLabel="Chế độ thanh bên"
+              size="sm"
+              fullWidth
+              activeId={sidebarTab}
+              onChange={(nextTab) => {
+                setSidebarTab(nextTab);
+              }}
+              items={[
+                {
+                  id: 'annotations',
+                  label: (
+                    <>
+                      <StickyNote size={14} /> Mục đánh dấu
+                    </>
+                  ),
+                  badge: annotations.length,
+                },
+                {
+                  id: 'tools',
+                  label: (
+                    <>
+                      <Wrench size={14} /> Công cụ
+                    </>
+                  ),
+                  badge: inkStrokes.length > 0 ? inkStrokes.length : undefined,
+                },
+              ]}
+            />
+          </div>
+          <div className="mobile-sheet-title">
+            {sidebarTab === 'tools' ? (
+              <>
+                <Wrench size={14} />
+                <span>Tùy chỉnh · {MOBILE_TOOL_LABELS[activeTool]}</span>
+              </>
+            ) : (
+              <>
+                <StickyNote size={14} />
+                <span>Mục đánh dấu ({annotations.length})</span>
+              </>
+            )}
+          </div>
           <button
             type="button"
             className="mobile-sidebar-collapse-btn"

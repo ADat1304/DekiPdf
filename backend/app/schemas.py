@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -330,6 +330,7 @@ class StudyCardOut(BaseModel):
     last_reviewed_at: datetime | None = None
     next_review_at: datetime | None = None
     is_due: bool = True
+    is_easy_today: bool | None = None
 
 
 class StudySummaryOut(BaseModel):
@@ -348,6 +349,8 @@ class DocumentStudyDeckOut(BaseModel):
 
 class CardReviewIn(BaseModel):
     rating: StudyRating
+    study_date: date | None = None
+    vocab_file_id: str | None = None
 
 
 class StudyCardCreateIn(BaseModel):
@@ -398,6 +401,9 @@ class VocabFileOut(BaseModel):
     drive_file_id: str | None = None
     last_synced_at: datetime | None = None
     last_opened_at: datetime | None = None
+    srs_stage: int = 0
+    next_review_date: date | None = None
+    last_completed_date: date | None = None
     created_at: datetime
     updated_at: datetime
     card_count: int = 0
@@ -568,3 +574,101 @@ class GdriveImportPdfsOut(BaseModel):
     restored_count: int = 0
     skipped_count: int = 0
     warnings: list[str] = Field(default_factory=list)
+
+
+# --- Daily Learning Dashboard & Spaced-Repetition Plan ---
+
+
+DashboardWeekStatus = Literal["checked_in", "today_pending", "missed", "rest", "future"]
+DashboardDeckStatus = Literal["completed", "active", "locked"]
+
+
+class DashboardWeekDayOut(BaseModel):
+    date: date
+    label: str
+    status: DashboardWeekStatus
+
+
+class DashboardDeckOut(BaseModel):
+    vocab_file_id: str
+    folder_id: str
+    folder_name: str
+    name: str
+    srs_stage: int = 0
+    stage_label: str
+    is_first_time: bool = True
+    is_early_practice: bool = False
+    can_remove: bool = False
+    total_cards: int = 0
+    easy_today_count: int = 0
+    progress_pct: int = 0
+    status: DashboardDeckStatus
+    next_review_date: date | None = None
+
+
+class DashboardForgottenWordOut(BaseModel):
+    card_id: str
+    term: str
+    definition: str
+    forgot_count_today: int
+    vocab_file_id: str
+    deck_name: str
+
+
+class DashboardForecastDayOut(BaseModel):
+    date: date
+    label: str
+    deck_count: int = 0
+    card_count: int = 0
+    deck_names: list[str] = Field(default_factory=list)
+
+
+class DashboardTodayOut(BaseModel):
+    study_date: date
+    current_streak: int = 0
+    best_streak: int = 0
+    checked_in_today: bool = False
+    checked_in_at: datetime | None = None
+    had_overdue_srs: bool = False
+    week_days: list[DashboardWeekDayOut] = Field(default_factory=list)
+    decks: list[DashboardDeckOut] = Field(default_factory=list)
+    completed_decks_count: int = 0
+    total_decks_count: int = 0
+    total_cards_today: int = 0
+    synthesis_unlocked: bool = False
+    synthesis_completed: bool = False
+    forgotten_today: list[DashboardForgottenWordOut] = Field(default_factory=list)
+    forecast_7d: list[DashboardForecastDayOut] = Field(default_factory=list)
+
+
+class DailyPlanAddDeckIn(BaseModel):
+    date: date
+    vocab_file_id: str = Field(..., min_length=1)
+
+
+class DailySynthesisCardOut(BaseModel):
+    id: str
+    term: str
+    definition: str
+    vocab_file_id: str
+    deck_name: str
+
+
+class DailySynthesisOut(BaseModel):
+    study_date: date
+    total_cards: int = 0
+    cards: list[DailySynthesisCardOut] = Field(default_factory=list)
+    already_completed: bool = False
+
+
+class DailySynthesisCompleteIn(BaseModel):
+    date: date
+
+
+class DailySynthesisCompleteOut(BaseModel):
+    study_date: date
+    checked_in_today: bool = True
+    checked_in_at: datetime
+    current_streak: int = 1
+    best_streak: int = 1
+    synthesis_completed: bool = True
