@@ -50,7 +50,10 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
   const navigate = useNavigate();
 
   const isDailyMode = isLearnMode && kind === 'vocab_file' && searchParams.get('daily') === '1';
-  const dailyDate = useMemo(() => (isDailyMode ? getLocalDateIso() : null), [isDailyMode]);
+  const studyDate = useMemo(
+    () => (isLearnMode && kind === 'vocab_file' ? getLocalDateIso() : null),
+    [isLearnMode, kind],
+  );
 
   const { activeDoc, recentDocs, refreshRecentDocs } = useDocuments();
   const { preferences } = usePreferences();
@@ -114,9 +117,9 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
 
   // Route guard for locked daily decks opened via direct URL
   useEffect(() => {
-    if (!isDailyMode || !fileId || !dailyDate) return;
+    if (!isDailyMode || !fileId || !studyDate) return;
     let cancelled = false;
-    void fetchDashboardToday(dailyDate)
+    void fetchDashboardToday(studyDate)
       .then((dash) => {
         if (cancelled) return;
         const entry = dash.decks.find((d) => d.vocab_file_id === fileId);
@@ -134,14 +137,15 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
     return () => {
       cancelled = true;
     };
-  }, [dailyDate, fileId, isDailyMode, navigate, pushToast]);
+  }, [fileId, isDailyMode, navigate, pushToast, studyDate]);
 
   const study = useStudyDeck({
     target,
-    filter: isDailyMode ? 'all' : filter,
+    filter: isLearnMode && kind === 'vocab_file' ? 'all' : filter,
     isLearnMode,
     isFlipActive: effectiveViewMode === 'flip',
-    dailyDate,
+    dailyDate: studyDate,
+    enforceSequentialLock: isDailyMode,
     onError: handleStudyError,
     onLockedError: handleLockedDeck,
     onProgressChanged: handleProgressChanged,

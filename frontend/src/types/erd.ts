@@ -95,6 +95,11 @@ export interface StudyDeckProgress {
   drive_synced: boolean;
   folder_id: string | null;
   folder_name: string | null;
+  srs_stage?: number;
+  stage_label?: string | null;
+  next_review_date?: string | null;
+  easy_today_count?: number;
+  daily_progress_pct?: number | null;
 }
 
 export interface VocabFileWithProgress extends VocabFile {
@@ -104,6 +109,9 @@ export interface VocabFileWithProgress extends VocabFile {
   new_count: number;
   due_count: number;
   progress_pct: number;
+  stage_label?: string | null;
+  easy_today_count?: number;
+  daily_progress_pct?: number | null;
 }
 
 export interface VocabFolderWithProgress extends Omit<VocabFolder, 'files'> {
@@ -296,6 +304,7 @@ export interface DashboardDeck {
   progress_pct: number;
   status: DashboardDeckStatus;
   next_review_date: string | null;
+  shifted_from_date?: string | null;
 }
 
 export interface DashboardForgottenWord {
@@ -355,4 +364,112 @@ export interface DailySynthesisCompleteResult {
   current_streak: number;
   best_streak: number;
   synthesis_completed: boolean;
+}
+
+export type DashboardCalendarDayStatus =
+  | 'checked_in'
+  | 'completed'
+  | 'today_pending'
+  | 'missed'
+  | 'scheduled'
+  | 'projected'
+  | 'rest';
+
+export type DayRelation = 'past' | 'today' | 'future';
+
+export type DayScheduleItemStatus =
+  | 'completed'
+  | 'active'
+  | 'locked'
+  | 'rescheduled'
+  | 'scheduled'
+  | 'projected';
+
+export interface DashboardCalendarDay {
+  date: string;
+  is_today: boolean;
+  is_past: boolean;
+  is_future: boolean;
+  checked_in: boolean;
+  day_status: DashboardCalendarDayStatus;
+  completed_count: number;
+  scheduled_count: number;
+  rescheduled_count: number;
+  projected_count: number;
+  deck_count: number;
+}
+
+export interface DashboardCalendar {
+  month: string;
+  today: string;
+  days: DashboardCalendarDay[];
+}
+
+export interface DayScheduleItem {
+  schedule_id: string | null;
+  vocab_file_id: string;
+  folder_id: string;
+  folder_name: string;
+  deck_name: string;
+  stage_index: number;
+  stage_label: string;
+  status: DayScheduleItemStatus;
+  is_projected: boolean;
+  original_date: string | null;
+  shifted_from_date: string | null;
+  shifted_to_date: string | null;
+  total_cards: number;
+  easy_cards_count: number;
+  progress_pct: number;
+  completed_at: string | null;
+  can_remove: boolean;
+}
+
+export interface DashboardDayDetail {
+  date: string;
+  today: string;
+  relation: DayRelation;
+  checked_in: boolean;
+  checked_in_at: string | null;
+  synthesis_completed: boolean;
+  had_overdue_srs: boolean;
+  items: DayScheduleItem[];
+}
+
+export interface DeckRoadmapEntry {
+  schedule_id: string;
+  stage_index: number;
+  stage_label: string;
+  scheduled_date: string;
+  original_date: string;
+  shifted_from_date: string | null;
+  shifted_to_date: string | null;
+  status: 'scheduled' | 'completed' | 'rescheduled';
+  easy_cards_count: number;
+  total_cards_count: number;
+  progress_pct: number;
+  completed_at: string | null;
+}
+
+export interface DeckRoadmapUpcoming {
+  stage_index: number;
+  stage_label: string;
+  projected_date: string;
+}
+
+export interface DeckRoadmap {
+  vocab_file_id: string;
+  deck_name: string;
+  folder_id: string;
+  folder_name: string;
+  total_cards: number;
+  has_started: boolean;
+  current_stage: number;
+  current_stage_label: string;
+  next_review_date: string | null;
+  completed_count: number;
+  rescheduled_count: number;
+  history: DeckRoadmapEntry[];
+  active: DeckRoadmapEntry | null;
+  upcoming: DeckRoadmapUpcoming[];
 }

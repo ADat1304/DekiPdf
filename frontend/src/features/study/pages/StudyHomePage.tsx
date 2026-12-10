@@ -1,7 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronLeft, ChevronRight, Layers, Plus, Search } from 'lucide-react';
+import { getLocalDateIso } from '../../../shared/api';
 import { useStudyContext } from '../studyContext';
+
+function formatShortIsoDate(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const parts = iso.split('-');
+  if (parts.length !== 3) return iso;
+  return `${parts[2]}/${parts[1]}`;
+}
 
 function formatRelativeTime(iso: string | null | undefined): string {
   if (!iso) return '';
@@ -33,34 +41,80 @@ export const StudyHomePage: React.FC = () => {
   });
   const jumpTrackRef = useRef<HTMLDivElement | null>(null);
 
+  const todayIso = useMemo(() => getLocalDateIso(), []);
+
   const baseDecks = useMemo(() => {
+    const computeDisplay = (
+      totalCards: number,
+      easyToday: number,
+      dailyPct: number | null | undefined,
+      nextReview: string | null | undefined,
+      stageLabel: string | null | undefined,
+    ) => {
+      const isFutureSrs = Boolean(nextReview && nextReview > todayIso);
+      const isDueToday = Boolean(nextReview && nextReview <= todayIso);
+      if (isFutureSrs) {
+        return {
+          displayPct: 100,
+          metaText: `Đã ôn · Hẹn ôn ${formatShortIsoDate(nextReview)}${stageLabel ? ` (${stageLabel})` : ''}`,
+        };
+      }
+      const pct = dailyPct ?? 0;
+      if (isDueToday) {
+        return {
+          displayPct: pct,
+          metaText: `${easyToday}/${totalCards} Dễ hôm nay (${pct}%)${stageLabel ? ` · ${stageLabel}` : ''}`,
+        };
+      }
+      return {
+        displayPct: pct,
+        metaText: `${easyToday}/${totalCards} Dễ hôm nay (${pct}%) · Chưa lên lộ trình`,
+      };
+    };
+
     const recentFromOverview = (overview?.recent_decks ?? [])
       .filter((item) => item.kind === 'vocab_file')
-      .map((item) => ({
-        id: item.id,
-        title: item.title,
-        subtitle: item.subtitle,
-        total_cards: item.total_cards,
-        mastered_count: item.mastered_count,
-        due_count: item.due_count,
-        progress_pct: item.progress_pct,
-        last_opened_at: item.last_opened_at,
-      }));
+      .map((item) => {
+        const display = computeDisplay(
+          item.total_cards,
+          item.easy_today_count ?? 0,
+          item.daily_progress_pct,
+          item.next_review_date,
+          item.stage_label,
+        );
+        return {
+          id: item.id,
+          title: item.title,
+          subtitle: item.subtitle,
+          total_cards: item.total_cards,
+          progress_pct: display.displayPct,
+          meta_text: display.metaText,
+          last_opened_at: item.last_opened_at,
+        };
+      });
     if (recentFromOverview.length > 0) return recentFromOverview;
 
     return folders.flatMap((folder) =>
-      folder.files.map((vf) => ({
-        id: vf.id,
-        title: vf.name,
-        subtitle: folder.name,
-        total_cards: vf.card_count,
-        mastered_count: vf.mastered_count ?? 0,
-        due_count: vf.due_count ?? 0,
-        progress_pct: vf.progress_pct ?? 0,
-        last_opened_at: vf.updated_at,
-      })),
+      folder.files.map((vf) => {
+        const display = computeDisplay(
+          vf.card_count,
+          vf.easy_today_count ?? 0,
+          vf.daily_progress_pct,
+          vf.next_review_date,
+          vf.stage_label,
+        );
+        return {
+          id: vf.id,
+          title: vf.name,
+          subtitle: folder.name,
+          total_cards: vf.card_count,
+          progress_pct: display.displayPct,
+          meta_text: display.metaText,
+          last_opened_at: vf.updated_at,
+        };
+      }),
     );
-  }, [folders, overview?.recent_decks]);
+  }, [folders, overview?.recent_decks, todayIso]);
 
   const q = homeSearch.trim().toLowerCase();
   const filteredDecks = useMemo(() => {
@@ -172,10 +226,7 @@ export const StudyHomePage: React.FC = () => {
                         }}
                       />
                     </div>
-                    <p className="study-jump-meta">
-                      {item.progress_pct}% đã thuộc · {item.mastered_count}/{item.total_cards} thẻ
-                      {item.due_count > 0 ? ` · ${item.due_count} cần ôn` : ''}
-                    </p>
+                    <p className="study-jump-meta">{item.meta_text}</p>
                     <button
                       type="button"
                       className="study-jump-cta"

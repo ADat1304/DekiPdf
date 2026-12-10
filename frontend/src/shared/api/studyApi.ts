@@ -8,8 +8,9 @@ import type {
 } from '../../types/erd';
 import { authFetch, parseError } from './client';
 
-export async function fetchStudyOverview(): Promise<StudyOverview> {
-  const res = await authFetch('/api/v1/study/overview');
+export async function fetchStudyOverview(studyDate?: string | null): Promise<StudyOverview> {
+  const q = studyDate ? `?study_date=${encodeURIComponent(studyDate)}` : '';
+  const res = await authFetch(`/api/v1/study/overview${q}`);
   if (!res.ok) throw new Error(await parseError(res, 'Lỗi tải tổng quan học Flashcard'));
   return (await res.json()) as StudyOverview;
 }
@@ -37,10 +38,19 @@ export class LockedDeckError extends Error {
 export async function submitCardReview(
   cardId: string,
   rating: StudyRating,
-  dailyContext?: { studyDate: string; vocabFileId: string } | null,
+  dailyContext?: {
+    studyDate: string;
+    vocabFileId: string;
+    enforceSequentialLock?: boolean;
+  } | null,
 ): Promise<void> {
   const payload = dailyContext
-    ? { rating, study_date: dailyContext.studyDate, vocab_file_id: dailyContext.vocabFileId }
+    ? {
+        rating,
+        study_date: dailyContext.studyDate,
+        vocab_file_id: dailyContext.vocabFileId,
+        enforce_sequential_lock: dailyContext.enforceSequentialLock ?? true,
+      }
     : { rating };
   const res = await authFetch(`/api/v1/study/cards/${cardId}/review`, {
     method: 'POST',
