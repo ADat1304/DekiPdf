@@ -123,11 +123,13 @@ from app.services.dashboard_service import (
     build_deck_roadmap,
     complete_daily_synthesis,
     delete_deck_schedule,
+    get_daily_easy_counts_by_file,
     get_daily_easy_map,
     get_synthesis_cards,
     record_daily_card_review,
     remove_deck_from_daily_plan,
     schedule_deck_for_date,
+    stage_label_for_vocab_file,
     validate_study_date,
 )
 from app.services.study_service import apply_sm2_review, compute_deck_progress, lookup_pronunciation
@@ -1525,10 +1527,12 @@ def _build_study_deck(
 
 @app.get("/api/v1/study/overview", response_model=StudyOverviewOut)
 def get_study_overview(
+    study_date: date_type | None = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> StudyOverviewOut:
     now = utcnow()
+    valid_study_date = validate_study_date(study_date) if study_date is not None else None
     active_drafts = (
         db.query(FlashcardDraft)
         .join(PdfDocument, PdfDocument.id == FlashcardDraft.document_id)
@@ -1584,6 +1588,18 @@ def get_study_overview(
     for vf in vocab_files:
         files_by_folder.setdefault(vf.folder_id, []).append(vf)
 
+    daily_easy_counts: dict[str, int] | None = None
+    if valid_study_date is not None:
+        daily_easy_counts = get_daily_easy_counts_by_file(
+            db,
+            current_user.id,
+            valid_study_date,
+            {vf.id: cards_by_file.get(vf.id, []) for vf in vocab_files},
+        )
+        # Reload vocab_files metadata in case rollover updated next_review_date / srs_stage
+        for vf in vocab_files:
+            db.refresh(vf)
+
     folders_out: list[VocabFolderWithProgressOut] = []
     recent_candidates: list[tuple[object, StudyDeckProgressOut]] = []
 
@@ -1592,6 +1608,14 @@ def get_study_overview(
         for vf in files_by_folder.get(folder.id, []):
             cids = cards_by_file.get(vf.id, [])
             stats = compute_deck_progress([progress_by_card.get(cid) for cid in cids], now=now)
+            easy_today = daily_easy_counts.get(vf.id, 0) if daily_easy_counts is not None else 0
+            daily_pct: int | None = None
+            if daily_easy_counts is not None:
+                if stats["total"] > 0:
+                    daily_pct = 100 if easy_today >= stats["total"] else min(99, round((easy_today / stats["total"]) * 100))
+                else:
+                    daily_pct = 0
+            lbl = stage_label_for_vocab_file(vf)
             folder_files_out.append(
                 VocabFileProgressOut(
                     id=vf.id,
@@ -1601,6 +1625,9 @@ def get_study_overview(
                     drive_file_id=vf.drive_file_id,
                     last_synced_at=vf.last_synced_at,
                     last_opened_at=vf.last_opened_at,
+                    srs_stage=int(vf.srs_stage or 0),
+                    next_review_date=vf.next_review_date,
+                    last_completed_date=vf.last_completed_date,
                     created_at=vf.created_at,
                     updated_at=vf.updated_at,
                     card_count=stats["total"],
@@ -1609,6 +1636,9 @@ def get_study_overview(
                     new_count=stats["new_count"],
                     due_count=stats["due"],
                     progress_pct=stats["progress_pct"],
+                    stage_label=lbl,
+                    easy_today_count=easy_today,
+                    daily_progress_pct=daily_pct,
                 )
             )
             if vf.last_opened_at is not None:
@@ -1633,6 +1663,11 @@ def get_study_overview(
                             drive_synced=bool(vf.drive_file_id),
                             folder_id=folder.id,
                             folder_name=folder.name,
+                            srs_stage=int(vf.srs_stage or 0),
+                            stage_label=lbl,
+                            next_review_date=vf.next_review_date,
+                            easy_today_count=easy_today,
+                            daily_progress_pct=daily_pct,
                         ),
                     )
                 )
@@ -1779,6 +1814,7 @@ def review_study_card(
             card_id,
             payload.rating,
             commit=False,
+            enforce_sequential_lock=payload.enforce_sequential_lock,
         )
 
     prog = db.query(CardStudyProgress).filter(CardStudyProgress.card_id == card_id).first()
