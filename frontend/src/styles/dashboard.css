@@ -1413,3 +1413,246 @@ button.dash-week-cell.is-selected {
   align-items: center;
   gap: 5px;
 }
+
+/* =========================================================
+   Per-Deck Roadmap & History Timeline (DeckRoadmapPanel)
+   ========================================================= */
+
+.deck-banner-srs-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  margin-left: 6px;
+  transition: border-color 0.14s ease, transform 0.12s ease;
+}
+
+.deck-banner-srs-pill:hover {
+  border-color: var(--primary);
+  transform: translateY(-1px);
+}
+
+.deck-roadmap-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.deck-roadmap-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 18px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow-sm);
+}
+
+.deck-roadmap-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 26px;
+}
+
+.deck-roadmap-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.deck-roadmap-stat span {
+  font-size: 11.5px;
+  color: var(--text-light);
+}
+
+.deck-roadmap-stat strong {
+  font-size: 14.5px;
+  color: var(--text-main);
+}
+
+.deck-roadmap-next-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+}
+
+.deck-roadmap-unstarted {
+  background: var(--bg-surface);
+  border: 1px dashed var(--border);
+  border-radius: 14px;
+  padding: 32px 24px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-muted);
+}
+
+.deck-roadmap-unstarted h3 {
+  margin: 0;
+  font-size: 16px;
+  color: var(--text-main);
+}
+
+.deck-roadmap-unstarted p {
+  margin: 0;
+  max-width: 520px;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.deck-roadmap-timeline-wrap {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 18px 20px;
+  box-shadow: var(--shadow-sm);
+}
+
+.deck-roadmap-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.deck-tl-item {
+  position: relative;
+  display: flex;
+  gap: 14px;
+  padding-bottom: 18px;
+}
+
+.deck-tl-item:last-child {
+  padding-bottom: 0;
+}
+
+.deck-tl-item:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  left: 13px;
+  top: 28px;
+  bottom: 0;
+  width: 2px;
+  background: var(--border);
+}
+
+.deck-tl-item.is-upcoming:not(:last-child)::before {
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--border) 0,
+    var(--border) 4px,
+    transparent 4px,
+    transparent 8px
+  );
+}
+
+.deck-tl-node {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  position: relative;
+  z-index: 1;
+}
+
+.deck-tl-item.is-completed .deck-tl-node {
+  background: var(--emerald);
+  border-color: var(--emerald);
+  color: #ffffff;
+}
+
+.deck-tl-item.is-rescheduled .deck-tl-node {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #d97706;
+}
+
+.deck-tl-item.is-active .deck-tl-node {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+  box-shadow: 0 0 0 4px var(--primary-soft);
+}
+
+.deck-tl-item.is-upcoming .deck-tl-node {
+  border-style: dashed;
+  background: var(--bg-surface);
+  color: var(--primary);
+}
+
+.deck-tl-content {
+  flex: 1;
+  min-width: 0;
+  padding-top: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.deck-tl-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.deck-tl-date {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.deck-tl-current-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.deck-tl-proj-tag {
+  font-size: 11.5px;
+  color: var(--text-light);
+}
+
+.deck-tl-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 340px;
+}
+
+.deck-tl-footnote {
+  margin: 14px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-light);
+}
