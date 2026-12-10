@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.models import (
     DailyCardProgress,
     DailyStudyPlan,
+    DeckStudySchedule,
     FlashcardDraft,
     VocabFile,
     VocabFileCard,
@@ -44,13 +45,195 @@ def validate_study_date(study_date: date, now_utc: datetime | None = None) -> da
     return study_date
 
 
-def _stage_label(srs_stage: int, is_early_practice: bool) -> str:
+def _next_stage_and_interval(stage_index: int) -> tuple[int, int]:
+    """Return (next_stage_index, interval_days) for stage 0..6 on [1, 3, 7, 14, 30, 60]."""
+    safe_stage = max(0, int(stage_index or 0))
+    interval_days = DECK_SRS_INTERVALS_DAYS[min(safe_stage, len(DECK_SRS_INTERVALS_DAYS) - 1)]
+    next_stage = min(safe_stage + 1, len(DECK_SRS_INTERVALS_DAYS))
+    return next_stage, interval_days
+
+
+def _stage_label(srs_stage: int, is_early_practice: bool = False) -> str:
     if is_early_practice:
         return "Ôn sớm"
     if srs_stage <= 0:
         return "Bài mới"
     idx = min(srs_stage - 1, len(DECK_SRS_INTERVALS_DAYS) - 1)
     return f"Mốc {DECK_SRS_INTERVALS_DAYS[idx]} ngày"
+
+
+def _get_active_schedule_row(db: Session, vocab_file_id: str) -> DeckStudySchedule | None:
+    return (
+        db.query(DeckStudySchedule)
+        .filter(
+            DeckStudySchedule.vocab_file_id == vocab_file_id,
+            DeckStudySchedule.status == "scheduled",
+        )
+        .order_by(DeckStudySchedule.scheduled_date.asc(), DeckStudySchedule.created_at.asc())
+        .first()
+    )
+
+
+def _create_schedule_row_idempotent(
+    db: Session,
+    *,
+    user_id: str,
+    vocab_file_id: str,
+    stage_index: int,
+    scheduled_date: date,
+    original_date: date,
+    shifted_from_date: date | None = None,
+    status: str = "scheduled",
+    easy_cards_count: int = 0,
+    total_cards_count: int = 0,
+    completed_at: datetime | None = None,
+) -> DeckStudySchedule:
+    existing = (
+        db.query(DeckStudySchedule)
+        .filter(
+            DeckStudySchedule.vocab_file_id == vocab_file_id,
+            DeckStudySchedule.scheduled_date == scheduled_date,
+            DeckStudySchedule.stage_index == stage_index,
+        )
+        .first()
+    )
+    if existing:
+        existing.status = status
+        existing.original_date = original_date
+        if shifted_from_date is not None:
+            existing.shifted_from_date = shifted_from_date
+        existing.easy_cards_count = easy_cards_count
+        existing.total_cards_count = total_cards_count
+        if completed_at is not None:
+            existing.completed_at = completed_at
+        existing.updated_at = utcnow()
+        db.flush()
+        return existing
+
+    row = DeckStudySchedule(
+        user_id=user_id,
+        vocab_file_id=vocab_file_id,
+        stage_index=stage_index,
+        scheduled_date=scheduled_date,
+        original_date=original_date,
+        shifted_from_date=shifted_from_date,
+        status=status,
+        easy_cards_count=easy_cards_count,
+        total_cards_count=total_cards_count,
+        completed_at=completed_at,
+    )
+    try:
+        with db.begin_nested():
+            db.add(row)
+            db.flush()
+        return row
+    except IntegrityError:
+        existing = (
+            db.query(DeckStudySchedule)
+            .filter(
+                DeckStudySchedule.vocab_file_id == vocab_file_id,
+                DeckStudySchedule.scheduled_date == scheduled_date,
+                DeckStudySchedule.stage_index == stage_index,
+            )
+            .first()
+        )
+        if existing:
+            return existing
+        raise
+
+
+def sync_user_deck_schedules(
+    db: Session,
+    user_id: str,
+    today: date,
+    commit: bool = False,
+) -> bool:
+    """Lazy-backfill legacy VocabFiles and roll over overdue scheduled rows to `today`.
+
+    Returns True if any overdue mandatory SRS row (stage_index >= 1) was rolled over.
+    """
+    files_with_counts = _get_user_active_vocab_files_with_counts(db, user_id)
+    file_map = {vf.id: (vf, cnt) for vf, _, cnt in files_with_counts}
+
+    active_rows = (
+        db.query(DeckStudySchedule)
+        .filter(
+            DeckStudySchedule.user_id == user_id,
+            DeckStudySchedule.status == "scheduled",
+        )
+        .all()
+    )
+    active_by_file: dict[str, list[DeckStudySchedule]] = {}
+    for r in active_rows:
+        active_by_file.setdefault(r.vocab_file_id, []).append(r)
+
+    mutated = False
+
+    # 1. Lazy backfill for legacy VocabFiles with next_review_date but no active schedule row
+    for vf, _, cnt in files_with_counts:
+        if cnt > 0 and vf.next_review_date is not None and vf.id not in active_by_file:
+            created = _create_schedule_row_idempotent(
+                db,
+                user_id=user_id,
+                vocab_file_id=vf.id,
+                stage_index=int(vf.srs_stage or 0),
+                scheduled_date=vf.next_review_date,
+                original_date=vf.next_review_date,
+                status="scheduled",
+                easy_cards_count=0,
+                total_cards_count=cnt,
+            )
+            active_by_file.setdefault(vf.id, []).append(created)
+            mutated = True
+
+    # 2. Roll over overdue scheduled rows (scheduled_date < today)
+    missed_mandatory = False
+    for fid, rows in list(active_by_file.items()):
+        vf_entry = file_map.get(fid)
+        cnt = vf_entry[1] if vf_entry else 0
+        vf = vf_entry[0] if vf_entry else None
+        for row in rows:
+            if row.scheduled_date >= today:
+                continue
+            if cnt <= 0 or vf is None:
+                db.delete(row)
+                if vf is not None:
+                    vf.next_review_date = None
+                mutated = True
+                continue
+
+            if int(row.stage_index or 0) >= 1:
+                missed_mandatory = True
+
+            old_date = row.scheduled_date
+            row.status = "rescheduled"
+            row.shifted_to_date = today
+            row.updated_at = utcnow()
+            db.flush()
+
+            _create_schedule_row_idempotent(
+                db,
+                user_id=user_id,
+                vocab_file_id=fid,
+                stage_index=int(row.stage_index or 0),
+                scheduled_date=today,
+                original_date=row.original_date,
+                shifted_from_date=old_date,
+                status="scheduled",
+                easy_cards_count=0,
+                total_cards_count=cnt,
+            )
+            vf.next_review_date = today
+            vf.srs_stage = int(row.stage_index or 0)
+            mutated = True
+
+    if mutated:
+        if commit:
+            db.commit()
+        else:
+            db.flush()
+
+    return missed_mandatory
 
 
 def _get_owned_vocab_file(db: Session, user_id: str, vocab_file_id: str) -> VocabFile:
@@ -123,6 +306,7 @@ def get_or_sync_daily_plan(
     user_id: str,
     study_date: date,
 ) -> DailyStudyPlan:
+    missed_mandatory = sync_user_deck_schedules(db, user_id, study_date, commit=False)
     files_with_counts = _get_user_active_vocab_files_with_counts(db, user_id)
     active_ids = {vf.id for vf, _, cnt in files_with_counts if cnt > 0}
 
@@ -134,7 +318,7 @@ def get_or_sync_daily_plan(
     due_files.sort(key=lambda vf: (vf.next_review_date or study_date, vf.created_at))
     due_ids = [vf.id for vf in due_files]
 
-    overdue_srs = _has_overdue_mandatory_srs(files_with_counts, study_date)
+    overdue_srs = missed_mandatory or _has_overdue_mandatory_srs(files_with_counts, study_date)
 
     plan = (
         db.query(DailyStudyPlan)
@@ -179,11 +363,16 @@ def get_or_sync_daily_plan(
             seen.add(fid)
 
     changed = cleaned_ids != existing_ids
+    if overdue_srs and not plan.had_overdue_srs:
+        plan.had_overdue_srs = True
+        changed = True
     if changed:
         plan.deck_ids_json = cleaned_ids
         plan.updated_at = utcnow()
         db.commit()
         db.refresh(plan)
+    else:
+        db.commit()
 
     return plan
 
@@ -196,7 +385,8 @@ def add_deck_to_daily_plan(
 ) -> DailyStudyPlan:
     vf = _get_owned_vocab_file(db, user_id, vocab_file_id)
     card_map = _get_active_card_ids_by_file(db, [vf.id])
-    if len(card_map.get(vf.id, [])) == 0:
+    total_cards = len(card_map.get(vf.id, []))
+    if total_cards == 0:
         raise HTTPException(
             status_code=400,
             detail="Bộ thẻ này chưa có thẻ nào để học.",
@@ -209,6 +399,17 @@ def add_deck_to_daily_plan(
         plan.deck_ids_json = deck_ids
         if (vf.srs_stage or 0) == 0 and vf.next_review_date is None:
             vf.next_review_date = study_date
+            _create_schedule_row_idempotent(
+                db,
+                user_id=user_id,
+                vocab_file_id=vf.id,
+                stage_index=0,
+                scheduled_date=study_date,
+                original_date=study_date,
+                status="scheduled",
+                easy_cards_count=0,
+                total_cards_count=total_cards,
+            )
         if plan.synthesis_completed_at is not None:
             plan.synthesis_completed_at = None
         plan.updated_at = utcnow()
@@ -260,8 +461,14 @@ def remove_deck_from_daily_plan(
         DailyCardProgress.plan_id == plan.id,
         DailyCardProgress.vocab_file_id == vf.id,
     ).delete(synchronize_session=False)
-    if is_first_time_unfinished:
+    if is_first_time_unfinished and not is_future_early:
         vf.next_review_date = None
+        db.query(DeckStudySchedule).filter(
+            DeckStudySchedule.vocab_file_id == vf.id,
+            DeckStudySchedule.status == "scheduled",
+            DeckStudySchedule.stage_index == 0,
+            DeckStudySchedule.scheduled_date <= study_date,
+        ).delete(synchronize_session=False)
     plan.updated_at = utcnow()
     db.commit()
     db.refresh(plan)
@@ -291,17 +498,75 @@ def _deck_completion_snapshot(
     return deck_ids, card_ids_by_file, easy_by_file
 
 
-def _advance_deck_srs_if_due(vf: VocabFile, study_date: date) -> bool:
-    """Advance deck SRS schedule once per study_date when due (never for early practice)."""
-    is_due_or_new = vf.next_review_date is None or vf.next_review_date <= study_date
-    if is_due_or_new and vf.last_completed_date != study_date:
-        stage = int(vf.srs_stage or 0)
-        interval_days = DECK_SRS_INTERVALS_DAYS[min(stage, len(DECK_SRS_INTERVALS_DAYS) - 1)]
-        vf.last_completed_date = study_date
-        vf.next_review_date = study_date + timedelta(days=interval_days)
-        vf.srs_stage = min(stage + 1, len(DECK_SRS_INTERVALS_DAYS) - 1)
-        return True
-    return False
+def _advance_deck_srs_if_due(
+    db: Session,
+    user_id: str,
+    vf: VocabFile,
+    study_date: date,
+    total_cards: int,
+) -> bool:
+    """Advance deck SRS schedule once per study_date when due (or pre-scheduled stage 0)."""
+    if vf.last_completed_date == study_date:
+        return False
+
+    active_row = _get_active_schedule_row(db, vf.id)
+    stage = int(active_row.stage_index if active_row is not None else (vf.srs_stage or 0))
+    is_prescheduled_stage_0 = (
+        active_row is not None
+        and stage == 0
+        and active_row.scheduled_date > study_date
+    )
+    is_due_or_new = (
+        (active_row is not None and active_row.scheduled_date <= study_date)
+        or (active_row is None and (vf.next_review_date is None or vf.next_review_date <= study_date))
+    )
+    if not (is_due_or_new or is_prescheduled_stage_0):
+        return False
+
+    now = utcnow()
+    next_stage, interval_days = _next_stage_and_interval(stage)
+    next_date = study_date + timedelta(days=interval_days)
+
+    if active_row is not None:
+        active_row.scheduled_date = study_date
+        if is_prescheduled_stage_0:
+            active_row.original_date = study_date
+        active_row.status = "completed"
+        active_row.easy_cards_count = total_cards
+        active_row.total_cards_count = total_cards
+        active_row.completed_at = now
+        active_row.updated_at = now
+        db.flush()
+    else:
+        _create_schedule_row_idempotent(
+            db,
+            user_id=user_id,
+            vocab_file_id=vf.id,
+            stage_index=stage,
+            scheduled_date=study_date,
+            original_date=study_date,
+            status="completed",
+            easy_cards_count=total_cards,
+            total_cards_count=total_cards,
+            completed_at=now,
+        )
+
+    _create_schedule_row_idempotent(
+        db,
+        user_id=user_id,
+        vocab_file_id=vf.id,
+        stage_index=next_stage,
+        scheduled_date=next_date,
+        original_date=next_date,
+        status="scheduled",
+        easy_cards_count=0,
+        total_cards_count=total_cards,
+    )
+
+    vf.last_completed_date = study_date
+    vf.next_review_date = next_date
+    vf.srs_stage = next_stage
+    return True
 
 
 def record_daily_card_review(
@@ -376,7 +641,13 @@ def record_daily_card_review(
         easy_now.discard(card_id)
 
     if len(active_cards) > 0 and len(easy_now) >= len(active_cards):
-        _advance_deck_srs_if_due(vf, study_date)
+        _advance_deck_srs_if_due(db, user_id, vf, study_date, len(active_cards))
+    else:
+        active_row = _get_active_schedule_row(db, vf.id)
+        if active_row is not None and active_row.scheduled_date == study_date:
+            active_row.easy_cards_count = len(easy_now)
+            active_row.total_cards_count = len(active_cards)
+            active_row.updated_at = utcnow()
 
     if commit:
         db.commit()
@@ -523,7 +794,7 @@ def complete_daily_synthesis(
         for vf in db.query(VocabFile).filter(VocabFile.id.in_(deck_ids)).all():
             cids = card_ids_by_file.get(vf.id, [])
             if cids and len(easy_by_file.get(vf.id, set())) >= len(cids):
-                _advance_deck_srs_if_due(vf, study_date)
+                _advance_deck_srs_if_due(db, user_id, vf, study_date, len(cids))
 
     now = utcnow()
     plan.synthesis_completed_at = now
@@ -572,6 +843,20 @@ def build_dashboard_today(
 
     deck_ids, card_ids_by_file, easy_by_file = _deck_completion_snapshot(db, plan)
 
+    today_sched_rows = (
+        db.query(DeckStudySchedule)
+        .filter(
+            DeckStudySchedule.user_id == user_id,
+            DeckStudySchedule.scheduled_date == study_date,
+        )
+        .all()
+    )
+    today_sched_by_file: dict[str, DeckStudySchedule] = {}
+    for srow in today_sched_rows:
+        existing = today_sched_by_file.get(srow.vocab_file_id)
+        if existing is None or srow.status == "completed":
+            today_sched_by_file[srow.vocab_file_id] = srow
+
     decks_out: list[DashboardDeckOut] = []
     all_prev_completed = True
     completed_count = 0
@@ -590,7 +875,7 @@ def build_dashboard_today(
 
         easy_cnt = len(easy_by_file.get(fid, set()))
         is_completed = easy_cnt >= total
-        if is_completed and _advance_deck_srs_if_due(vf, study_date):
+        if is_completed and _advance_deck_srs_if_due(db, user_id, vf, study_date, total):
             srs_reconciled = True
         pct = 100 if is_completed else min(99, round((easy_cnt / total) * 100))
 
@@ -610,14 +895,21 @@ def build_dashboard_today(
         can_remove = (not is_completed) and (is_first_time or is_early)
         total_cards_today += total
 
+        sched_row = today_sched_by_file.get(vf.id)
+        display_stage = (
+            int(sched_row.stage_index)
+            if sched_row is not None
+            else int(vf.srs_stage or 0)
+        )
+
         decks_out.append(
             DashboardDeckOut(
                 vocab_file_id=vf.id,
                 folder_id=folder.id,
                 folder_name=folder.name,
                 name=vf.name,
-                srs_stage=int(vf.srs_stage or 0),
-                stage_label=_stage_label(int(vf.srs_stage or 0), is_early),
+                srs_stage=display_stage,
+                stage_label=_stage_label(display_stage, is_early),
                 is_first_time=is_first_time,
                 is_early_practice=is_early,
                 can_remove=can_remove,
@@ -626,6 +918,7 @@ def build_dashboard_today(
                 progress_pct=pct,
                 status=status,
                 next_review_date=vf.next_review_date,
+                shifted_from_date=sched_row.shifted_from_date if sched_row is not None else None,
             )
         )
 
@@ -676,6 +969,18 @@ def build_dashboard_today(
         )
         .all()
     }
+    week_rescheduled_mandatory_days = {
+        r[0]
+        for r in db.query(DeckStudySchedule.scheduled_date)
+        .filter(
+            DeckStudySchedule.user_id == user_id,
+            DeckStudySchedule.scheduled_date >= week_start,
+            DeckStudySchedule.scheduled_date < study_date,
+            DeckStudySchedule.status == "rescheduled",
+            DeckStudySchedule.stage_index >= 1,
+        )
+        .all()
+    }
     week_days: list[DashboardWeekDayOut] = []
     for offset in range(7):
         day = week_start + timedelta(days=offset)
@@ -688,7 +993,7 @@ def build_dashboard_today(
         elif day == study_date:
             day_status = "today_pending"
         else:
-            had_missed = any(
+            had_missed = (day in week_rescheduled_mandatory_days) or any(
                 cnt > 0
                 and (vf.srs_stage or 0) >= 1
                 and vf.next_review_date is not None

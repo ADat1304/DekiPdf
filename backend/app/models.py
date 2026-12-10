@@ -481,3 +481,44 @@ class DailyCardProgress(Base):
     updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
     plan = relationship("DailyStudyPlan", back_populates="card_progress_rows")
+
+
+class DeckStudySchedule(Base):
+    __tablename__ = "deck_study_schedules"
+    __table_args__ = (
+        UniqueConstraint(
+            "vocab_file_id",
+            "scheduled_date",
+            "stage_index",
+            name="uq_deck_sched_file_date_stage",
+        ),
+        Index("ix_deck_sched_user_date", "user_id", "scheduled_date"),
+        Index("ix_deck_sched_file_status", "vocab_file_id", "status", "scheduled_date"),
+    )
+
+    id = Column(String(36), primary_key=True, default=new_uuid)
+    user_id = Column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    vocab_file_id = Column(
+        String(36),
+        ForeignKey("vocab_files.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    stage_index = Column(Integer, nullable=False, default=0)
+    scheduled_date = Column(Date, nullable=False)
+    original_date = Column(Date, nullable=False)
+    shifted_from_date = Column(Date, nullable=True)
+    shifted_to_date = Column(Date, nullable=True)
+    status = Column(
+        SqlEnum("scheduled", "completed", "rescheduled", name="deck_schedule_status_enum"),
+        nullable=False,
+        default="scheduled",
+    )
+    easy_cards_count = Column(Integer, nullable=False, default=0)
+    total_cards_count = Column(Integer, nullable=False, default=0)
+    completed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
