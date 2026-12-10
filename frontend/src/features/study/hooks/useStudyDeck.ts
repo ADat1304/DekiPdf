@@ -3,6 +3,7 @@ import type { StudyCard, StudyFilter, StudyRating, StudySummary } from '../../..
 import {
   fetchStudyDeck,
   fetchVocabFileStudyDeck,
+  LockedDeckError,
   logStudySession,
   submitCardReview,
 } from '../../../shared/api';
@@ -31,7 +32,9 @@ interface UseStudyDeckOptions {
   filter: StudyFilter;
   isLearnMode: boolean;
   isFlipActive: boolean;
+  dailyDate?: string | null;
   onError: (message: string) => void;
+  onLockedError?: (message: string) => void;
   onProgressChanged?: () => void;
 }
 
@@ -40,7 +43,9 @@ export function useStudyDeck({
   filter,
   isLearnMode,
   isFlipActive,
+  dailyDate = null,
   onError,
+  onLockedError,
   onProgressChanged,
 }: UseStudyDeckOptions) {
   const [summary, setSummary] = useState<StudySummary>(EMPTY_SUMMARY);
@@ -63,24 +68,29 @@ export function useStudyDeck({
   const targetKind = target.kind;
   const targetId = target.kind === 'all' ? 'all' : target.id;
 
-  const startLearnSession = useCallback((cards: StudyCard[], forceAll = false) => {
-    const init = initLearnSession(cards, forceAll);
-    setLearnQueue(init.queue);
-    setActiveLearnCardId(init.activeCardId);
-    setEasyIds(init.easyIds);
-    setReviewTurns(0);
-    setLearnHistory([]);
-    setIsFlipped(false);
-    setShowContext(false);
-    setRoundFinished(false);
-  }, []);
+  const isDailyMode = Boolean(dailyDate && targetKind === 'vocab_file');
+
+  const startLearnSession = useCallback(
+    (cards: StudyCard[], forceAll = false) => {
+      const init = initLearnSession(cards, forceAll, isDailyMode);
+      setLearnQueue(init.queue);
+      setActiveLearnCardId(init.activeCardId);
+      setEasyIds(init.easyIds);
+      setReviewTurns(0);
+      setLearnHistory([]);
+      setIsFlipped(false);
+      setShowContext(false);
+      setRoundFinished(false);
+    },
+    [isDailyMode],
+  );
 
   const loadDeck = useCallback(async () => {
     setIsLoading(true);
     try {
       const data =
         targetKind === 'vocab_file'
-          ? await fetchVocabFileStudyDeck(targetId, filter)
+          ? await fetchVocabFileStudyDeck(targetId, filter, isDailyMode ? dailyDate : null)
           : await fetchStudyDeck(targetKind === 'doc' ? targetId : 'all', filter);
       setSummary(data.summary);
       setDeck(data.cards);
@@ -95,7 +105,7 @@ export function useStudyDeck({
     } finally {
       setIsLoading(false);
     }
-  }, [filter, onError, startLearnSession, targetId, targetKind]);
+  }, [dailyDate, filter, isDailyMode, onError, startLearnSession, targetId, targetKind]);
 
   useEffect(() => {
     void loadDeck();
@@ -136,11 +146,23 @@ export function useStudyDeck({
       if (!currentCard || isSubmitting) return;
       setIsSubmitting(true);
       try {
-        await submitCardReview(currentCard.id, rating);
+        await submitCardReview(
+          currentCard.id,
+          rating,
+          isDailyMode && dailyDate ? { studyDate: dailyDate, vocabFileId: targetId } : null,
+        );
 
         const nextMastery = rating === 'easy' ? 'mastered' : 'learning';
         setDeck((prev) =>
-          prev.map((c) => (c.id === currentCard.id ? { ...c, mastery_level: nextMastery } : c)),
+          prev.map((c) =>
+            c.id === currentCard.id
+              ? {
+                  ...c,
+                  mastery_level: nextMastery,
+                  is_easy_today: isDailyMode ? rating === 'easy' : c.is_easy_today,
+                }
+              : c,
+          ),
         );
 
         const { queue: nextQueue, nextActiveCardId } = applyLearnRating(
@@ -170,7 +192,7 @@ export function useStudyDeck({
 
         const refreshSummaryPromise =
           targetKind === 'vocab_file'
-            ? fetchVocabFileStudyDeck(targetId, 'all')
+            ? fetchVocabFileStudyDeck(targetId, 'all', isDailyMode ? dailyDate : null)
             : fetchStudyDeck(targetKind === 'doc' ? targetId : 'all', 'all');
 
         if (nextQueue.length === 0) {
@@ -194,18 +216,25 @@ export function useStudyDeck({
           }
         }
       } catch (err) {
-        onError(err instanceof Error ? err.message : 'Lỗi lưu kết quả ôn tập');
+        if (err instanceof LockedDeckError && onLockedError) {
+          onLockedError(err.message);
+        } else {
+          onError(err instanceof Error ? err.message : 'Lỗi lưu kết quả ôn tập');
+        }
       } finally {
         setIsSubmitting(false);
       }
     },
     [
       currentCard,
+      dailyDate,
       deck.length,
       easyIds,
+      isDailyMode,
       isSubmitting,
       learnQueue,
       onError,
+      onLockedError,
       onProgressChanged,
       reviewTurns,
       targetId,

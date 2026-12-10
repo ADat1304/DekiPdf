@@ -622,7 +622,8 @@ button:disabled {
     left: 0;
     right: 0;
     bottom: 0;
-    height: min(62%, 480px);
+    height: auto;
+    max-height: min(62%, 460px);
     z-index: 30;
     border-left: none;
     border-top: 1px solid var(--border);

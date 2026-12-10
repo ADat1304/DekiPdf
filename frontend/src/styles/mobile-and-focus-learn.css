@@ -5,7 +5,13 @@
 .mobile-bottom-nav,
 .mobile-study-bar,
 .mobile-drawer-close-btn,
-.mobile-drawer-backdrop {
+.mobile-drawer-backdrop,
+.mobile-reader-header-left,
+.toolbar-mobile-undo-btn,
+.br01-warning-short,
+.br01-ocr-label-short,
+.reader-sheet-backdrop,
+.mobile-sheet-grabber {
   display: none;
 }
 
@@ -19,11 +25,85 @@
   }
 }
 
+@media (max-width: 1024px) {
+  .toolbar-active-tool-pill {
+    display: none;
+  }
+
+  .toolbar-mobile-undo-btn {
+    display: inline-grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+  }
+
+  .reader-sheet-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 28;
+    border: none;
+    background: rgba(15, 23, 42, 0.42);
+    cursor: pointer;
+  }
+
+  .mobile-sheet-grabber {
+    display: block;
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--border-strong);
+    margin: 7px auto 2px;
+    flex-shrink: 0;
+  }
+
+  .sidebar-tabs-desktop,
+  .tools-desktop-picker-group,
+  .tools-desktop-extras-group {
+    display: none;
+  }
+
+  .mobile-sheet-title {
+    display: inline-flex;
+  }
+}
+
 @media (max-width: 768px) {
   .top-navbar {
-    height: 52px;
-    padding: 0 12px;
+    height: 48px;
+    padding: 0 10px;
     gap: 8px;
+  }
+
+  .top-navbar.is-reader-route .brand-block,
+  .top-navbar.is-reader-route .header-docs-btn,
+  .top-navbar.is-reader-route .header-upload-btn,
+  .top-navbar.is-reader-route .header-logout-btn {
+    display: none;
+  }
+
+  .mobile-reader-header-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .mobile-reader-back-btn {
+    width: 32px;
+    height: 32px;
+    flex-shrink: 0;
+  }
+
+  .mobile-reader-doc-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-main);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
   }
 
   .brand-sub,
@@ -83,10 +163,10 @@
   /* Bottom Tab Bar */
   .mobile-bottom-nav {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     background: var(--bg-surface);
     border-top: 1px solid var(--border);
-    padding: 4px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+    padding: 4px 6px calc(6px + env(safe-area-inset-bottom, 0px));
     flex-shrink: 0;
     z-index: 35;
   }
@@ -323,11 +403,11 @@
 
   /* PDF Workspace */
   .pdf-toolbar {
-    min-height: 0;
-    padding: 6px 8px;
-    row-gap: 6px;
+    min-height: 42px;
+    padding: 5px 8px;
+    row-gap: 4px;
     column-gap: 6px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     justify-content: space-between;
   }
 
@@ -337,8 +417,14 @@
   }
 
   .toolbar-group-zoom,
-  .toolbar-group-page {
+  .toolbar-group-page,
+  .toolbar-group-actions {
     flex-shrink: 0;
+  }
+
+  .toolbar-fit-btn,
+  .toolbar-action-label {
+    display: none;
   }
 
   .toolbar-seg-btn {
@@ -347,18 +433,18 @@
   }
 
   .zoom-label-btn {
-    min-width: 40px;
-    padding: 3px 4px;
+    min-width: 38px;
+    padding: 3px 3px;
     font-size: 12px;
   }
 
   .toolbar-nav-btn {
-    width: 28px;
-    height: 28px;
+    width: 26px;
+    height: 26px;
   }
 
   .toolbar-page-field {
-    gap: 4px;
+    gap: 3px;
   }
 
   .toolbar-page-prefix,
@@ -367,54 +453,65 @@
   }
 
   .page-input {
-    width: 40px;
-    padding: 3px 4px;
-    font-size: 12.5px;
+    width: 36px;
+    padding: 3px 2px;
+    font-size: 12px;
   }
 
   .toolbar-group-actions {
-    width: 100%;
-    flex-wrap: wrap;
-    gap: 6px;
+    width: auto;
+    gap: 5px;
   }
 
   .toolbar-group-actions .toolbar-save-btn,
   .toolbar-group-actions .toolbar-note-btn {
-    flex: 1 1 0;
-    min-height: 32px;
-    padding: 5px 8px;
-    font-size: 12px;
-    white-space: nowrap;
-  }
-
-  .toolbar-active-tool-pill {
-    width: 100%;
+    width: 30px;
+    height: 30px;
+    min-height: 30px;
+    padding: 0;
     justify-content: center;
-    padding: 4px 8px;
-    font-size: 11.5px;
   }
 
   .br01-warning-banner {
-    padding: 8px 36px 8px 10px;
-    flex-wrap: wrap;
-    align-items: flex-start;
+    padding: 6px 10px;
+    flex-wrap: nowrap;
+    align-items: center;
     gap: 8px;
     font-size: 12px;
   }
 
+  .br01-warning-full,
+  .br01-ocr-label-full {
+    display: none;
+  }
+
+  .br01-warning-short,
+  .br01-ocr-label-short {
+    display: inline;
+  }
+
   .br01-warning-text {
-    flex: 1 1 200px;
+    flex: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .br01-warning-actions {
-    width: 100%;
-    justify-content: flex-start;
+    width: auto;
+    gap: 4px;
+  }
+
+  .br01-ocr-btn {
+    padding: 4px 8px;
+    font-size: 11.5px;
+    white-space: nowrap;
   }
 
   .br01-warning-close-btn {
-    position: absolute;
-    top: 6px;
-    right: 6px;
+    position: static;
+    width: 26px;
+    height: 26px;
   }
 
   .pdf-scroll-container {
@@ -423,7 +520,7 @@
   }
 
   .sidebar-mode-tabs {
-    padding: 8px 10px;
+    padding: 6px 10px 8px;
   }
 
   .sidebar-mode-tab {
@@ -437,8 +534,12 @@
   }
 
   .tools-sidebar-body {
-    padding: 12px;
-    gap: 12px;
+    padding: 10px 12px 24px;
+    gap: 10px;
+  }
+
+  .tools-section {
+    gap: 6px;
   }
 
   /* Auth & Inputs (prevent iOS Safari auto-zoom on focus) */

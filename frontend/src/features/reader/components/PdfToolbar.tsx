@@ -5,6 +5,7 @@ import {
   FolderPlus,
   Maximize2,
   Plus,
+  Undo2,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -33,6 +34,8 @@ interface PdfToolbarProps {
   onResetTool: () => void;
   onSaveToFolder?: () => void;
   onOpenPageNote: () => void;
+  canUndo?: boolean;
+  onUndo?: () => void;
 }
 
 export const PdfToolbar: React.FC<PdfToolbarProps> = ({
@@ -49,6 +52,8 @@ export const PdfToolbar: React.FC<PdfToolbarProps> = ({
   onResetTool,
   onSaveToFolder,
   onOpenPageNote,
+  canUndo,
+  onUndo,
 }) => (
   <div className="pdf-toolbar" role="toolbar" aria-label="Công cụ trang PDF">
     <div className="toolbar-group toolbar-group-zoom">
@@ -85,7 +90,7 @@ export const PdfToolbar: React.FC<PdfToolbarProps> = ({
         {onFitWidth && (
           <button
             type="button"
-            className="btn-icon toolbar-seg-btn"
+            className="btn-icon toolbar-seg-btn toolbar-fit-btn"
             onClick={onFitWidth}
             title="Vừa chiều rộng màn hình"
             aria-label="Vừa chiều rộng màn hình"
@@ -161,22 +166,36 @@ export const PdfToolbar: React.FC<PdfToolbarProps> = ({
           Đang dùng: <strong>{TOOL_LABELS[activeTool]}</strong> · Esc
         </button>
       )}
+      {onUndo && canUndo && (
+        <button
+          type="button"
+          className="btn-icon toolbar-mobile-undo-btn"
+          onClick={onUndo}
+          title="Hoàn tác nét vẽ gần nhất"
+          aria-label="Hoàn tác nét vẽ gần nhất"
+        >
+          <Undo2 size={15} />
+        </button>
+      )}
       {onSaveToFolder && (
         <button
           type="button"
           className="btn-primary-sm toolbar-save-btn"
           onClick={onSaveToFolder}
           title="Lưu các thẻ của tài liệu PDF này thành 1 bộ thẻ trong thư mục"
+          aria-label="Lưu vào thư mục"
         >
-          <FolderPlus size={14} /> Lưu vào thư mục
+          <FolderPlus size={14} /> <span className="toolbar-action-label">Lưu vào thư mục</span>
         </button>
       )}
       <button
         type="button"
         className="btn-secondary-sm toolbar-note-btn"
         onClick={onOpenPageNote}
+        title="Thêm Note cho trang hiện tại"
+        aria-label="Thêm Note trang"
       >
-        <Plus size={15} /> Thêm Note trang
+        <Plus size={15} /> <span className="toolbar-action-label">Thêm Note trang</span>
       </button>
     </div>
   </div>

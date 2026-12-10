@@ -28,6 +28,7 @@ export interface StudyCard {
   last_reviewed_at: string | null;
   next_review_at: string | null;
   is_due: boolean;
+  is_easy_today?: boolean | null;
 }
 
 export interface StudySummary {
@@ -60,6 +61,9 @@ export interface VocabFile {
   name: string;
   drive_file_id: string | null;
   last_synced_at: string | null;
+  srs_stage?: number;
+  next_review_date?: string | null;
+  last_completed_date?: string | null;
   created_at: string;
   updated_at: string;
   card_count: number;
@@ -266,4 +270,89 @@ export interface ExtractionApiResponse {
     page_number: number;
     source_type: ItemType;
   }>;
+}
+
+export type DashboardWeekStatus = 'checked_in' | 'today_pending' | 'missed' | 'rest' | 'future';
+export type DashboardDeckStatus = 'completed' | 'active' | 'locked';
+
+export interface DashboardWeekDay {
+  date: string;
+  label: string;
+  status: DashboardWeekStatus;
+}
+
+export interface DashboardDeck {
+  vocab_file_id: string;
+  folder_id: string;
+  folder_name: string;
+  name: string;
+  srs_stage: number;
+  stage_label: string;
+  is_first_time: boolean;
+  is_early_practice: boolean;
+  can_remove: boolean;
+  total_cards: number;
+  easy_today_count: number;
+  progress_pct: number;
+  status: DashboardDeckStatus;
+  next_review_date: string | null;
+}
+
+export interface DashboardForgottenWord {
+  card_id: string;
+  term: string;
+  definition: string;
+  forgot_count_today: number;
+  vocab_file_id: string;
+  deck_name: string;
+}
+
+export interface DashboardForecastDay {
+  date: string;
+  label: string;
+  deck_count: number;
+  card_count: number;
+  deck_names: string[];
+}
+
+export interface DashboardToday {
+  study_date: string;
+  current_streak: number;
+  best_streak: number;
+  checked_in_today: boolean;
+  checked_in_at: string | null;
+  had_overdue_srs: boolean;
+  week_days: DashboardWeekDay[];
+  decks: DashboardDeck[];
+  completed_decks_count: number;
+  total_decks_count: number;
+  total_cards_today: number;
+  synthesis_unlocked: boolean;
+  synthesis_completed: boolean;
+  forgotten_today: DashboardForgottenWord[];
+  forecast_7d: DashboardForecastDay[];
+}
+
+export interface DailySynthesisCard {
+  id: string;
+  term: string;
+  definition: string;
+  vocab_file_id: string;
+  deck_name: string;
+}
+
+export interface DailySynthesisPayload {
+  study_date: string;
+  total_cards: number;
+  cards: DailySynthesisCard[];
+  already_completed: boolean;
+}
+
+export interface DailySynthesisCompleteResult {
+  study_date: string;
+  checked_in_today: boolean;
+  checked_in_at: string;
+  current_streak: number;
+  best_streak: number;
+  synthesis_completed: boolean;
 }

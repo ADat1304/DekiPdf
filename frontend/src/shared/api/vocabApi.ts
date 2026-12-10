@@ -52,8 +52,11 @@ export async function deleteVocabFileApi(fileId: string): Promise<void> {
 export async function fetchVocabFileStudyDeck(
   fileId: string,
   filter: StudyFilter = 'all',
+  studyDate?: string | null,
 ): Promise<DocumentStudyDeck> {
-  const res = await authFetch(`/api/v1/vocab/files/${fileId}/study-cards?filter=${filter}`);
+  const qs = new URLSearchParams({ filter });
+  if (studyDate) qs.set('study_date', studyDate);
+  const res = await authFetch(`/api/v1/vocab/files/${fileId}/study-cards?${qs.toString()}`);
   if (!res.ok) throw new Error(await parseError(res, 'Lỗi tải danh sách thẻ của file'));
   return (await res.json()) as DocumentStudyDeck;
 }

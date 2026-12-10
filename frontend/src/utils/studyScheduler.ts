@@ -54,7 +54,11 @@ function pickNextActiveCardId(queue: LearnQueueItem[], avoidCardId?: string | nu
   return sorted[0]?.card.id ?? null;
 }
 
-export function initLearnSession(cards: StudyCard[], forceAll = false): LearnSessionInit {
+export function initLearnSession(
+  cards: StudyCard[],
+  forceAll = false,
+  dailyMode = false,
+): LearnSessionInit {
   if (cards.length === 0) {
     return { queue: [], activeCardId: null, easyIds: [] };
   }
@@ -63,8 +67,10 @@ export function initLearnSession(cards: StudyCard[], forceAll = false): LearnSes
   let easyIds: string[] = [];
 
   if (!forceAll) {
-    const alreadyMastered = cards.filter((c) => c.mastery_level === 'mastered');
-    const remaining = cards.filter((c) => c.mastery_level !== 'mastered');
+    const isAlreadyDone = (c: StudyCard) =>
+      dailyMode ? c.is_easy_today === true : c.mastery_level === 'mastered';
+    const alreadyMastered = cards.filter(isAlreadyDone);
+    const remaining = cards.filter((c) => !isAlreadyDone(c));
     if (alreadyMastered.length > 0 && remaining.length > 0) {
       activeCards = remaining;
       easyIds = alreadyMastered.map((c) => c.id);

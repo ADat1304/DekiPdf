@@ -7,6 +7,8 @@ import { LibraryPage } from '../features/library/LibraryPage';
 import { SettingsPage } from '../features/settings/SettingsPage';
 import { LoadingSpinner } from '../shared/components/ApiLoadingIndicator';
 
+const DashboardPage = lazy(() => import('../features/dashboard/DashboardPage'));
+const DailySynthesisPage = lazy(() => import('../features/dashboard/DailySynthesisPage'));
 const ReaderPage = lazy(() => import('../features/reader/ReaderPage'));
 const ReviewPage = lazy(() => import('../features/review/ReviewPage'));
 const StudyRoutes = lazy(() => import('../features/study/StudyRoutes'));
@@ -46,12 +48,14 @@ export const AppRouter: React.FC = () => {
     <Suspense fallback={<RouteFallback />}>
       <Routes>
         <Route element={<AppShell />}>
+          <Route path="/dashboard" element={<DashboardPage />} />
+          <Route path="/dashboard/synthesis" element={<DailySynthesisPage />} />
           <Route path="/library" element={<LibraryPage />} />
           <Route path="/reader/:docId" element={<ReaderPage />} />
           <Route path="/review/:docId" element={<ReviewPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/study/*" element={<StudyRoutes />} />
-          <Route path="*" element={<Navigate to="/library" replace />} />
+          <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Route>
       </Routes>
     </Suspense>

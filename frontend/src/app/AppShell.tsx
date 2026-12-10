@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   BookOpen,
   FileText,
+  Flame,
   GraduationCap,
   Home,
   LogOut,
@@ -19,7 +20,7 @@ import { useGoBack } from '../shared/hooks/useGoBack';
 import { isStudyLearnPath } from '../shared/utils/studyRoutes';
 import { SaveToFolderModal } from '../features/library/SaveToFolderModal';
 
-type AppTab = 'reader' | 'review' | 'study' | 'settings';
+type AppTab = 'dashboard' | 'reader' | 'review' | 'study' | 'settings';
 
 export const AppShell: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -38,23 +39,26 @@ export const AppShell: React.FC = () => {
     refreshRecentDocs,
   } = useDocuments();
 
-  const activeTab: AppTab = location.pathname.startsWith('/settings')
-    ? 'settings'
-    : location.pathname.startsWith('/study')
-      ? 'study'
-      : location.pathname.startsWith('/review')
-        ? 'review'
-        : 'reader';
+  const activeTab: AppTab = location.pathname.startsWith('/dashboard')
+    ? 'dashboard'
+    : location.pathname.startsWith('/settings')
+      ? 'settings'
+      : location.pathname.startsWith('/study')
+        ? 'study'
+        : location.pathname.startsWith('/review')
+          ? 'review'
+          : 'reader';
 
-  const isStudyLearnMode = isStudyLearnPath(location.pathname);
+  const isStudyLearnMode =
+    isStudyLearnPath(location.pathname) || location.pathname === '/dashboard/synthesis';
   const isReaderRoute = location.pathname.startsWith('/reader');
   const hasSelectedPdf = Boolean(activeDoc && !isManualDeckDoc(activeDoc));
   const totalSavedFlashcards = recentDocs.reduce((sum, d) => sum + d.draft_count, 0);
 
-  // Only show the sub-header Back bar on child routes of top-level sections (/library, /study)
+  // Only show the sub-header Back bar on child routes of top-level sections (/dashboard, /library, /study)
   const parentRoute = (() => {
     const p = location.pathname;
-    if (p === '/library' || p === '/study' || p === '/settings') return null;
+    if (p === '/dashboard' || p === '/library' || p === '/study' || p === '/settings') return null;
     if (p.startsWith('/study/')) return '/study';
     if (matchPath('/reader/:docId', p)) return '/library';
     const reviewMatch = matchPath('/review/:docId', p);
@@ -88,7 +92,7 @@ export const AppShell: React.FC = () => {
 
   const handleToggleSettings = () => {
     if (activeTab === 'settings') {
-      goBackOrFallback('/library');
+      goBackOrFallback('/dashboard');
     } else {
       navigate('/settings');
     }
@@ -99,7 +103,26 @@ export const AppShell: React.FC = () => {
   return (
     <div className={`app-shell ${isStudyLearnMode ? 'focus-mode' : ''}`}>
       {!isStudyLearnMode && (
-        <header className="top-navbar">
+        <header className={`top-navbar ${isReaderRoute ? 'is-reader-route' : ''}`}>
+          {isReaderRoute && (
+            <div className="mobile-reader-header-left">
+              <button
+                type="button"
+                className="btn-icon mobile-reader-back-btn"
+                onClick={() => void handleGoHome()}
+                aria-label="Quay về danh sách tài liệu"
+                title="Quay về danh sách tài liệu"
+              >
+                <ArrowLeft size={16} />
+              </button>
+              <span
+                className="mobile-reader-doc-title"
+                title={activeDoc?.file_name || activeDoc?.title || 'Đọc PDF'}
+              >
+                {activeDoc?.title || 'Đọc PDF'}
+              </span>
+            </div>
+          )}
           <div className="brand-block">
             <div className="brand-logo">DP</div>
             <div>
@@ -115,12 +138,29 @@ export const AppShell: React.FC = () => {
           <nav className="main-tabs" aria-label="Điều hướng chính">
             <SlidingPillTabs
               ariaLabel="Chuyển khu vực làm việc"
-              activeId={activeTab === 'study' ? 'study' : activeTab === 'settings' ? null : 'reader'}
+              activeId={
+                activeTab === 'dashboard'
+                  ? 'dashboard'
+                  : activeTab === 'study'
+                    ? 'study'
+                    : activeTab === 'settings'
+                      ? null
+                      : 'reader'
+              }
               onChange={(id) => {
-                if (id === 'study') navigate('/study');
+                if (id === 'dashboard') navigate('/dashboard');
+                else if (id === 'study') navigate('/study');
                 else handleGoReader();
               }}
               items={[
+                {
+                  id: 'dashboard',
+                  label: (
+                    <>
+                      <Flame size={15} /> Tổng quan
+                    </>
+                  ),
+                },
                 {
                   id: 'reader',
                   label: (
@@ -195,7 +235,7 @@ export const AppShell: React.FC = () => {
             </span>
             <button
               type="button"
-              className="btn-icon"
+              className="btn-icon header-logout-btn"
               aria-label="Đăng xuất"
               title="Đăng xuất"
               onClick={logout}
@@ -229,6 +269,14 @@ export const AppShell: React.FC = () => {
 
       {!isStudyLearnMode && (
         <nav className="mobile-bottom-nav" aria-label="Điều hướng chính">
+          <button
+            type="button"
+            className={`mobile-nav-btn ${activeTab === 'dashboard' ? 'active' : ''}`}
+            onClick={() => navigate('/dashboard')}
+          >
+            <Flame size={18} />
+            <span>Tổng quan</span>
+          </button>
           <button
             type="button"
             className={`mobile-nav-btn ${activeTab === 'reader' || activeTab === 'review' ? 'active' : ''}`}
