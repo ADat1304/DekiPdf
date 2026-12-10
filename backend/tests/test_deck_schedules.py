@@ -630,3 +630,102 @@ def test_study_overview_with_study_date_resets_daily_progress_at_midnight(db_ses
     assert files_tomorrow[vf_b.id]["easy_today_count"] == 0
 
 
+def test_review_fixes_guardrails_zero_card_cleanup_and_month_0000(db_session):
+    from app.services.dashboard_service import (
+        add_deck_to_daily_plan,
+        build_dashboard_today,
+        remove_deck_from_daily_plan,
+    )
+
+    today = datetime.now(timezone.utc).date()
+    tomorrow = today + timedelta(days=1)
+    yesterday = today - timedelta(days=1)
+
+    uid, vf, cards = _seed_user_and_deck(db_session, deck_name="Fix Deck", card_terms=["z1"])
+    c = _authed_client(db_session, uid)
+
+    # Finding #8: month="0000-01" must return 400 (not 500 ValueError)
+    assert c.get(f"/api/v1/dashboard/calendar?month=0000-01&today={today.isoformat()}").status_code == 400
+
+    # Finding #4: POST /dashboard/schedule with target_date == today rejects already-scheduled deck
+    r_fut = c.post(
+        "/api/v1/dashboard/schedule",
+        json={"vocab_file_id": vf.id, "target_date": tomorrow.isoformat(), "today": today.isoformat()},
+    )
+    assert r_fut.status_code == 200
+    r_dup_today = c.post(
+        "/api/v1/dashboard/schedule",
+        json={"vocab_file_id": vf.id, "target_date": today.isoformat(), "today": today.isoformat()},
+    )
+    assert r_dup_today.status_code == 400
+
+    # Finding #5: Emptying all cards from a future-scheduled deck clears its zombie scheduled row
+    db_session.query(VocabFileCard).filter(VocabFileCard.vocab_file_id == vf.id).delete()
+    db_session.commit()
+    day_fut = c.get(f"/api/v1/dashboard/day?date={tomorrow.isoformat()}&today={today.isoformat()}").json()
+    assert all(item["vocab_file_id"] != vf.id for item in day_fut["items"])
+    db_session.expire_all()
+    assert (
+        db_session.query(DeckStudySchedule)
+        .filter(DeckStudySchedule.vocab_file_id == vf.id, DeckStudySchedule.status == "scheduled")
+        .count()
+        == 0
+    )
+
+    # Finding #6: Rolled-over stage 0 deck removed on today -> roadmap reports active=None, current_stage_label="Chưa lên lịch"
+    _, vf2, _ = _seed_user_and_deck(db_session, user_id=uid, deck_name="Removed Stage0", card_terms=["q1"])
+    add_deck_to_daily_plan(db_session, uid, yesterday, vf2.id)
+    build_dashboard_today(db_session, uid, today)  # rolls yesterday -> today
+    remove_deck_from_daily_plan(db_session, uid, today, vf2.id)
+
+    rm = c.get(f"/api/v1/study/vocab-files/{vf2.id}/roadmap?today={today.isoformat()}").json()
+    assert rm["active"] is None
+    assert rm["rescheduled_count"] == 1
+    assert rm["current_stage_label"] == "Chưa lên lịch"
+
+
+def test_sync_user_deck_schedules_handles_concurrent_integrity_error(db_session, monkeypatch):
+    from sqlalchemy.exc import IntegrityError
+    from app.services import dashboard_service
+
+    today = datetime.now(timezone.utc).date()
+    yesterday = today - timedelta(days=1)
+    uid, vf, _ = _seed_user_and_deck(db_session, deck_name="Race Deck", card_terms=["r1"])
+    vf.srs_stage = 1
+    vf.next_review_date = yesterday
+    db_session.add(
+        DeckStudySchedule(
+            user_id=uid,
+            vocab_file_id=vf.id,
+            stage_index=1,
+            scheduled_date=yesterday,
+            original_date=yesterday,
+            status="scheduled",
+            total_cards_count=1,
+        )
+    )
+    db_session.commit()
+
+    orig_create = dashboard_service._create_schedule_row_idempotent
+    called = {"once": False}
+
+    def flaky_create(*args, **kwargs):
+        if not called["once"]:
+            called["once"] = True
+            raise IntegrityError("INSERT", {}, Exception("Duplicate entry"))
+        return orig_create(*args, **kwargs)
+
+    monkeypatch.setattr(dashboard_service, "_create_schedule_row_idempotent", flaky_create)
+
+    # Must recover via full rollback + re-sync without raising IntegrityError (HTTP 500)
+    missed = dashboard_service.sync_user_deck_schedules(db_session, uid, today, commit=True)
+    assert isinstance(missed, bool)
+    active = (
+        db_session.query(DeckStudySchedule)
+        .filter(DeckStudySchedule.vocab_file_id == vf.id, DeckStudySchedule.status == "scheduled")
+        .first()
+    )
+    assert active is not None and active.scheduled_date == today
+
+
+
