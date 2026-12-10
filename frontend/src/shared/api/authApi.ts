@@ -102,6 +102,8 @@ export interface GdriveImportPdfsResponse {
   imported_count: number;
   restored_count: number;
   skipped_count: number;
+  imported_vocab_files?: number;
+  imported_vocab_cards?: number;
   warnings: string[];
 }
 

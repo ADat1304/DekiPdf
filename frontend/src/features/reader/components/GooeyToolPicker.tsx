@@ -61,6 +61,7 @@ const TOOL_NAMES: Record<ActiveDrawTool, string> = {
   eraser: 'Eraser',
   rectangle: 'Rectangle',
   typewriter: 'Typewriter',
+  note: 'Ghim Note',
 };
 
 function hasColorOptions(tool: ActiveDrawTool): boolean {
@@ -68,7 +69,7 @@ function hasColorOptions(tool: ActiveDrawTool): boolean {
 }
 
 function hasStyleRing(tool: ActiveDrawTool): boolean {
-  return tool !== 'select';
+  return tool !== 'select' && tool !== 'note';
 }
 
 interface GooeyToolPickerProps {

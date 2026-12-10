@@ -1,6 +1,6 @@
 export type ItemType = 'highlight' | 'note';
 export type InkTool = 'pencil' | 'highlighter' | 'rectangle' | 'typewriter';
-export type ActiveDrawTool = 'select' | InkTool | 'eraser';
+export type ActiveDrawTool = 'select' | InkTool | 'eraser' | 'note';
 export type SourceType = 'highlight' | 'note' | 'manual';
 export type BatchStatus = 'pending' | 'completed' | 'partial' | 'failed';
 export type ReviewStatus = 'draft' | 'edited' | 'superseded';

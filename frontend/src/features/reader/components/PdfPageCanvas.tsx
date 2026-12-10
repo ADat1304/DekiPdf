@@ -31,6 +31,11 @@ interface PdfPageCanvasProps {
     anchorRect: DOMRect;
   }) => void;
   onSelectAnnotation: (id: string) => void;
+  onPlaceNoteAt?: (payload: {
+    pageNumber: number;
+    point: InkPoint;
+    anchorRect: DOMRect;
+  }) => void;
   onCreateInkStroke: (payload: {
     page_number: number;
     tool: InkTool;
@@ -93,6 +98,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
   highlightedAnnotationId,
   onTextSelected,
   onSelectAnnotation,
+  onPlaceNoteAt,
   onCreateInkStroke,
   onUpdateInkStroke,
   onDeleteInkStroke,
@@ -271,6 +277,20 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
 
     const pt = getNormalizedPoint(e);
     if (!pt) return;
+
+    if (activeTool === 'note') {
+      e.stopPropagation();
+      if (onPlaceNoteAt) {
+        const clampedX = Math.max(0.02, Math.min(0.96, pt.x));
+        const clampedY = Math.max(0.02, Math.min(0.96, pt.y));
+        onPlaceNoteAt({
+          pageNumber,
+          point: { x: +clampedX.toFixed(4), y: +clampedY.toFixed(4) },
+          anchorRect: new DOMRect(e.clientX, e.clientY, 1, 1),
+        });
+      }
+      return;
+    }
 
     if (activeTool === 'typewriter') {
       e.stopPropagation();

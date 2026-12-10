@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  CloudUpload,
   Download,
   Eraser,
   Highlighter,
@@ -7,6 +8,7 @@ import {
   Pencil,
   Redo2,
   Square,
+  StickyNote,
   Trash2,
   Type,
   Undo2,
@@ -54,9 +56,11 @@ interface DrawingToolsSidebarProps {
   currentPageNumber: number;
   currentPageStrokeCount: number;
   totalStrokeCount: number;
+  totalHighlightCount?: number;
   canUndo: boolean;
   canRedo: boolean;
   isExportingPdf: boolean;
+  isSavingDrivePdf?: boolean;
   onSelectTool: (tool: ActiveDrawTool) => void;
   onChangeDrawColor: (color: string) => void;
   onChangeStrokeWidth: (width: number) => void;
@@ -65,6 +69,7 @@ interface DrawingToolsSidebarProps {
   onRedo: () => void;
   onClearPageInk: (pageNumber: number) => void;
   onDownloadAnnotatedPdf: () => void;
+  onSaveAnnotatedPdfToDrive?: () => void;
 }
 
 export const DrawingToolsSidebar: React.FC<DrawingToolsSidebarProps> = ({
@@ -76,9 +81,11 @@ export const DrawingToolsSidebar: React.FC<DrawingToolsSidebarProps> = ({
   currentPageNumber,
   currentPageStrokeCount,
   totalStrokeCount,
+  totalHighlightCount = 0,
   canUndo,
   canRedo,
   isExportingPdf,
+  isSavingDrivePdf = false,
   onSelectTool,
   onChangeDrawColor,
   onChangeStrokeWidth,
@@ -87,12 +94,13 @@ export const DrawingToolsSidebar: React.FC<DrawingToolsSidebarProps> = ({
   onRedo,
   onClearPageInk,
   onDownloadAnnotatedPdf,
+  onSaveAnnotatedPdfToDrive,
 }) => {
   const [isColorPickerOpen, setIsColorPickerOpen] = useState(false);
   const isPresetColor = DRAW_COLORS.some((c) => c.hex === drawColor.toLowerCase());
   const showColorOptions =
     activeTool === 'pencil' || activeTool === 'highlighter' || activeTool === 'typewriter';
-  const showSizeOptions = activeTool !== 'select';
+  const showSizeOptions = activeTool !== 'select' && activeTool !== 'note';
 
   return (
     <div className="tools-sidebar-body" role="tabpanel" aria-label="Công cụ vẽ và ghi chú PDF">
@@ -179,7 +187,23 @@ export const DrawingToolsSidebar: React.FC<DrawingToolsSidebarProps> = ({
                 <kbd className="tool-kbd">{formatShortcutLabel(shortcuts.toolTypewriter)}</kbd>
               )}
             </button>
+            <button
+              type="button"
+              className={`tool-choice-btn ${activeTool === 'note' ? 'active' : ''}`}
+              onClick={() => onSelectTool('note')}
+            >
+              <StickyNote size={15} />
+              <span>Ghim Note</span>
+              {shortcuts?.addPageNote && (
+                <kbd className="tool-kbd">{formatShortcutLabel(shortcuts.addPageNote)}</kbd>
+              )}
+            </button>
           </div>
+          {activeTool === 'note' && (
+            <p className="tools-hint">
+              Nhấn vào bất kỳ vị trí nào trên trang PDF để ghim Note mà không cần bôi đen chữ.
+            </p>
+          )}
           {activeTool === 'typewriter' && (
             <p className="tools-hint">
               Nhấn vào vị trí bất kỳ trên trang PDF để gõ chữ, hoặc nhấn vào chữ đã viết để sửa.
@@ -334,15 +358,28 @@ export const DrawingToolsSidebar: React.FC<DrawingToolsSidebarProps> = ({
           <button
             type="button"
             className="btn-primary-full"
-            disabled={isExportingPdf}
+            disabled={isExportingPdf || isSavingDrivePdf}
             onClick={onDownloadAnnotatedPdf}
           >
             <Download size={15} />
-            {isExportingPdf ? 'Đang nhúng vào PDF...' : `Tải PDF đã vẽ (${totalStrokeCount})`}
+            {isExportingPdf
+              ? 'Đang nhúng vào PDF...'
+              : `Tải PDF kèm Highlight & Nét vẽ (${totalHighlightCount + totalStrokeCount})`}
           </button>
+          {onSaveAnnotatedPdfToDrive && (
+            <button
+              type="button"
+              className="btn-secondary-full"
+              disabled={isExportingPdf || isSavingDrivePdf}
+              onClick={onSaveAnnotatedPdfToDrive}
+            >
+              <CloudUpload size={15} />
+              {isSavingDrivePdf ? 'Đang lưu lên Google Drive...' : 'Lưu bản có Highlight lên Drive'}
+            </button>
+          )}
           <p className="tools-hint">
-            Nhúng trực tiếp toàn bộ nét vẽ, khung chữ nhật và chữ Typewriter vào file PDF để mở trên
-            iPad, Chrome hoặc Adobe.
+            Nhúng toàn bộ Highlight bôi đen, nét vẽ, khung chữ nhật và chữ Typewriter vào bản sao{' '}
+            <code>-annotated.pdf</code> (giữ nguyên file gốc sạch trong DekiPdf).
           </p>
         </div>
       </div>
