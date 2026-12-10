@@ -2,9 +2,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import {
   AlertTriangle,
-  Calendar,
   Check,
   CheckCircle2,
+  CornerUpRight,
   Layers,
   Lock,
   Play,
@@ -13,15 +13,21 @@ import {
   Trash2,
   Volume2,
 } from 'lucide-react';
-import type { DashboardToday } from '../../types/erd';
+import type { DashboardCalendar, DashboardDayDetail, DashboardToday } from '../../types/erd';
 import {
   addDeckToDailyPlan,
+  deleteDeckSchedule,
+  fetchDashboardCalendar,
+  fetchDashboardDay,
   fetchDashboardToday,
   getLocalDateIso,
   removeDeckFromDailyPlan,
+  scheduleDeckForDate,
 } from '../../shared/api';
 import { useToast } from '../../app/providers/ToastProvider';
 import { AddDailyDeckModal } from './AddDailyDeckModal';
+import { DashboardCalendarCard } from './DashboardCalendarCard';
+import { DashboardDayDetail as DashboardDayDetailPanel } from './DashboardDayDetail';
 import { getStreakTier, StreakFlame } from './StreakFlame';
 
 function formatShortDate(iso: string): string {
@@ -35,11 +41,51 @@ export const DashboardPage: React.FC = () => {
   const { pushToast } = useToast();
 
   const [todayDate, setTodayDate] = useState<string>(() => getLocalDateIso());
+  const [selectedDate, setSelectedDate] = useState<string>(() => getLocalDateIso());
+  const [calendarMonth, setCalendarMonth] = useState<string>(() => getLocalDateIso().slice(0, 7));
   const [data, setData] = useState<DashboardToday | null>(null);
+  const [calendar, setCalendar] = useState<DashboardCalendar | null>(null);
+  const [dayDetail, setDayDetail] = useState<DashboardDayDetail | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isCalendarLoading, setIsCalendarLoading] = useState(false);
+  const [isDayLoading, setIsDayLoading] = useState(false);
   const [isMutating, setIsMutating] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [showAllForgotten, setShowAllForgotten] = useState(false);
+
+  const loadCalendar = useCallback(
+    async (month: string, refToday: string) => {
+      setIsCalendarLoading(true);
+      try {
+        const res = await fetchDashboardCalendar(month, refToday);
+        setCalendar(res);
+      } catch (err) {
+        pushToast('error', err instanceof Error ? err.message : 'Không tải được lịch học theo tháng');
+      } finally {
+        setIsCalendarLoading(false);
+      }
+    },
+    [pushToast],
+  );
+
+  const loadDayDetail = useCallback(
+    async (targetDate: string, refToday: string) => {
+      if (targetDate === refToday) {
+        setDayDetail(null);
+        return;
+      }
+      setIsDayLoading(true);
+      try {
+        const res = await fetchDashboardDay(targetDate, refToday);
+        setDayDetail(res);
+      } catch (err) {
+        pushToast('error', err instanceof Error ? err.message : 'Không tải được chi tiết ngày đã chọn');
+      } finally {
+        setIsDayLoading(false);
+      }
+    },
+    [pushToast],
+  );
 
   const loadDashboard = useCallback(
     async (targetDate?: string) => {
@@ -65,12 +111,22 @@ export const DashboardPage: React.FC = () => {
     void loadDashboard();
   }, [loadDashboard]);
 
+  useEffect(() => {
+    void loadCalendar(calendarMonth, todayDate);
+  }, [calendarMonth, loadCalendar, todayDate]);
+
+  useEffect(() => {
+    void loadDayDetail(selectedDate, todayDate);
+  }, [loadDayDetail, selectedDate, todayDate]);
+
   // Refresh cleanly if the user leaves the tab open across 00:00 local midnight
   useEffect(() => {
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         const currentLocal = getLocalDateIso();
         if (currentLocal !== todayDate) {
+          setSelectedDate(currentLocal);
+          setCalendarMonth(currentLocal.slice(0, 7));
           void loadDashboard(currentLocal);
         }
       }
@@ -79,13 +135,33 @@ export const DashboardPage: React.FC = () => {
     return () => document.removeEventListener('visibilitychange', onVisibilityChange);
   }, [loadDashboard, todayDate]);
 
+  const handleSelectDate = useCallback((isoDate: string) => {
+    setSelectedDate(isoDate);
+    const nextMonth = isoDate.slice(0, 7);
+    setCalendarMonth((prev) => (prev === nextMonth ? prev : nextMonth));
+  }, []);
+
+  const handleJumpToday = useCallback(() => {
+    setSelectedDate(todayDate);
+    setCalendarMonth(todayDate.slice(0, 7));
+  }, [todayDate]);
+
   const handleAddDeck = async (vocabFileId: string) => {
     setIsMutating(true);
     try {
-      const updated = await addDeckToDailyPlan(vocabFileId, todayDate);
-      setData(updated);
-      setIsAddModalOpen(false);
-      pushToast('success', 'Đã thêm bài học vào lộ trình hôm nay.');
+      if (selectedDate > todayDate) {
+        const updatedDay = await scheduleDeckForDate(vocabFileId, selectedDate, todayDate);
+        setDayDetail(updatedDay);
+        setIsAddModalOpen(false);
+        pushToast('success', `Đã lên lịch bài mới vào ngày ${formatShortDate(selectedDate)}.`);
+        void loadCalendar(calendarMonth, todayDate);
+      } else {
+        const updated = await addDeckToDailyPlan(vocabFileId, todayDate);
+        setData(updated);
+        setIsAddModalOpen(false);
+        pushToast('success', 'Đã thêm bài học vào lộ trình hôm nay.');
+        void loadCalendar(calendarMonth, todayDate);
+      }
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Không thể thêm bài học');
     } finally {
@@ -99,8 +175,23 @@ export const DashboardPage: React.FC = () => {
       const updated = await removeDeckFromDailyPlan(vocabFileId, todayDate);
       setData(updated);
       pushToast('info', `Đã gỡ "${deckName}" khỏi lộ trình hôm nay.`);
+      void loadCalendar(calendarMonth, todayDate);
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Không thể gỡ bài học');
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleDeleteScheduledDeck = async (scheduleId: string, deckName: string) => {
+    setIsMutating(true);
+    try {
+      const updatedDay = await deleteDeckSchedule(scheduleId, todayDate);
+      setDayDetail(updatedDay);
+      pushToast('info', `Đã hủy lịch bài "${deckName}".`);
+      void loadCalendar(calendarMonth, todayDate);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Không thể hủy lịch bài học');
     } finally {
       setIsMutating(false);
     }
@@ -149,11 +240,11 @@ export const DashboardPage: React.FC = () => {
     ? data.forgotten_today
     : data.forgotten_today.slice(0, 8);
 
-  const maxForecastCards = Math.max(
-    1,
-    ...data.forecast_7d.map((day) => day.card_count),
-  );
   const streakTier = getStreakTier(data.current_streak);
+  const isViewingToday = selectedDate === todayDate;
+  const modalExistingIds = isViewingToday
+    ? data.decks.map((d) => d.vocab_file_id)
+    : (dayDetail?.items ?? []).map((item) => item.vocab_file_id);
 
   return (
     <div className="dash-page">
@@ -197,27 +288,33 @@ export const DashboardPage: React.FC = () => {
           </div>
 
           <div className="dash-week-strip" role="list" aria-label="Tiến độ check-in trong tuần">
-            {data.week_days.map((day) => (
-              <div
-                key={day.date}
-                role="listitem"
-                className={`dash-week-cell is-${day.status}`}
-                title={`${day.label} (${formatShortDate(day.date)})`}
-              >
-                <span className="dash-week-label">{day.label}</span>
-                <span className="dash-week-marker" aria-hidden="true">
-                  {day.status === 'checked_in' ? (
-                    <Check size={13} strokeWidth={2.6} />
-                  ) : day.status === 'missed' ? (
-                    '!'
-                  ) : day.status === 'today_pending' ? (
-                    '•'
-                  ) : (
-                    ''
-                  )}
-                </span>
-              </div>
-            ))}
+            {data.week_days.map((day) => {
+              const isSelected = day.date === selectedDate;
+              return (
+                <button
+                  key={day.date}
+                  type="button"
+                  role="listitem"
+                  aria-pressed={isSelected}
+                  className={`dash-week-cell is-${day.status} ${isSelected ? 'is-selected' : ''}`}
+                  title={`Xem chi tiết ${day.label} (${formatShortDate(day.date)})`}
+                  onClick={() => handleSelectDate(day.date)}
+                >
+                  <span className="dash-week-label">{day.label}</span>
+                  <span className="dash-week-marker" aria-hidden="true">
+                    {day.status === 'checked_in' ? (
+                      <Check size={13} strokeWidth={2.6} />
+                    ) : day.status === 'missed' ? (
+                      '!'
+                    ) : day.status === 'today_pending' ? (
+                      '•'
+                    ) : (
+                      ''
+                    )}
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
           {data.had_overdue_srs && !data.checked_in_today && (
@@ -246,7 +343,21 @@ export const DashboardPage: React.FC = () => {
           )}
         </section>
 
-        {/* Daily Sequential Roadmap */}
+        {/* Primary Roadmap: Today interactive OR Selected Past/Future Day Detail */}
+        {!isViewingToday ? (
+          <DashboardDayDetailPanel
+            detail={dayDetail}
+            selectedDate={selectedDate}
+            isLoading={isDayLoading}
+            isMutating={isMutating}
+            onBackToToday={handleJumpToday}
+            onOpenScheduleModal={() => setIsAddModalOpen(true)}
+            onDeleteSchedule={handleDeleteScheduledDeck}
+            onOpenDeckRoadmap={(vocabFileId) =>
+              navigate(`/study/file/${vocabFileId}?tab=roadmap`)
+            }
+          />
+        ) : (
         <section className="dash-section-card" aria-labelledby="dash-roadmap-heading">
           <div className="dash-section-header">
             <h1 id="dash-roadmap-heading" className="dash-section-title">
@@ -302,8 +413,24 @@ export const DashboardPage: React.FC = () => {
 
                   <div className="dash-deck-body">
                     <div className="dash-deck-title-row">
-                      <span className="dash-deck-name">{deck.name}</span>
+                      <button
+                        type="button"
+                        className="dash-deck-name-link"
+                        onClick={() => navigate(`/study/file/${deck.vocab_file_id}?tab=roadmap`)}
+                        title="Xem lộ trình & lịch sử học của bộ thẻ này"
+                      >
+                        {deck.name}
+                      </button>
                       <span className="dash-stage-pill">{deck.stage_label}</span>
+                      {deck.shifted_from_date && (
+                        <span
+                          className="dash-shifted-pill"
+                          title={`Tự động dời từ ngày ${formatShortDate(deck.shifted_from_date)}`}
+                        >
+                          <CornerUpRight size={11} aria-hidden="true" /> Dời từ{' '}
+                          {formatShortDate(deck.shifted_from_date)}
+                        </span>
+                      )}
                       <span className="dash-folder-tag">{deck.folder_name}</span>
                     </div>
 
@@ -432,8 +559,9 @@ export const DashboardPage: React.FC = () => {
             </ol>
           )}
         </section>
+        )}
 
-        {/* Bottom 2-column Grid: Ephemeral Forgotten Words Today + 7-Day Forecast */}
+        {/* Bottom 2-column Grid: Ephemeral Forgotten Words Today + Interactive Month Calendar */}
         <div className="dash-secondary-grid">
           <section className="dash-section-card" aria-labelledby="dash-forgotten-heading">
             <div className="dash-section-header">
@@ -491,51 +619,25 @@ export const DashboardPage: React.FC = () => {
             )}
           </section>
 
-          <section className="dash-section-card" aria-labelledby="dash-forecast-heading">
-            <div className="dash-section-header">
-              <h2 id="dash-forecast-heading" className="dash-section-title">
-                Lịch ôn 7 ngày tới
-              </h2>
-              <Calendar size={16} className="dash-header-icon" aria-hidden="true" />
-            </div>
-
-            <div className="dash-forecast-bars" role="list">
-              {data.forecast_7d.map((day) => {
-                const barRatio = day.card_count > 0 ? Math.max(0.16, day.card_count / maxForecastCards) : 0;
-                const tooltip =
-                  day.deck_count > 0
-                    ? `${day.label} (${formatShortDate(day.date)}): ${day.deck_names.join(', ')} (${day.card_count} thẻ)`
-                    : `${day.label} (${formatShortDate(day.date)}): Nghỉ ôn`;
-                return (
-                  <div
-                    key={day.date}
-                    role="listitem"
-                    className={`dash-forecast-col ${day.deck_count > 0 ? 'has-load' : ''}`}
-                    title={tooltip}
-                  >
-                    <span className="dash-forecast-count">
-                      {day.deck_count > 0 ? `${day.deck_count} bài` : '—'}
-                    </span>
-                    <div className="dash-forecast-bar-well" aria-hidden="true">
-                      <div
-                        className="dash-forecast-bar-fill"
-                        style={{ transform: `scaleY(${barRatio})` }}
-                      />
-                    </div>
-                    <span className="dash-forecast-day">{day.label}</span>
-                    <span className="dash-forecast-date">{formatShortDate(day.date)}</span>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
+          <DashboardCalendarCard
+            calendar={calendar}
+            month={calendarMonth}
+            todayDate={todayDate}
+            selectedDate={selectedDate}
+            isLoading={isCalendarLoading}
+            onSelectDate={handleSelectDate}
+            onChangeMonth={setCalendarMonth}
+            onJumpToday={handleJumpToday}
+          />
         </div>
       </div>
 
       <AddDailyDeckModal
         open={isAddModalOpen}
         todayDate={todayDate}
-        existingDeckIds={data.decks.map((d) => d.vocab_file_id)}
+        targetDate={selectedDate}
+        onlyUnstarted={!isViewingToday && selectedDate > todayDate}
+        existingDeckIds={modalExistingIds}
         isSubmitting={isMutating}
         onClose={() => setIsAddModalOpen(false)}
         onAddDeck={handleAddDeck}

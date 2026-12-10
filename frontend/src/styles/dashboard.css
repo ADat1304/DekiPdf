@@ -1129,3 +1129,287 @@
     font-size: 16px;
   }
 }
+
+/* =========================================================
+   Multi-Day Calendar, Day Detail & Shifted Pills
+   ========================================================= */
+
+button.dash-week-cell {
+  cursor: pointer;
+  font: inherit;
+  transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+button.dash-week-cell:hover {
+  border-color: var(--primary);
+  transform: translateY(-1px);
+}
+
+button.dash-week-cell.is-selected {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-soft);
+}
+
+.dash-deck-name-link {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text-main);
+  cursor: pointer;
+  text-align: left;
+}
+
+.dash-deck-name-link:hover {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.dash-shifted-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+}
+
+[data-theme='dark'] .dash-shifted-pill {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(251, 191, 36, 0.3);
+}
+
+.dash-stage-pill.is-projected {
+  border-style: dashed;
+  opacity: 0.85;
+}
+
+.dash-day-detail-header {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.dash-day-title-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.dash-back-today-btn {
+  padding-inline: 10px;
+}
+
+.dash-day-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.dash-day-sub.is-completed {
+  color: var(--emerald);
+  font-weight: 600;
+}
+
+.dash-day-sub.is-rescheduled {
+  color: #b45309;
+  font-weight: 600;
+}
+
+[data-theme='dark'] .dash-day-sub.is-rescheduled {
+  color: #fbbf24;
+}
+
+.dash-day-sub.is-projected {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.dash-deck-row.is-day-completed .dash-step-num {
+  background: var(--emerald);
+  border-color: var(--emerald);
+  color: #ffffff;
+}
+
+.dash-deck-row.is-day-rescheduled {
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.dash-deck-row.is-day-rescheduled .dash-step-num {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #d97706;
+}
+
+.dash-deck-row.is-day-projected {
+  border-style: dashed;
+}
+
+/* Monthly Calendar Card */
+.dash-cal-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.dash-cal-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dash-cal-today-btn {
+  font-size: 11.5px;
+  padding: 4px 8px;
+  margin-right: 4px;
+}
+
+.dash-cal-nav-btn {
+  width: 28px;
+  height: 28px;
+}
+
+.dash-cal-month-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-main);
+  min-width: 102px;
+  text-align: center;
+}
+
+.dash-cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  margin-bottom: 6px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-light);
+}
+
+.dash-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  transition: opacity 0.15s ease;
+}
+
+.dash-cal-grid.is-loading {
+  opacity: 0.55;
+}
+
+.dash-cal-blank {
+  height: 40px;
+}
+
+.dash-cal-cell {
+  height: 40px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: var(--bg-subtle);
+  color: var(--text-main);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease, transform 0.12s ease;
+}
+
+.dash-cal-cell:hover {
+  border-color: var(--primary);
+  transform: translateY(-1px);
+}
+
+.dash-cal-cell.is-today {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.dash-cal-cell.is-selected {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-soft);
+  font-weight: 700;
+}
+
+.dash-cal-cell.is-rest {
+  background: transparent;
+  border-color: var(--border);
+  opacity: 0.78;
+}
+
+.dash-cal-cell.is-rest.is-selected,
+.dash-cal-cell.is-rest.is-today {
+  opacity: 1;
+}
+
+.dash-cal-day-num {
+  line-height: 1;
+}
+
+.dash-cal-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 6px;
+}
+
+.dash-cal-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.dash-cal-dot.is-checked_in,
+.dash-cal-dot.is-completed {
+  background: var(--emerald);
+}
+
+.dash-cal-dot.is-missed {
+  background: #f59e0b;
+}
+
+.dash-cal-dot.is-scheduled,
+.dash-cal-dot.is-today_pending {
+  background: var(--primary);
+}
+
+.dash-cal-dot.is-projected {
+  background: transparent;
+  border: 1.5px solid var(--primary);
+  opacity: 0.75;
+}
+
+.dash-cal-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.dash-cal-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}

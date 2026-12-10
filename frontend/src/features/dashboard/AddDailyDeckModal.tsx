@@ -6,6 +6,8 @@ import { listVocabFoldersApi } from '../../shared/api';
 interface AddDailyDeckModalProps {
   open: boolean;
   todayDate: string;
+  targetDate?: string;
+  onlyUnstarted?: boolean;
   existingDeckIds: string[];
   isSubmitting: boolean;
   onClose: () => void;
@@ -22,11 +24,15 @@ function formatShortDate(iso: string | null | undefined): string {
 export const AddDailyDeckModal: React.FC<AddDailyDeckModalProps> = ({
   open,
   todayDate,
+  targetDate,
+  onlyUnstarted = false,
   existingDeckIds,
   isSubmitting,
   onClose,
   onAddDeck,
 }) => {
+  const effectiveDate = targetDate || todayDate;
+  const isFutureTarget = effectiveDate > todayDate;
   const [folders, setFolders] = useState<VocabFolder[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,6 +77,13 @@ export const AddDailyDeckModal: React.FC<AddDailyDeckModalProps> = ({
         const files = folder.files.filter((f) => {
           if (existingSet.has(f.id)) return false;
           if (f.card_count <= 0) return false;
+          if (onlyUnstarted) {
+            const alreadyScheduled =
+              Boolean(f.next_review_date) ||
+              (f.srs_stage ?? 0) > 0 ||
+              Boolean(f.last_completed_date);
+            if (alreadyScheduled) return false;
+          }
           if (!q) return true;
           return (
             f.name.toLowerCase().includes(q) || folder.name.toLowerCase().includes(q)
@@ -79,7 +92,7 @@ export const AddDailyDeckModal: React.FC<AddDailyDeckModalProps> = ({
         return { folder, files };
       })
       .filter((g) => g.files.length > 0);
-  }, [existingSet, folders, query]);
+  }, [existingSet, folders, onlyUnstarted, query]);
 
   if (!open) return null;
 
@@ -98,7 +111,11 @@ export const AddDailyDeckModal: React.FC<AddDailyDeckModalProps> = ({
         aria-labelledby="add-daily-deck-title"
       >
         <div className="dash-modal-header">
-          <h2 id="add-daily-deck-title">Thêm bài học vào hôm nay</h2>
+          <h2 id="add-daily-deck-title">
+            {isFutureTarget
+              ? `Lên lịch bài mới cho ngày ${formatShortDate(effectiveDate)}`
+              : 'Thêm bài học vào hôm nay'}
+          </h2>
           <button
             type="button"
             className="btn-icon dash-modal-close"
@@ -129,7 +146,9 @@ export const AddDailyDeckModal: React.FC<AddDailyDeckModalProps> = ({
             <div className="dash-empty-inline">
               {query.trim()
                 ? 'Không tìm thấy bộ thẻ phù hợp.'
-                : 'Tất cả bộ thẻ có từ vựng đều đã nằm trong lộ trình hôm nay (hoặc chưa có bộ thẻ nào).'}
+                : onlyUnstarted
+                  ? 'Không còn bộ thẻ mới nào chưa nằm trong lộ trình để lên lịch trước.'
+                  : 'Tất cả bộ thẻ có từ vựng đều đã nằm trong lộ trình hôm nay (hoặc chưa có bộ thẻ nào).'}
             </div>
           ) : (
             filteredGroups.map(({ folder, files }) => (
