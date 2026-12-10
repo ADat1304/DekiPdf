@@ -3,6 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router';
 import {
   ArrowLeft,
   BookOpen,
+  Calendar,
   ChevronDown,
   Cloud,
   CloudUpload,
@@ -34,10 +35,11 @@ import { useStudyContext } from '../studyContext';
 import { usePronunciation } from '../hooks/usePronunciation';
 import { useStudyDeck, type ActiveDeckTarget } from '../hooks/useStudyDeck';
 import { AddCardsPanel } from '../components/AddCardsPanel';
+import { DeckRoadmapPanel } from '../components/DeckRoadmapPanel';
 import { FlashcardStage, MASTERY_LABELS } from '../components/FlashcardStage';
 import { SlidingPillTabs } from '../../../shared/components/SlidingPillTabs';
 
-type ViewMode = 'flip' | 'list';
+type ViewMode = 'flip' | 'list' | 'roadmap';
 
 interface DeckPageProps {
   kind: 'all' | 'vocab_file' | 'doc';
@@ -60,8 +62,18 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
   const { pushToast } = useToast();
   const { folders, pdfDocsForImport, refreshFolders } = useStudyContext();
 
-  const [viewMode, setViewMode] = useState<ViewMode>('flip');
+  const [viewMode, setViewMode] = useState<ViewMode>(() =>
+    kind === 'vocab_file' && searchParams.get('tab') === 'roadmap' ? 'roadmap' : 'flip',
+  );
   const [filter, setFilter] = useState<StudyFilter>('all');
+
+  useEffect(() => {
+    if (kind === 'vocab_file' && searchParams.get('tab') === 'roadmap') {
+      setViewMode('roadmap');
+    } else if (kind !== 'vocab_file' && viewMode === 'roadmap') {
+      setViewMode('flip');
+    }
+  }, [kind, searchParams, viewMode]);
   const [showAddForm, setShowAddForm] = useState(false);
   const [importDocChoice, setImportDocChoice] = useState('');
   const [isSyncingDrive, setIsSyncingDrive] = useState(false);
@@ -155,7 +167,10 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
     study.currentCard?.term ?? null,
   );
 
-  const activeVocabFileInfo = useMemo<{ folder: VocabFolder; file: VocabFile } | null>(() => {
+  const activeVocabFileInfo = useMemo<{
+    folder: VocabFolder;
+    file: VocabFile & { stage_label?: string | null };
+  } | null>(() => {
     if (target.kind !== 'vocab_file') return null;
     for (const folder of folders) {
       const found = folder.files.find((f) => f.id === target.id);
@@ -163,6 +178,16 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
     }
     return null;
   }, [folders, target]);
+
+  const bannerSrsLabel = useMemo(() => {
+    const file = activeVocabFileInfo?.file;
+    if (!file) return null;
+    if (!file.next_review_date) return 'Chưa lên lộ trình';
+    const parts = file.next_review_date.split('-');
+    const shortDate = parts.length === 3 ? `${parts[2]}/${parts[1]}` : file.next_review_date;
+    const stagePart = file.stage_label ? `${file.stage_label} · ` : '';
+    return `${stagePart}Hẹn ôn ${shortDate}`;
+  }, [activeVocabFileInfo]);
 
   const activeDeckTitle = activeVocabFileInfo
     ? activeVocabFileInfo.file.name
@@ -357,6 +382,16 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
                   ) : (
                     <span className="storage-badge local">Chưa đồng bộ Google Drive</span>
                   )}
+                  {bannerSrsLabel && (
+                    <button
+                      type="button"
+                      className="deck-banner-srs-pill"
+                      onClick={() => setViewMode('roadmap')}
+                      title="Xem lộ trình & lịch sử học của bộ thẻ này"
+                    >
+                      <Calendar size={11} aria-hidden="true" /> {bannerSrsLabel}
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -503,6 +538,18 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
                       </>
                     ),
                   },
+                  ...(target.kind === 'vocab_file'
+                    ? [
+                        {
+                          id: 'roadmap' as const,
+                          label: (
+                            <>
+                              <Calendar size={13} /> Lộ trình &amp; Lịch sử
+                            </>
+                          ),
+                        },
+                      ]
+                    : []),
                 ]}
               />
 
@@ -543,7 +590,13 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
         />
       )}
 
-      {study.isLoading ? (
+      {effectiveViewMode === 'roadmap' && target.kind === 'vocab_file' ? (
+        <DeckRoadmapPanel
+          vocabFileId={target.id}
+          onStartStudyToday={() => navigate(learnUrl)}
+          onScheduleChanged={() => void refreshFolders()}
+        />
+      ) : study.isLoading ? (
         <div className="study-empty-card">Đang tải bộ thẻ ôn tập...</div>
       ) : study.deck.length === 0 ? (
         <div className="study-empty-card">
