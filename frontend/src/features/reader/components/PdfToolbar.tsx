@@ -4,7 +4,7 @@ import {
   ChevronRight,
   FolderPlus,
   Maximize2,
-  Plus,
+  StickyNote,
   Undo2,
   ZoomIn,
   ZoomOut,
@@ -18,6 +18,7 @@ const TOOL_LABELS: Record<ActiveDrawTool, string> = {
   eraser: 'Eraser',
   rectangle: 'Rectangle',
   typewriter: 'Typewriter',
+  note: 'Ghim Note',
 };
 
 interface PdfToolbarProps {
@@ -190,12 +191,20 @@ export const PdfToolbar: React.FC<PdfToolbarProps> = ({
       )}
       <button
         type="button"
-        className="btn-secondary-sm toolbar-note-btn"
+        className={`btn-secondary-sm toolbar-note-btn ${activeTool === 'note' ? 'active' : ''}`}
         onClick={onOpenPageNote}
-        title="Thêm Note cho trang hiện tại"
-        aria-label="Thêm Note trang"
+        title={
+          activeTool === 'note'
+            ? 'Đang ở chế độ ghim Note — bấm vào vị trí bất kỳ trên PDF để đặt Note (Esc để thoát)'
+            : 'Bật chế độ Ghim Note: bấm vào bất kỳ vị trí nào trên trang PDF để tạo Note không cần chọn chữ'
+        }
+        aria-label="Ghim Note lên trang"
+        aria-pressed={activeTool === 'note'}
       >
-        <Plus size={15} /> <span className="toolbar-action-label">Thêm Note trang</span>
+        <StickyNote size={15} />{' '}
+        <span className="toolbar-action-label">
+          {activeTool === 'note' ? 'Đang ghim Note...' : 'Ghim Note'}
+        </span>
       </button>
     </div>
   </div>

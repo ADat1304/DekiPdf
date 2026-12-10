@@ -154,10 +154,11 @@ export const SettingsPage: React.FC = () => {
       try {
         const synced = await syncGdriveRootFolderApi(preferences.autoOcrOnUpload);
         const totalFound = synced.imported_count + synced.restored_count;
-        if (totalFound > 0) {
+        const vocabFiles = synced.imported_vocab_files || 0;
+        if (totalFound > 0 || vocabFiles > 0) {
           pushToast(
             'success',
-            `Đã đồng bộ ${synced.imported_count} file PDF mới (${synced.restored_count} đã có sẵn) từ "${picked.name}".`,
+            `Đã đồng bộ từ "${picked.name}": ${synced.imported_count} PDF mới, ${vocabFiles} bộ thẻ Flashcard (${synced.imported_vocab_cards || 0} thẻ mới).`,
           );
         } else {
           pushToast('success', `Đã lưu thư mục "${picked.name}" làm thư mục gốc Google Drive.`);

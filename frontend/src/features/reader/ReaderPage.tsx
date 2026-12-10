@@ -5,6 +5,7 @@ import { AlertTriangle, ScanText, StickyNote, Wrench, X } from 'lucide-react';
 import type {
   ActiveDrawTool,
   AnnotationItem,
+  InkPoint,
   InkStroke,
   ItemType,
   NormalizedRect,
@@ -20,7 +21,9 @@ import {
   fetchDocumentWorkspace,
   runDocumentOcr,
   runFlaggedExtraction,
+  saveAnnotatedPdfToDriveApi,
   updateAnnotationApi,
+  updateDocument,
   updateInkStrokeApi,
 } from '../../shared/api';
 import {
@@ -50,6 +53,7 @@ const MOBILE_TOOL_LABELS: Record<ActiveDrawTool, string> = {
   eraser: 'Cục tẩy',
   rectangle: 'Khung chữ nhật',
   typewriter: 'Gõ chữ',
+  note: 'Ghim Note',
 };
 
 const EMPTY_ANNOTATIONS: AnnotationItem[] = [];
@@ -109,6 +113,7 @@ export const ReaderPage: React.FC = () => {
   const [isScanning, setIsScanning] = useState(false);
   const [isRunningOcr, setIsRunningOcr] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [isSavingDrivePdf, setIsSavingDrivePdf] = useState(false);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const pageInputFocusedRef = useRef(false);
@@ -128,6 +133,7 @@ export const ReaderPage: React.FC = () => {
 
   const [pendingSelection, setPendingSelection] = useState<PendingSelection | null>(null);
   const [composerMode, setComposerMode] = useState<ItemType | null>(null);
+  const [draftTitle, setDraftTitle] = useState('');
   const [draftInput, setDraftInput] = useState('');
   const [draftColor, setDraftColor] = useState('amber');
   const [draftFlagged, setDraftFlagged] = useState(true);
@@ -231,15 +237,26 @@ export const ReaderPage: React.FC = () => {
           return;
         }
 
+        const actualTotalPages = Math.max(1, loadedPdf.numPages || ws.document.total_pages || 1);
+        const effectiveDoc =
+          actualTotalPages !== ws.document.total_pages
+            ? { ...ws.document, total_pages: actualTotalPages }
+            : ws.document;
+        if (actualTotalPages !== ws.document.total_pages) {
+          void updateDocument(ws.document.id, { total_pages: actualTotalPages })
+            .then(() => refreshRecentDocs())
+            .catch(() => { });
+        }
+
         replacePdfProxy(loadedPdf);
         setPageTextCache(loadedCache);
-        setDoc(ws.document);
+        setDoc(effectiveDoc);
         setAnnotations(ws.annotations);
         setInkStrokes(ws.ink_strokes || []);
         setDraftCount(ws.drafts.length);
         const startPage = Math.max(
           1,
-          Math.min(ws.document.total_pages, initialFocusedPage || 1),
+          Math.min(effectiveDoc.total_pages, initialFocusedPage || 1),
         );
         setCurrentPageInput(String(startPage));
         setActiveVisiblePage(startPage);
@@ -473,6 +490,7 @@ export const ReaderPage: React.FC = () => {
       userInput: string | null;
       contextText: string | null;
       rects: NormalizedRect[];
+      notePosition?: { x: number; y: number };
       color: string;
       isFlagged: boolean;
     }) => {
@@ -486,9 +504,11 @@ export const ReaderPage: React.FC = () => {
           context_text: payload.contextText,
           anchor_json: {
             rects: payload.rects,
-            notePosition: payload.rects[0]
-              ? { x: payload.rects[0].x, y: payload.rects[0].y }
-              : { x: 0.9, y: 0.08 },
+            notePosition:
+              payload.notePosition ??
+              (payload.rects[0]
+                ? { x: payload.rects[0].x, y: payload.rects[0].y }
+                : { x: 0.9, y: 0.08 }),
           },
           color: payload.color,
           is_flagged: payload.isFlagged,
@@ -557,18 +577,46 @@ export const ReaderPage: React.FC = () => {
         import('../../services/pdfInkExport'),
         fetchDocumentPdfBuffer(doc.id),
       ]);
-      const annotatedBytes = await exportPdfWithInkStrokes(rawPdf, inkStrokes);
+      const annotatedBytes = await exportPdfWithInkStrokes(rawPdf, inkStrokes, annotations);
       triggerPdfDownload(annotatedBytes, `${doc.title}-annotated.pdf`);
       pushToast(
         'success',
-        `Đã xuất file "${doc.title}-annotated.pdf" kèm ${inkStrokes.length} nét vẽ/ghi chú.`,
+        `Đã xuất file "${doc.title}-annotated.pdf" kèm ${annotations.length} highlight và ${inkStrokes.length} nét vẽ.`,
       );
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Không thể xuất file PDF đã vẽ');
     } finally {
       setIsExportingPdf(false);
     }
-  }, [doc, inkStrokes, pushToast]);
+  }, [annotations, doc, inkStrokes, pushToast]);
+
+  const handleSaveAnnotatedPdfToDrive = useCallback(async () => {
+    if (!doc || isSavingDrivePdf) return;
+    setIsSavingDrivePdf(true);
+    try {
+      const [{ exportPdfWithInkStrokes }, rawPdf] = await Promise.all([
+        import('../../services/pdfInkExport'),
+        fetchDocumentPdfBuffer(doc.id),
+      ]);
+      const annotatedBytes = await exportPdfWithInkStrokes(rawPdf, inkStrokes, annotations);
+      const res = await saveAnnotatedPdfToDriveApi(
+        doc.id,
+        annotatedBytes,
+        `${doc.title}-annotated.pdf`,
+      );
+      pushToast(
+        'success',
+        `Đã lưu "${res.file_name}" (kèm ${annotations.length} highlight & ${inkStrokes.length} nét vẽ) lên Google Drive!`,
+      );
+    } catch (err) {
+      pushToast(
+        'error',
+        err instanceof Error ? err.message : 'Không thể lưu bản PDF có Highlight lên Drive',
+      );
+    } finally {
+      setIsSavingDrivePdf(false);
+    }
+  }, [annotations, doc, inkStrokes, isSavingDrivePdf, pushToast]);
 
   const handleRunOcr = useCallback(async () => {
     if (!doc) return;
@@ -645,31 +693,81 @@ export const ReaderPage: React.FC = () => {
   }, [aiSettings, annotations, doc, navigate, pushToast, refreshRecentDocs]);
 
   const handleOpenPageNote = useCallback(() => {
-    if (!doc) return;
-    const pageNum = Math.max(1, Math.min(doc.total_pages, Number(currentPageInput) || activeVisiblePage));
-    setPendingSelection({
-      pageNumber: pageNum,
-      selectedText: '',
-      rects: [],
-      anchorRect: new DOMRect(window.innerWidth / 2 - 160, 140, 320, 40),
+    setActiveTool((prev) => {
+      const next = prev === 'note' ? 'select' : 'note';
+      if (next === 'note') {
+        pushToast(
+          'info',
+          'Chế độ Ghim Note: Nhấn vào bất kỳ vị trí nào trên trang PDF để tạo Note (Esc để thoát).',
+        );
+      }
+      return next;
     });
-    setComposerMode('note');
-    setDraftInput('');
-    setDraftFlagged(true);
-  }, [activeVisiblePage, currentPageInput, doc]);
+  }, [pushToast]);
+
+  const handlePlaceNoteAt = useCallback(
+    (payload: { pageNumber: number; point: InkPoint; anchorRect: DOMRect }) => {
+      setPendingSelection({
+        pageNumber: payload.pageNumber,
+        selectedText: '',
+        rects: [],
+        notePosition: payload.point,
+        anchorRect: payload.anchorRect,
+      });
+      setComposerMode('note');
+      setDraftTitle('');
+      setDraftInput('');
+      setDraftFlagged(true);
+    },
+    [],
+  );
+
+  const handleCreateQuickNote = useCallback(
+    async (payload: {
+      pageNumber: number;
+      title: string;
+      content: string;
+      isFlagged: boolean;
+    }) => {
+      if (!doc) return;
+      const safePage = Math.max(1, Math.min(doc.total_pages, payload.pageNumber));
+      let contextText: string | null = null;
+      if (pdfDoc) {
+        const pageText = await getPagePlainText(pdfDoc, safePage, pageTextCache).catch(() => '');
+        contextText = extractSurroundingContext(pageText, payload.title || payload.content) || null;
+      }
+      await handleCreateAnnotation({
+        pageNumber: safePage,
+        itemType: 'note',
+        selectedText: payload.title.trim() || null,
+        userInput: payload.content.trim() || null,
+        contextText,
+        rects: [],
+        notePosition: { x: 0.9, y: 0.08 },
+        color: 'violet',
+        isFlagged: payload.isFlagged,
+      });
+    },
+    [doc, handleCreateAnnotation, pageTextCache, pdfDoc],
+  );
 
   const handleSaveComposer = async () => {
     if (!pendingSelection || !composerMode || !pdfDoc) return;
     const pageText = await getPagePlainText(pdfDoc, pendingSelection.pageNumber, pageTextCache);
-    const contextText = extractSurroundingContext(pageText, pendingSelection.selectedText);
+    const resolvedTitle = pendingSelection.selectedText || draftTitle.trim() || null;
+    const contextText = extractSurroundingContext(
+      pageText,
+      resolvedTitle || draftInput.trim(),
+    );
 
     await handleCreateAnnotation({
       pageNumber: pendingSelection.pageNumber,
       itemType: composerMode,
-      selectedText: pendingSelection.selectedText || null,
+      selectedText: resolvedTitle,
       userInput: draftInput.trim() || null,
       contextText: contextText || null,
       rects: pendingSelection.rects,
+      notePosition: pendingSelection.notePosition,
       color: composerMode === 'highlight' ? draftColor : 'violet',
       isFlagged: draftFlagged,
     });
@@ -677,6 +775,7 @@ export const ReaderPage: React.FC = () => {
     window.getSelection()?.removeAllRanges();
     setPendingSelection(null);
     setComposerMode(null);
+    setDraftTitle('');
     setDraftInput('');
   };
 
@@ -704,6 +803,7 @@ export const ReaderPage: React.FC = () => {
   const handleTextSelected = useCallback((sel: PendingSelection) => {
     setPendingSelection(sel);
     setComposerMode(null);
+    setDraftTitle('');
     setDraftInput('');
     setDraftFlagged(true);
   }, []);
@@ -1007,6 +1107,7 @@ export const ReaderPage: React.FC = () => {
               typewriterFontSize={typewriterFontSize}
               highlightedAnnotationId={focusedAnnId}
               onTextSelected={handleTextSelected}
+              onPlaceNoteAt={handlePlaceNoteAt}
               onSelectAnnotation={handleSelectAnnotation}
               onCreateInkStroke={inkHistory.createStrokeTracked}
               onUpdateInkStroke={updateInkStroke}
@@ -1033,11 +1134,13 @@ export const ReaderPage: React.FC = () => {
           <SelectionPopover
             pendingSelection={pendingSelection}
             composerMode={composerMode}
+            draftTitle={draftTitle}
             draftInput={draftInput}
             draftColor={draftColor}
             draftFlagged={draftFlagged}
             onSelectComposerMode={setComposerMode}
             onQuickHighlight={(flagged) => void handleQuickHighlight(flagged)}
+            onChangeDraftTitle={setDraftTitle}
             onChangeDraftInput={setDraftInput}
             onChangeDraftColor={setDraftColor}
             onChangeDraftFlagged={setDraftFlagged}
@@ -1045,6 +1148,7 @@ export const ReaderPage: React.FC = () => {
             onCancel={() => {
               setPendingSelection(null);
               setComposerMode(null);
+              setDraftTitle('');
             }}
           />
         )}
@@ -1128,9 +1232,11 @@ export const ReaderPage: React.FC = () => {
               currentPageNumber={currentPageNum}
               currentPageStrokeCount={currentPageStrokeCount}
               totalStrokeCount={inkStrokes.length}
+              totalHighlightCount={annotations.length}
               canUndo={inkHistory.canUndo}
               canRedo={inkHistory.canRedo}
               isExportingPdf={isExportingPdf}
+              isSavingDrivePdf={isSavingDrivePdf}
               onSelectTool={setActiveTool}
               onChangeDrawColor={setDrawColor}
               onChangeStrokeWidth={setStrokeWidth}
@@ -1139,15 +1245,19 @@ export const ReaderPage: React.FC = () => {
               onRedo={() => void inkHistory.redo()}
               onClearPageInk={(p) => void handleClearPageInkStrokes(p)}
               onDownloadAnnotatedPdf={() => void handleDownloadAnnotatedPdf()}
+              onSaveAnnotatedPdfToDrive={() => void handleSaveAnnotatedPdfToDrive()}
             />
           ) : (
             <AnnotationsSidebar
               annotations={annotations}
               focusedAnnId={focusedAnnId}
               isScanning={isScanning}
+              currentPageNumber={currentPageNum}
+              totalPages={doc.total_pages}
               onFocusAnnotation={handleFocusAnnotationFromSidebar}
               onUpdateAnnotation={handleUpdateAnnotation}
               onDeleteAnnotation={handleDeleteAnnotation}
+              onCreateQuickNote={handleCreateQuickNote}
               onScanFlagged={handleScanFlagged}
             />
           )}

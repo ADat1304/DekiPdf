@@ -7,6 +7,7 @@ export interface PendingSelection {
   selectedText: string;
   rects: NormalizedRect[];
   anchorRect: DOMRect;
+  notePosition?: { x: number; y: number };
 }
 
 const COLOR_OPTIONS = [
@@ -19,11 +20,13 @@ const COLOR_OPTIONS = [
 interface SelectionPopoverProps {
   pendingSelection: PendingSelection;
   composerMode: ItemType | null;
+  draftTitle?: string;
   draftInput: string;
   draftColor: string;
   draftFlagged: boolean;
   onSelectComposerMode: (mode: ItemType) => void;
   onQuickHighlight: (flagged: boolean) => void;
+  onChangeDraftTitle?: (value: string) => void;
   onChangeDraftInput: (value: string) => void;
   onChangeDraftColor: (color: string) => void;
   onChangeDraftFlagged: (flagged: boolean) => void;
@@ -34,11 +37,13 @@ interface SelectionPopoverProps {
 export const SelectionPopover: React.FC<SelectionPopoverProps> = ({
   pendingSelection,
   composerMode,
+  draftTitle = '',
   draftInput,
   draftColor,
   draftFlagged,
   onSelectComposerMode,
   onQuickHighlight,
+  onChangeDraftTitle,
   onChangeDraftInput,
   onChangeDraftColor,
   onChangeDraftFlagged,
@@ -91,8 +96,20 @@ export const SelectionPopover: React.FC<SelectionPopoverProps> = ({
           <span className="composer-page">Trang {pendingSelection.pageNumber}</span>
         </div>
 
-        {pendingSelection.selectedText && (
+        {pendingSelection.selectedText ? (
           <div className="composer-selected-quote">“{pendingSelection.selectedText}”</div>
+        ) : (
+          composerMode === 'note' &&
+          onChangeDraftTitle && (
+            <input
+              type="text"
+              className="composer-title-input"
+              aria-label="Tiêu đề hoặc từ khóa (tùy chọn)"
+              placeholder="Tiêu đề / Từ khóa (tùy chọn, VD: Ngữ pháp đảo ngữ)..."
+              value={draftTitle}
+              onChange={(e) => onChangeDraftTitle(e.target.value)}
+            />
+          )
         )}
 
         <textarea

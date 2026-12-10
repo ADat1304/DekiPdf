@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Flag, Layers, Search, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { CheckCircle2, Flag, Layers, Plus, Search, StickyNote, Trash2 } from 'lucide-react';
 import type { AnnotationItem } from '../../../types/erd';
 
 type FilterTab = 'all' | 'flagged' | 'highlight' | 'note';
@@ -8,9 +8,17 @@ interface AnnotationsSidebarProps {
   annotations: AnnotationItem[];
   focusedAnnId: string | null;
   isScanning: boolean;
+  currentPageNumber?: number;
+  totalPages?: number;
   onFocusAnnotation: (id: string, pageNumber: number) => void;
   onUpdateAnnotation: (id: string, patch: Partial<AnnotationItem>) => Promise<void>;
   onDeleteAnnotation: (id: string) => Promise<void>;
+  onCreateQuickNote?: (payload: {
+    pageNumber: number;
+    title: string;
+    content: string;
+    isFlagged: boolean;
+  }) => Promise<void>;
   onScanFlagged: () => Promise<void>;
 }
 
@@ -18,15 +26,50 @@ export const AnnotationsSidebar: React.FC<AnnotationsSidebarProps> = ({
   annotations,
   focusedAnnId,
   isScanning,
+  currentPageNumber = 1,
+  totalPages = 1,
   onFocusAnnotation,
   onUpdateAnnotation,
   onDeleteAnnotation,
+  onCreateQuickNote,
   onScanFlagged,
 }) => {
   const [filterTab, setFilterTab] = useState<FilterTab>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [editingAnnId, setEditingAnnId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState('');
+  const [showQuickNoteForm, setShowQuickNoteForm] = useState(false);
+  const [quickNotePage, setQuickNotePage] = useState(currentPageNumber);
+  const [quickNoteTitle, setQuickNoteTitle] = useState('');
+  const [quickNoteContent, setQuickNoteContent] = useState('');
+  const [quickNoteFlagged, setQuickNoteFlagged] = useState(true);
+  const [isSavingQuickNote, setIsSavingQuickNote] = useState(false);
+
+  useEffect(() => {
+    if (!showQuickNoteForm) {
+      setQuickNotePage(currentPageNumber);
+    }
+  }, [currentPageNumber, showQuickNoteForm]);
+
+  const handleSubmitQuickNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onCreateQuickNote || !quickNoteContent.trim() || isSavingQuickNote) return;
+    setIsSavingQuickNote(true);
+    try {
+      const safePage = Math.max(1, Math.min(totalPages || 1, quickNotePage || currentPageNumber || 1));
+      await onCreateQuickNote({
+        pageNumber: safePage,
+        title: quickNoteTitle.trim(),
+        content: quickNoteContent.trim(),
+        isFlagged: quickNoteFlagged,
+      });
+      setQuickNoteTitle('');
+      setQuickNoteContent('');
+      setShowQuickNoteForm(false);
+    } finally {
+      setIsSavingQuickNote(false);
+    }
+  };
 
   const flaggedCount = useMemo(
     () => annotations.filter((a) => a.is_flagged).length,
@@ -69,6 +112,84 @@ export const AnnotationsSidebar: React.FC<AnnotationsSidebarProps> = ({
       </div>
 
       <div className="sidebar-filters">
+        {onCreateQuickNote && (
+          <div className="sidebar-quick-note-bar">
+            <button
+              type="button"
+              className="btn-secondary-sm sidebar-add-note-btn"
+              onClick={() => {
+                setQuickNotePage(currentPageNumber);
+                setShowQuickNoteForm((prev) => !prev);
+              }}
+            >
+              <Plus size={14} />
+              <StickyNote size={13} />
+              <span>{showQuickNoteForm ? 'Đóng khung Note' : `Thêm Note nhanh (Trang ${currentPageNumber})`}</span>
+            </button>
+
+            {showQuickNoteForm && (
+              <form className="sidebar-quick-note-form" onSubmit={(e) => void handleSubmitQuickNote(e)}>
+                <div className="quick-note-top-row">
+                  <input
+                    type="text"
+                    className="composer-title-input"
+                    aria-label="Tiêu đề hoặc từ khóa (tùy chọn)"
+                    placeholder="Tiêu đề / Từ khóa (tùy chọn)..."
+                    value={quickNoteTitle}
+                    onChange={(e) => setQuickNoteTitle(e.target.value)}
+                  />
+                  <label className="quick-note-page-field" title="Trang gắn Note">
+                    <span>Tr.</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={Math.max(1, totalPages)}
+                      value={quickNotePage}
+                      onChange={(e) => setQuickNotePage(Number(e.target.value) || 1)}
+                    />
+                  </label>
+                </div>
+                <textarea
+                  rows={3}
+                  autoFocus
+                  required
+                  className="composer-textarea"
+                  aria-label="Nội dung ghi chú"
+                  placeholder="Nhập ghi chú, công thức ngữ pháp hoặc lưu ý (không cần chọn chữ trên PDF)..."
+                  value={quickNoteContent}
+                  onChange={(e) => setQuickNoteContent(e.target.value)}
+                />
+                <div className="quick-note-footer">
+                  <label className="composer-flag-check">
+                    <input
+                      type="checkbox"
+                      checked={quickNoteFlagged}
+                      onChange={(e) => setQuickNoteFlagged(e.target.checked)}
+                    />
+                    <Flag size={12} /> Cắm cờ AI
+                  </label>
+                  <div className="quick-note-actions">
+                    <button
+                      type="button"
+                      className="btn-ghost-sm"
+                      onClick={() => setShowQuickNoteForm(false)}
+                    >
+                      Hủy
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn-primary-sm"
+                      disabled={!quickNoteContent.trim() || isSavingQuickNote}
+                    >
+                      {isSavingQuickNote ? 'Đang lưu...' : 'Lưu Note'}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+
         <div className="filter-pills">
           {(
             [

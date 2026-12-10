@@ -1,5 +1,5 @@
 import { LineCapStyle, PDFDocument, rgb } from 'pdf-lib';
-import type { InkPoint, InkStroke } from '../types/erd';
+import type { AnnotationItem, InkPoint, InkStroke } from '../types/erd';
 
 function hexToRgb(hex: string) {
   const clean = hex.replace('#', '').trim();
@@ -143,10 +143,47 @@ async function renderTextToPngBytes(
 export async function exportPdfWithInkStrokes(
   pdfBytes: ArrayBuffer,
   strokes: InkStroke[],
+  annotations: AnnotationItem[] = [],
 ): Promise<Uint8Array> {
   const pdfDoc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
   const pages = pdfDoc.getPages();
 
+  // 1. Embed text-selection Highlights (AnnotationItem.anchor_json.rects)
+  for (const ann of annotations) {
+    const rects = ann.anchor_json?.rects;
+    if (!rects || rects.length === 0) continue;
+    const page = pages[ann.page_number - 1];
+    if (!page) continue;
+    const { width: pageWidth, height: pageHeight } = page.getSize();
+    const rotationDeg = page.getRotation().angle;
+    const color = hexToRgb(ann.color || '#fde047');
+
+    for (const r of rects) {
+      const p1 = toPdfPoint({ x: r.x, y: r.y }, pageWidth, pageHeight, rotationDeg);
+      const p2 = toPdfPoint(
+        { x: r.x + r.width, y: r.y + r.height },
+        pageWidth,
+        pageHeight,
+        rotationDeg,
+      );
+      const x = Math.min(p1.x, p2.x);
+      const y = Math.min(p1.y, p2.y);
+      const w = Math.abs(p2.x - p1.x);
+      const h = Math.abs(p2.y - p1.y);
+      if (w > 0.5 && h > 0.5) {
+        page.drawRectangle({
+          x,
+          y,
+          width: w,
+          height: h,
+          color,
+          opacity: 0.35,
+        });
+      }
+    }
+  }
+
+  // 2. Embed freehand ink strokes, rectangles, and typewriter texts
   const strokesByPage = new Map<number, InkStroke[]>();
   for (const s of strokes) {
     const list = strokesByPage.get(s.page_number) || [];

@@ -1,7 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { ChevronLeft, ChevronRight, Layers, Plus, Search } from 'lucide-react';
-import { getLocalDateIso } from '../../../shared/api';
+import { ChevronLeft, ChevronRight, Layers, Plus, RefreshCw, Search } from 'lucide-react';
+import { useDocuments } from '../../../app/providers/DocumentsProvider';
+import { usePreferences } from '../../../app/providers/PreferencesProvider';
+import { useToast } from '../../../app/providers/ToastProvider';
+import {
+  fetchGdriveStatus,
+  getLocalDateIso,
+  syncGdriveRootFolderApi,
+} from '../../../shared/api';
 import { useStudyContext } from '../studyContext';
 
 function formatShortIsoDate(iso: string | null | undefined): string {
@@ -30,9 +37,45 @@ function formatRelativeTime(iso: string | null | undefined): string {
 
 export const StudyHomePage: React.FC = () => {
   const navigate = useNavigate();
-  const { overview, folders } = useStudyContext();
+  const { overview, folders, refreshFolders } = useStudyContext();
+  const { refreshRecentDocs } = useDocuments();
+  const { preferences } = usePreferences();
+  const { pushToast } = useToast();
 
   const [homeSearch, setHomeSearch] = useState('');
+  const [isSyncingDrive, setIsSyncingDrive] = useState(false);
+
+  const handleSyncFromDrive = async () => {
+    if (isSyncingDrive) return;
+    setIsSyncingDrive(true);
+    try {
+      const status = await fetchGdriveStatus();
+      if (!status.connected) {
+        pushToast('info', 'Hãy kết nối Google Drive cá nhân trong trang Cài đặt trước khi đồng bộ.');
+        navigate('/settings');
+        return;
+      }
+      pushToast('info', 'Đang đồng bộ bộ thẻ Flashcard & PDF từ thư mục Google Drive...');
+      const result = await syncGdriveRootFolderApi(preferences.autoOcrOnUpload);
+      await Promise.all([refreshFolders(), refreshRecentDocs()]);
+      const vocabFiles = result.imported_vocab_files || 0;
+      const vocabCards = result.imported_vocab_cards || 0;
+      if (vocabFiles > 0 || result.imported_count > 0) {
+        const parts: string[] = [];
+        if (vocabFiles > 0) parts.push(`${vocabFiles} bộ thẻ Flashcard (${vocabCards} thẻ mới)`);
+        if (result.imported_count > 0) parts.push(`${result.imported_count} PDF mới`);
+        pushToast('success', `Đã đồng bộ từ Drive: ${parts.join(', ')}.`);
+      } else if (result.warnings.length > 0) {
+        pushToast('info', result.warnings[0]);
+      } else {
+        pushToast('info', 'Không có bộ thẻ hay file mới nào cần đồng bộ từ Google Drive.');
+      }
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Lỗi đồng bộ từ Google Drive');
+    } finally {
+      setIsSyncingDrive(false);
+    }
+  };
   const [jumpScroll, setJumpScroll] = useState({
     active: 0,
     maxIndex: 0,
@@ -197,13 +240,26 @@ export const StudyHomePage: React.FC = () => {
             }}
           />
         </div>
-        <button
-          type="button"
-          className="btn-primary-sm"
-          onClick={() => navigate('/study/create')}
-        >
-          <Plus size={14} /> Tạo bộ thẻ
-        </button>
+        <div className="study-search-actions">
+          <button
+            type="button"
+            className="btn-secondary-sm study-sync-drive-btn"
+            disabled={isSyncingDrive}
+            onClick={() => void handleSyncFromDrive()}
+            title="Quét và đồng bộ các bộ thẻ Flashcard (.json/.xlsx) và PDF từ Google Drive"
+          >
+            <RefreshCw size={14} className={isSyncingDrive ? 'icon-spin' : undefined} />
+            <span>{isSyncingDrive ? 'Đang đồng bộ...' : 'Đồng bộ Drive'}</span>
+          </button>
+          <button
+            type="button"
+            className="btn-primary-sm study-create-deck-btn"
+            onClick={() => navigate('/study/create')}
+          >
+            <Plus size={14} />
+            <span>Tạo bộ thẻ</span>
+          </button>
+        </div>
       </div>
 
       <div className="study-home-section">

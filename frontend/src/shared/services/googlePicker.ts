@@ -119,7 +119,9 @@ export async function openDrivePdfPicker(
     const pdfView = new picker.DocsView(picker.ViewId.DOCS);
     pdfView.setIncludeFolders(true);
     pdfView.setSelectFolderEnabled(false);
-    pdfView.setMimeTypes('application/pdf');
+    pdfView.setMimeTypes(
+      'application/pdf,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
     pdfView.setMode(picker.DocsViewMode.LIST);
 
     const folderView = new picker.DocsView(picker.ViewId.FOLDERS);
@@ -128,7 +130,7 @@ export async function openDrivePdfPicker(
     folderView.setMimeTypes('application/vnd.google-apps.folder');
 
     const builder = new picker.PickerBuilder();
-    builder.setTitle('Chọn file PDF hoặc thư mục từ Google Drive');
+    builder.setTitle('Chọn file PDF, Flashcard (.json/.xlsx) hoặc thư mục từ Google Drive');
     builder.setDeveloperKey(tokenConfig.developer_key);
     if (tokenConfig.app_id) {
       builder.setAppId(tokenConfig.app_id);

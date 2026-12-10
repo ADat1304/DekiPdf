@@ -71,7 +71,7 @@ export const LibraryPage: React.FC = () => {
         return;
       }
 
-      pushToast('info', 'Đang tải và nhập file PDF từ Google Drive...');
+      pushToast('info', 'Đang tải và nhập PDF / Flashcard từ Google Drive...');
       const result = await importPdfsFromGdriveApi({
         file_ids: picked.fileIds,
         folder_id: picked.folderId,
@@ -82,13 +82,15 @@ export const LibraryPage: React.FC = () => {
       if (result.warnings.length > 0) {
         pushToast('info', result.warnings[0]);
       }
-      if (result.documents.length > 0) {
-        const totalOk = result.imported_count + result.restored_count;
-        pushToast(
-          'success',
-          `Đã nhập ${totalOk} tài liệu PDF từ Google Drive${result.restored_count > 0 ? ` (${result.restored_count} tài liệu đã có sẵn)` : ''}.`,
-        );
-        if (result.documents.length === 1) {
+      const vocabFiles = result.imported_vocab_files || 0;
+      const vocabCards = result.imported_vocab_cards || 0;
+      const totalPdfs = result.imported_count + result.restored_count;
+      if (totalPdfs > 0 || vocabFiles > 0) {
+        const parts: string[] = [];
+        if (totalPdfs > 0) parts.push(`${totalPdfs} file PDF`);
+        if (vocabFiles > 0) parts.push(`${vocabFiles} bộ thẻ Flashcard (${vocabCards} thẻ mới)`);
+        pushToast('success', `Đã nhập từ Google Drive: ${parts.join(' và ')}.`);
+        if (result.documents.length === 1 && vocabFiles === 0) {
           navigate(`/reader/${result.documents[0].id}`);
         }
       }
@@ -103,14 +105,16 @@ export const LibraryPage: React.FC = () => {
     if (isSyncingDrive) return;
     setIsSyncingDrive(true);
     try {
-      pushToast('info', 'Đang quét các file PDF trong thư mục Google Drive của bạn...');
+      pushToast('info', 'Đang quét file PDF & bộ thẻ Flashcard trong thư mục Google Drive...');
       const result = await syncGdriveRootFolderApi(preferences.autoOcrOnUpload);
       await refreshRecentDocs();
-      if (result.imported_count > 0) {
-        pushToast(
-          'success',
-          `Đã đồng bộ thêm ${result.imported_count} file PDF mới từ thư mục Google Drive.`,
-        );
+      const vocabFiles = result.imported_vocab_files || 0;
+      const vocabCards = result.imported_vocab_cards || 0;
+      if (result.imported_count > 0 || vocabFiles > 0) {
+        const parts: string[] = [];
+        if (result.imported_count > 0) parts.push(`${result.imported_count} PDF mới`);
+        if (vocabFiles > 0) parts.push(`${vocabFiles} bộ thẻ Flashcard (${vocabCards} thẻ mới)`);
+        pushToast('success', `Đã đồng bộ từ Drive: ${parts.join(', ')}.`);
       } else if (result.restored_count > 0) {
         pushToast(
           'info',
@@ -119,7 +123,7 @@ export const LibraryPage: React.FC = () => {
       } else if (result.warnings.length > 0) {
         pushToast('info', result.warnings[0]);
       } else {
-        pushToast('info', 'Không tìm thấy file PDF mới nào trong thư mục Google Drive đã chọn.');
+        pushToast('info', 'Không tìm thấy file PDF hay bộ thẻ mới nào trong thư mục Google Drive đã chọn.');
       }
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Lỗi đồng bộ thư mục Google Drive');
@@ -173,7 +177,8 @@ export const LibraryPage: React.FC = () => {
                 disabled={isUploadingPdf || isImportingDrive || isSyncingDrive}
                 title="Quét và đồng bộ toàn bộ file PDF trong thư mục gốc Google Drive vào Thư viện"
               >
-                <RefreshCw size={14} /> {isSyncingDrive ? 'Đang đồng bộ...' : 'Đồng bộ Drive'}
+                <RefreshCw size={14} className={isSyncingDrive ? 'icon-spin' : undefined} />{' '}
+                {isSyncingDrive ? 'Đang đồng bộ...' : 'Đồng bộ Drive'}
               </button>
             )}
             <button
