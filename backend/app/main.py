@@ -2,7 +2,10 @@ import asyncio
 from contextlib import asynccontextmanager
 from datetime import date as date_type, datetime, timezone
 import hashlib
+import io
+import json
 from pathlib import Path
+import re
 from urllib.parse import quote
 from urllib.parse import urlencode
 
@@ -540,6 +543,202 @@ def update_gdrive_root_folder(
     )
 
 
+def _count_pdf_pages(pdf_bytes: bytes) -> int:
+    """Best-effort PDF page count without heavy mandatory dependencies."""
+    try:
+        import pypdf  # type: ignore
+
+        reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
+        if len(reader.pages) >= 1:
+            return len(reader.pages)
+    except Exception:
+        pass
+
+    try:
+        import pikepdf  # type: ignore
+
+        with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+            if len(pdf.pages) >= 1:
+                return len(pdf.pages)
+    except Exception:
+        pass
+
+    # Fallback: count /Type /Page objects or /Count N in uncompressed PDF streams
+    page_objs = len(re.findall(rb"/Type\s*/Page(?![sA-Za-z])", pdf_bytes))
+    counts = [int(m) for m in re.findall(rb"/Count\s+(\d+)", pdf_bytes) if m.isdigit()]
+    max_count = max(counts, default=0)
+    return max(1, page_objs, max_count)
+
+
+def _import_vocab_deck_from_drive_bytes(
+    db: Session,
+    current_user: User,
+    *,
+    raw_bytes: bytes,
+    file_name: str,
+    mime_type: str,
+    drive_file_id: str,
+    fallback_folder_name: str = "Google Drive",
+) -> tuple[bool, int]:
+    """Import a DekiPdf .json or Excel .xlsx flashcard file from Google Drive.
+    Returns (file_imported_or_updated, new_cards_added).
+    """
+    lower_name = file_name.lower()
+    folder_name = fallback_folder_name.strip() or "Google Drive"
+    deck_name = Path(file_name).stem or "Bộ thẻ từ Drive"
+    parsed_cards: list[tuple[str, str, str, int | None]] = []
+
+    if mime_type == "application/json" or lower_name.endswith(".json"):
+        try:
+            data = json.loads(raw_bytes.decode("utf-8"))
+        except Exception:
+            return False, 0
+        if not isinstance(data, dict) or not isinstance(data.get("cards"), list):
+            return False, 0
+        if data.get("folder_name"):
+            folder_name = str(data["folder_name"]).strip() or folder_name
+        if data.get("file_name"):
+            deck_name = str(data["file_name"]).strip() or deck_name
+        for item in data["cards"]:
+            if not isinstance(item, dict):
+                continue
+            term = str(item.get("term") or "").strip()
+            definition = str(item.get("definition") or "").strip()
+            if not term or not definition:
+                continue
+            src = str(item.get("source_type") or "manual")
+            if src not in ("highlight", "note", "manual"):
+                src = "manual"
+            page_num = item.get("page_number")
+            parsed_cards.append((term, definition, src, int(page_num) if isinstance(page_num, int) and page_num >= 1 else None))
+    elif (
+        mime_type == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        or lower_name.endswith(".xlsx")
+    ):
+        try:
+            from openpyxl import load_workbook
+
+            wb = load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
+            ws = wb.active
+            if ws is None:
+                return False, 0
+            rows = list(ws.iter_rows(values_only=True))
+            if not rows:
+                return False, 0
+            start_idx = 0
+            first_a = str(rows[0][0] or "").strip().lower() if len(rows[0]) > 0 else ""
+            if first_a in ("tên bộ thẻ", "ten bo the", "deck", "deck name") and len(rows[0]) > 1 and rows[0][1]:
+                deck_name = str(rows[0][1]).strip() or deck_name
+                start_idx = 1
+            if start_idx < len(rows):
+                hdr_a = str(rows[start_idx][0] or "").strip().lower() if len(rows[start_idx]) > 0 else ""
+                if hdr_a in ("term", "thuật ngữ", "từ vựng", "word"):
+                    start_idx += 1
+            for row in rows[start_idx:]:
+                if not row or len(row) < 2:
+                    continue
+                term = str(row[0] or "").strip()
+                definition = str(row[1] or "").strip()
+                if term and definition:
+                    parsed_cards.append((term, definition, "manual", None))
+        except Exception:
+            return False, 0
+    else:
+        return False, 0
+
+    now = utcnow()
+    folder = (
+        db.query(VocabFolder)
+        .filter(VocabFolder.user_id == current_user.id, VocabFolder.name == folder_name)
+        .first()
+    )
+    if not folder:
+        folder = VocabFolder(
+            user_id=current_user.id,
+            name=folder_name,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(folder)
+        db.flush()
+
+    vf = (
+        db.query(VocabFile)
+        .filter(
+            VocabFile.folder_id == folder.id,
+            or_(VocabFile.drive_file_id == drive_file_id, VocabFile.name == deck_name),
+        )
+        .first()
+    )
+    if not vf:
+        vf = VocabFile(
+            folder_id=folder.id,
+            name=deck_name,
+            drive_file_id=drive_file_id,
+            last_synced_at=now,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(vf)
+        db.flush()
+    else:
+        vf.drive_file_id = drive_file_id
+        vf.last_synced_at = now
+        vf.updated_at = now
+
+    existing_rows = (
+        db.query(FlashcardDraft.term, FlashcardDraft.definition)
+        .join(VocabFileCard, VocabFileCard.card_id == FlashcardDraft.id)
+        .filter(VocabFileCard.vocab_file_id == vf.id)
+        .all()
+    )
+    seen_pairs = {(t.strip().lower(), d.strip().lower()) for t, d in existing_rows}
+
+    manual_doc = _get_or_create_manual_deck_doc(db, current_user.id)
+    max_doc_order = (
+        db.query(func.max(FlashcardDraft.sort_order))
+        .filter(FlashcardDraft.document_id == manual_doc.id)
+        .scalar()
+        or 0
+    )
+    max_file_order = (
+        db.query(func.max(VocabFileCard.sort_order))
+        .filter(VocabFileCard.vocab_file_id == vf.id)
+        .scalar()
+        or 0
+    )
+
+    added_cards = 0
+    for term, definition, src_type, page_num in parsed_cards:
+        key = (term.lower(), definition.lower())
+        if key in seen_pairs:
+            continue
+        seen_pairs.add(key)
+        max_doc_order += 1
+        max_file_order += 1
+        draft = FlashcardDraft(
+            document_id=manual_doc.id,
+            batch_id=None,
+            annotation_id=None,
+            term=term,
+            definition=definition,
+            page_number=page_num,
+            source_type=src_type,
+            is_selected=True,
+            review_status="edited",
+            sort_order=max_doc_order,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(draft)
+        db.flush()
+        db.add(VocabFileCard(vocab_file_id=vf.id, card_id=draft.id, sort_order=max_file_order, added_at=now))
+        added_cards += 1
+
+    db.commit()
+    return True, added_cards
+
+
 @app.post("/api/v1/gdrive/import-pdfs", response_model=GdriveImportPdfsOut)
 async def import_pdfs_from_gdrive(
     payload: GdriveImportPdfsIn,
@@ -550,33 +749,62 @@ async def import_pdfs_from_gdrive(
         raise HTTPException(status_code=400, detail="Bạn chưa kết nối Google Drive cá nhân.")
 
     storage = _get_storage(current_user)
-    target_ids: list[str] = [fid.strip() for fid in payload.file_ids if fid and fid.strip()]
+    # List of (drive_file_id, fallback_folder_name)
+    target_entries: list[tuple[str, str]] = [
+        (fid.strip(), "Google Drive") for fid in payload.file_ids if fid and fid.strip()
+    ]
+    seen_target_ids: set[str] = {fid for fid, _ in target_entries}
     warnings: list[str] = []
 
     if payload.folder_id and payload.folder_id.strip():
         try:
-            folder_pdfs = storage.list_drive_folder_pdfs(payload.folder_id.strip())
-            for item in folder_pdfs:
-                if item["id"] not in target_ids:
-                    target_ids.append(item["id"])
-            if not folder_pdfs and not target_ids:
+            root_items = storage.list_drive_folder_items(payload.folder_id.strip())
+            if not root_items:
+                # Fallback for tests monkeypatching list_drive_folder_pdfs
+                root_items = storage.list_drive_folder_pdfs(payload.folder_id.strip())
+            for item in root_items:
+                iid = item["id"]
+                iname = item.get("name") or ""
+                imime = item.get("mimeType") or ""
+                if imime == "application/vnd.google-apps.folder":
+                    try:
+                        sub_items = storage.list_drive_folder_items(iid)
+                        for sub in sub_items:
+                            if sub.get("mimeType") != "application/vnd.google-apps.folder" and sub["id"] not in seen_target_ids:
+                                seen_target_ids.add(sub["id"])
+                                target_entries.append((sub["id"], iname or "Google Drive"))
+                    except Exception:
+                        pass
+                elif iid not in seen_target_ids:
+                    seen_target_ids.add(iid)
+                    target_entries.append((iid, "Google Drive"))
+            if not target_entries:
                 warnings.append(
-                    "Không tìm thấy file PDF nào mà DekiPdf được phép đọc trong thư mục vừa chọn "
-                    "(với quyền drive.file an toàn, hãy chọn trực tiếp các file PDF bên trong thư mục trên Google Picker)."
+                    "Không tìm thấy file PDF hoặc bộ thẻ Flashcard (.json/.xlsx) nào trong thư mục Google Drive đã chọn."
                 )
         except Exception as exc:
             warnings.append(f"Không thể quét thư mục Drive: {exc}")
 
-    if not target_ids:
-        return GdriveImportPdfsOut(documents=[], imported_count=0, restored_count=0, skipped_count=0, warnings=warnings)
+    if not target_entries:
+        return GdriveImportPdfsOut(
+            documents=[],
+            imported_count=0,
+            restored_count=0,
+            skipped_count=0,
+            imported_vocab_files=0,
+            imported_vocab_cards=0,
+            warnings=warnings,
+        )
 
     imported_docs: list[PdfDocumentOut] = []
     imported_count = 0
     restored_count = 0
     skipped_count = 0
+    imported_vocab_files = 0
+    imported_vocab_cards = 0
     now = utcnow()
 
-    for drive_file_id in target_ids:
+    for drive_file_id, fallback_folder_name in target_entries:
         try:
             raw_bytes, file_name, mime_type = storage.download_drive_file(drive_file_id)
         except Exception as exc:
@@ -589,12 +817,40 @@ async def import_pdfs_from_gdrive(
             warnings.append(f"File '{file_name}' rỗng.")
             continue
 
-        if mime_type != "application/pdf" and not file_name.lower().endswith(".pdf"):
+        lower_name = file_name.lower()
+        is_vocab_file = (
+            mime_type in ("application/json", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            or lower_name.endswith(".json")
+            or lower_name.endswith(".xlsx")
+        )
+        if is_vocab_file:
+            ok, new_cards = _import_vocab_deck_from_drive_bytes(
+                db,
+                current_user,
+                raw_bytes=raw_bytes,
+                file_name=file_name,
+                mime_type=mime_type,
+                drive_file_id=drive_file_id,
+                fallback_folder_name=fallback_folder_name,
+            )
+            if ok:
+                imported_vocab_files += 1
+                imported_vocab_cards += new_cards
+            else:
+                skipped_count += 1
+            continue
+
+        if mime_type != "application/pdf" and not lower_name.endswith(".pdf"):
             skipped_count += 1
-            warnings.append(f"Bỏ qua '{file_name}' (chỉ hỗ trợ file PDF).")
+            warnings.append(f"Bỏ qua '{file_name}' (chỉ hỗ trợ file PDF, .json hoặc .xlsx).")
+            continue
+
+        # Skip previously exported annotated PDF copies during auto-sync to avoid cluttering Library
+        if payload.folder_id and lower_name.endswith("-annotated.pdf"):
             continue
 
         file_hash = hashlib.sha256(raw_bytes).hexdigest()
+        detected_pages = _count_pdf_pages(raw_bytes)
         existing = (
             db.query(PdfDocument)
             .filter(PdfDocument.user_id == current_user.id, PdfDocument.file_hash == file_hash)
@@ -602,6 +858,8 @@ async def import_pdfs_from_gdrive(
         )
         if existing:
             existing.last_opened_at = now
+            if existing.total_pages <= 1 and detected_pages > 1:
+                existing.total_pages = detected_pages
             db.commit()
             db.refresh(existing)
             imported_docs.append(PdfDocumentOut.model_validate(existing))
@@ -636,7 +894,7 @@ async def import_pdfs_from_gdrive(
             file_name=clean_name,
             title=title,
             file_size_bytes=len(final_content),
-            total_pages=1,
+            total_pages=max(1, _count_pdf_pages(final_content)),
             has_text_layer=has_text_layer,
             storage_type="gdrive",
             storage_ref=drive_file_id,
@@ -655,6 +913,8 @@ async def import_pdfs_from_gdrive(
         imported_count=imported_count,
         restored_count=restored_count,
         skipped_count=skipped_count,
+        imported_vocab_files=imported_vocab_files,
+        imported_vocab_cards=imported_vocab_cards,
         warnings=warnings,
     )
 
@@ -954,6 +1214,43 @@ def update_document(
     db.commit()
     db.refresh(doc)
     return PdfDocumentOut.model_validate(doc)
+
+
+@app.post("/api/v1/documents/{doc_id}/save-annotated-drive")
+async def save_annotated_pdf_to_drive(
+    doc_id: str,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, str]:
+    doc = _get_owned_doc(db, doc_id, current_user.id)
+    if not current_user.gdrive_refresh_token_enc:
+        raise HTTPException(
+            status_code=400,
+            detail="Bạn chưa kết nối Google Drive cá nhân. Hãy vào Cài đặt để kết nối trước.",
+        )
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="File PDF xuất ra bị rỗng.")
+
+    file_name = Path(file.filename or f"{doc.title}-annotated.pdf").name
+    if not file_name.lower().endswith(".pdf"):
+        file_name = f"{file_name}.pdf"
+
+    storage = _get_storage(current_user)
+    try:
+        drive_file_id, drive_url = storage.save_or_update_drive_pdf(
+            file_name=file_name,
+            content=content,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Không thể lưu file lên Google Drive: {exc}") from exc
+
+    return {
+        "drive_file_id": drive_file_id,
+        "file_name": file_name,
+        "drive_url": drive_url,
+    }
 
 
 @app.get("/api/v1/documents/{doc_id}/file")

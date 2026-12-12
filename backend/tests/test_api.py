@@ -811,16 +811,35 @@ def test_gdrive_picker_token_root_folder_and_import_pdfs(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(PdfStorageService, "revoke_oauth_token", lambda self, token: None)
 
-    sample_pdf_bytes = f"%PDF-1.4\n%picker-test-{uuid.uuid4().hex}\n".encode("utf-8")
+    sample_pdf_bytes = f"%PDF-1.4\n%picker-test-{uuid.uuid4().hex}\n/Type /Page\n/Type /Page\n".encode("utf-8")
+    sample_vocab_json = (
+        '{"folder_name": "Drive Vocab Test", "file_name": "Unit Drive 1", '
+        '"cards": [{"term": "alacrity", "definition": "sự nhanh nhẹn"}, '
+        '{"term": "cogent", "definition": "thuyết phục"}]}'
+    ).encode("utf-8")
+
+    def fake_download_drive_file(self, drive_file_id: str):
+        if drive_file_id == "drive-json-888":
+            return (sample_vocab_json, "Unit Drive 1.json", "application/json")
+        return (sample_pdf_bytes, "Drive Lesson.pdf", "application/pdf")
+
+    monkeypatch.setattr(PdfStorageService, "download_drive_file", fake_download_drive_file)
     monkeypatch.setattr(
         PdfStorageService,
-        "download_drive_file",
-        lambda self, drive_file_id: (sample_pdf_bytes, "Drive Lesson.pdf", "application/pdf"),
+        "list_drive_folder_items",
+        lambda self, folder_id: (
+            [
+                {"id": "drive-pdf-777", "name": "Drive Lesson.pdf", "mimeType": "application/pdf"},
+                {"id": "drive-sub-1", "name": "Drive Vocab Test", "mimeType": "application/vnd.google-apps.folder"},
+            ]
+            if folder_id == "user-chosen-folder-42"
+            else [{"id": "drive-json-888", "name": "Unit Drive 1.json", "mimeType": "application/json"}]
+        ),
     )
     monkeypatch.setattr(
         PdfStorageService,
-        "list_drive_folder_pdfs",
-        lambda self, folder_id: [{"id": "drive-pdf-777", "name": "Drive Lesson.pdf", "mimeType": "application/pdf"}],
+        "save_or_update_drive_pdf",
+        lambda self, *, file_name, content: ("drive-ann-999", "https://drive.google.com/file/d/drive-ann-999/view"),
     )
 
     # Connect Drive first
@@ -870,12 +889,33 @@ def test_gdrive_picker_token_root_folder_and_import_pdfs(monkeypatch, tmp_path):
         assert imp2.json()["imported_count"] == 0
         assert imp2.json()["restored_count"] == 1
 
-        # 5. Sync root folder pulls PDFs directly from user's chosen Drive folder
+        # 5. Sync root folder pulls BOTH PDFs and Flashcard .json decks from subfolders
         sync_res = client.post("/api/v1/gdrive/sync-root-folder?auto_ocr=false")
         assert sync_res.status_code == 200
-        assert sync_res.json()["restored_count"] == 1
-        assert len(sync_res.json()["documents"]) == 1
+        sync_body = sync_res.json()
+        assert sync_body["restored_count"] == 1
+        assert sync_body["imported_vocab_files"] == 1
+        assert sync_body["imported_vocab_cards"] == 2
+        assert len(sync_body["documents"]) == 1
+
+        # Re-syncing does not duplicate flashcard cards
+        sync_res_2 = client.post("/api/v1/gdrive/sync-root-folder?auto_ocr=false")
+        assert sync_res_2.status_code == 200
+        assert sync_res_2.json()["imported_vocab_cards"] == 0
+
+        # 6. Save annotated PDF (with highlights + ink) to Google Drive
+        ann_save = client.post(
+            f"/api/v1/documents/{imported_doc_id}/save-annotated-drive",
+            files={"file": ("Drive Lesson-annotated.pdf", sample_pdf_bytes, "application/pdf")},
+        )
+        assert ann_save.status_code == 200
+        assert ann_save.json()["drive_file_id"] == "drive-ann-999"
+        assert ann_save.json()["file_name"] == "Drive Lesson-annotated.pdf"
     finally:
+        # Clean up synced test vocab folder
+        for f in client.get("/api/v1/vocab/folders").json():
+            if f["name"] == "Drive Vocab Test":
+                client.delete(f"/api/v1/vocab/folders/{f['id']}")
         if imported_doc_id:
             client.delete(f"/api/v1/documents/{imported_doc_id}")
         client.delete("/api/v1/gdrive/disconnect")
