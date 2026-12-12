@@ -1,13 +1,18 @@
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlparse
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
+DEV_AUTH_SECRET_DEFAULT = "dekipdf-dev-secret-change-in-production-2026"
+DEV_OWNER_PASSWORD_DEFAULT = "dekipdf123"
+_LOCAL_CORS_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
 class Settings(BaseSettings):
     """Application settings loaded from environment or .env file."""
+
+    app_env: str = "development"
 
     ai_provider: str = "auto"
     openai_api_key: str = ""
@@ -38,11 +43,11 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     # Authentication & Multi-User
-    auth_secret_key: str = "dekipdf-dev-secret-change-in-production-2026"
+    auth_secret_key: str = DEV_AUTH_SECRET_DEFAULT
     auth_token_expire_hours: int = 168
     google_auth_client_id: str = ""
     default_owner_email: str = "owner@dekipdf.local"
-    default_owner_password: str = "dekipdf123"
+    default_owner_password: str = DEV_OWNER_PASSWORD_DEFAULT
 
     model_config = SettingsConfigDict(
         env_file=BACKEND_DIR / ".env",
@@ -100,3 +105,37 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def validate_production_settings(settings: Settings) -> list[str]:
+    """Fail fast on insecure defaults when APP_ENV=production; return non-fatal warnings."""
+    if settings.app_env.strip().lower() != "production":
+        return []
+
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    secret = settings.auth_secret_key.strip()
+    if not secret or secret == DEV_AUTH_SECRET_DEFAULT or len(secret) < 32:
+        errors.append(
+            "AUTH_SECRET_KEY must be set to a non-default random string of at least 32 characters in production."
+        )
+
+    origins = settings.cors_origin_list
+    non_local_origins = [
+        origin for origin in origins if (urlparse(origin).hostname or "").lower() not in _LOCAL_CORS_HOSTS
+    ]
+    if not origins or not non_local_origins:
+        errors.append(
+            "CORS_ORIGINS must include at least one non-localhost production frontend origin when APP_ENV=production."
+        )
+
+    if errors:
+        raise RuntimeError("Invalid production configuration: " + " | ".join(errors))
+
+    if settings.default_owner_password == DEV_OWNER_PASSWORD_DEFAULT:
+        warnings.append(
+            "DEFAULT_OWNER_PASSWORD is still set to the development default; override it in production."
+        )
+
+    return warnings

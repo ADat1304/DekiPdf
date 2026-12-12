@@ -4,6 +4,7 @@ from datetime import date as date_type, datetime, timezone
 import hashlib
 import io
 import json
+import logging
 from pathlib import Path
 import re
 from urllib.parse import quote
@@ -15,7 +16,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
+from app.config import get_settings, validate_production_settings
 from app.database import engine, get_db, init_db_with_retry
 from app.models import (
     AnnotationItem,
@@ -138,10 +139,13 @@ from app.services.dashboard_service import (
 from app.services.study_service import apply_sm2_review, compute_deck_progress, lookup_pronunciation
 
 settings = get_settings()
+logger = logging.getLogger("dekipdf")
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    for warn in validate_production_settings(settings):
+        logger.warning(warn)
     init_db_with_retry()
     yield
 
