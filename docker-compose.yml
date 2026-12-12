@@ -29,9 +29,9 @@ services:
     env_file:
       - ./backend/.env
     environment:
+      # APP_ENV and CORS_ORIGINS are configured in ./backend/.env (not overridden here)
       DATABASE_URL: mysql+pymysql://${MYSQL_USER:-dekipdf}:${MYSQL_PASSWORD}@db:3306/${MYSQL_DATABASE:-dekipdf}?charset=utf8mb4
       LOCAL_STORAGE_DIR: /app/storage
-      CORS_ORIGINS: http://localhost:${FRONTEND_PORT:-5173},http://127.0.0.1:${FRONTEND_PORT:-5173},http://localhost:3000
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     volumes:

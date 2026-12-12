@@ -6,6 +6,7 @@ frontend/.env
 # Python / Backend
 backend/.venv/
 backend/storage/
+storage/
 backend/__pycache__/
 backend/**/__pycache__/
 backend/.pytest_cache/
@@ -14,5 +15,6 @@ backend/.pytest_cache/
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
+*.tsbuildinfo
 
 docs\superpowers
