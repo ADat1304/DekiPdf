@@ -465,3 +465,100 @@ class PdfStorageService:
             for item in raw_files
             if item.get("id")
         ]
+
+    def save_or_update_drive_pdf(self, *, file_name: str, content: bytes) -> tuple[str, str]:
+        """Upload or update an annotated PDF inside the user's root Drive folder."""
+        token = self._get_drive_access_token()
+        folder_id = self._effective_root_folder_id
+        safe_name = file_name.replace("'", "\\'")
+        q = f"name='{safe_name}' and mimeType='application/pdf' and trashed=false"
+        if folder_id:
+            q = f"'{folder_id}' in parents and {q}"
+
+        existing_id: str | None = None
+        list_resp = httpx.get(
+            GOOGLE_DRIVE_FILES_URL,
+            params={"q": q, "fields": "files(id)", "pageSize": 1},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=20.0,
+        )
+        if list_resp.status_code == 200:
+            files = list_resp.json().get("files") or []
+            if files and files[0].get("id"):
+                existing_id = str(files[0]["id"])
+
+        if existing_id:
+            upd = httpx.patch(
+                f"{GOOGLE_DRIVE_UPLOAD_URL}/{existing_id}",
+                params={"uploadType": "media", "fields": "id"},
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/pdf",
+                },
+                content=content,
+                timeout=60.0,
+            )
+            upd.raise_for_status()
+            drive_id = str(upd.json().get("id") or existing_id)
+        else:
+            metadata: dict[str, object] = {"name": file_name}
+            if folder_id:
+                metadata["parents"] = [folder_id]
+            boundary = f"dekipdf_ann_{uuid.uuid4().hex}"
+            meta_bytes = json.dumps(metadata, ensure_ascii=False).encode("utf-8")
+            body = (
+                f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
+            ).encode("utf-8") + meta_bytes + (
+                f"\r\n--{boundary}\r\nContent-Type: application/pdf\r\n\r\n"
+            ).encode("utf-8") + content + f"\r\n--{boundary}--\r\n".encode("utf-8")
+            create_resp = httpx.post(
+                GOOGLE_DRIVE_UPLOAD_URL,
+                params={"uploadType": "multipart", "fields": "id"},
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": f"multipart/related; boundary={boundary}",
+                },
+                content=body,
+                timeout=60.0,
+            )
+            create_resp.raise_for_status()
+            drive_id = str(create_resp.json()["id"])
+
+        return drive_id, f"https://drive.google.com/file/d/{drive_id}/view"
+
+    def list_drive_folder_items(self, folder_id: str) -> list[dict[str, str]]:
+        """List PDFs, JSON/XLSX flashcard files, and subfolders inside a Google Drive folder."""
+        token = self._get_drive_access_token()
+        q = (
+            f"'{folder_id}' in parents and trashed=false and ("
+            "mimeType='application/pdf' or "
+            "mimeType='application/json' or "
+            "mimeType='text/plain' or "
+            "mimeType='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' or "
+            "mimeType='application/vnd.google-apps.folder'"
+            ")"
+        )
+        resp = httpx.get(
+            GOOGLE_DRIVE_FILES_URL,
+            params={
+                "q": q,
+                "fields": "files(id,name,mimeType)",
+                "orderBy": "modifiedTime desc",
+                "pageSize": 100,
+                "includeItemsFromAllDrives": "true",
+                "supportsAllDrives": "true",
+            },
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=20.0,
+        )
+        resp.raise_for_status()
+        raw_files = resp.json().get("files") or []
+        return [
+            {
+                "id": str(item["id"]),
+                "name": str(item.get("name") or ""),
+                "mimeType": str(item.get("mimeType") or ""),
+            }
+            for item in raw_files
+            if item.get("id")
+        ]

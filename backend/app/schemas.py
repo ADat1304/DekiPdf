@@ -582,6 +582,8 @@ class GdriveImportPdfsOut(BaseModel):
     imported_count: int = 0
     restored_count: int = 0
     skipped_count: int = 0
+    imported_vocab_files: int = 0
+    imported_vocab_cards: int = 0
     warnings: list[str] = Field(default_factory=list)
 
 
