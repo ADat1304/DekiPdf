@@ -49,6 +49,14 @@ class Settings(BaseSettings):
     default_owner_email: str = "owner@dekipdf.local"
     default_owner_password: str = DEV_OWNER_PASSWORD_DEFAULT
 
+    # Rate Limiting & Daily Quotas (0 = unlimited)
+    max_pdf_upload_mb: int = 25
+    auth_rate_limit_per_minute: int = 15
+    daily_upload_limit: int = 20
+    daily_ocr_limit: int = 10
+    daily_ai_extract_limit: int = 30
+    daily_translate_limit: int = 120
+
     model_config = SettingsConfigDict(
         env_file=BACKEND_DIR / ".env",
         env_file_encoding="utf-8",

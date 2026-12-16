@@ -522,3 +522,22 @@ class DeckStudySchedule(Base):
     completed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, nullable=False, default=utcnow)
     updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class UserDailyUsage(Base):
+    __tablename__ = "user_daily_usage"
+    __table_args__ = (
+        UniqueConstraint("user_id", "usage_date", "metric", name="uq_user_daily_usage"),
+        Index("ix_user_daily_usage_lookup", "user_id", "usage_date"),
+    )
+
+    id = Column(String(36), primary_key=True, default=new_uuid)
+    user_id = Column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    usage_date = Column(Date, nullable=False)
+    metric = Column(String(32), nullable=False)
+    count = Column(Integer, nullable=False, default=0)
+    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
