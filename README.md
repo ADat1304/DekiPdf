@@ -29,7 +29,9 @@ docker compose up -d --build
 ```powershell
 cd backend
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
-```
+```\
+### run Becken n Linux
+cd /home/kis/DekiPdf/backend && ./.venv/bin/python -m uvicorn app.main:app --reload --port 8000
 
 Chạy test backend:
 ```powershell
