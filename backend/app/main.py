@@ -114,6 +114,11 @@ from app.services.auth_service import (
 )
 from app.services.exporter import build_vocab_excel_bytes, compile_export, parse_xlsx_cards, safe_filename
 from app.services.ocr_service import is_ocr_available, run_ocr_on_pdf_bytes
+from app.services.rate_limit_service import (
+    consume_daily_quota,
+    enforce_ip_rate_limit,
+    enforce_pdf_size_limit,
+)
 from app.services.storage_service import (
     GOOGLE_DRIVE_OAUTH_SCOPE,
     DriveCredentials,
@@ -291,7 +296,18 @@ def get_auth_config() -> AuthConfigOut:
 
 
 @app.post("/api/v1/auth/register", response_model=AuthTokenOut)
-def register_user(payload: AuthRegisterIn, db: Session = Depends(get_db)) -> AuthTokenOut:
+def register_user(
+    payload: AuthRegisterIn,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> AuthTokenOut:
+    enforce_ip_rate_limit(
+        request,
+        bucket="auth",
+        limit=settings.auth_rate_limit_per_minute,
+        window_seconds=60,
+        detail="Bạn thử đăng ký quá nhiều lần. Vui lòng đợi một lát rồi thử lại.",
+    )
     email = payload.email.strip().lower()
     if "@" not in email or "." not in email.split("@")[-1]:
         raise HTTPException(status_code=422, detail="Địa chỉ email không hợp lệ.")
@@ -317,7 +333,18 @@ def register_user(payload: AuthRegisterIn, db: Session = Depends(get_db)) -> Aut
 
 
 @app.post("/api/v1/auth/login", response_model=AuthTokenOut)
-def login_user(payload: AuthLoginIn, db: Session = Depends(get_db)) -> AuthTokenOut:
+def login_user(
+    payload: AuthLoginIn,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> AuthTokenOut:
+    enforce_ip_rate_limit(
+        request,
+        bucket="auth",
+        limit=settings.auth_rate_limit_per_minute,
+        window_seconds=60,
+        detail="Bạn thử đăng nhập quá nhiều lần. Vui lòng đợi một lát rồi thử lại.",
+    )
     email = payload.email.strip().lower()
     user = db.query(User).filter(User.email == email, User.is_active.is_(True)).first()
     if not user or not verify_password(payload.password, user.password_hash):
@@ -331,7 +358,18 @@ def login_user(payload: AuthLoginIn, db: Session = Depends(get_db)) -> AuthToken
 
 
 @app.post("/api/v1/auth/google", response_model=AuthTokenOut)
-async def login_with_google(payload: GoogleAuthIn, db: Session = Depends(get_db)) -> AuthTokenOut:
+async def login_with_google(
+    payload: GoogleAuthIn,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> AuthTokenOut:
+    enforce_ip_rate_limit(
+        request,
+        bucket="auth",
+        limit=settings.auth_rate_limit_per_minute,
+        window_seconds=60,
+        detail="Bạn thử đăng nhập quá nhiều lần. Vui lòng đợi một lát rồi thử lại.",
+    )
     cfg = get_settings()
     try:
         info = await verify_google_id_token(payload.id_token, cfg.google_auth_client_id)
@@ -1023,6 +1061,7 @@ async def upload_document(
     content = await file.read()
     if not content:
         raise HTTPException(status_code=400, detail="File PDF rỗng.")
+    enforce_pdf_size_limit(len(content), settings.max_pdf_upload_mb)
 
     file_hash = hashlib.sha256(content).hexdigest()
     now = utcnow()
@@ -1047,9 +1086,24 @@ async def upload_document(
     file_name = Path(file.filename or "document.pdf").name
     title = Path(file_name).stem or "Untitled PDF"
 
+    consume_daily_quota(
+        db,
+        current_user.id,
+        "upload",
+        settings.daily_upload_limit,
+        detail=f"Bạn đã đạt giới hạn tải lên {settings.daily_upload_limit} file PDF mới hôm nay. Vui lòng thử lại vào ngày mai.",
+    )
+
     final_content = content
     ocr_applied = False
     if not has_text_layer and auto_ocr and is_ocr_available():
+        consume_daily_quota(
+            db,
+            current_user.id,
+            "ocr",
+            settings.daily_ocr_limit,
+            detail=f"Bạn đã đạt giới hạn chạy OCR {settings.daily_ocr_limit} lượt hôm nay. Bạn vẫn có thể tắt Tự động OCR trong Cài đặt.",
+        )
         try:
             final_content, ocr_applied = await asyncio.to_thread(run_ocr_on_pdf_bytes, content)
             if ocr_applied:
@@ -1106,6 +1160,13 @@ async def ocr_existing_document(
         )
 
     doc = _get_owned_doc(db, doc_id, current_user.id)
+    consume_daily_quota(
+        db,
+        current_user.id,
+        "ocr",
+        settings.daily_ocr_limit,
+        detail=f"Bạn đã đạt giới hạn chạy OCR {settings.daily_ocr_limit} lượt hôm nay. Vui lòng thử lại vào ngày mai.",
+    )
 
     storage = _get_storage(current_user)
     try:
@@ -1489,6 +1550,21 @@ async def extract_flagged(
     doc = None
     if payload.document_id:
         doc = _get_owned_doc(db, payload.document_id, current_user.id)
+
+    requested_provider = (payload.provider or settings.ai_provider or "auto").strip().lower()
+    uses_personal_key = bool((payload.api_key or "").strip())
+    has_server_ai_key = bool(settings.gemini_api_key.strip() or settings.openai_api_key.strip())
+    if requested_provider != "heuristic" and not uses_personal_key and has_server_ai_key:
+        consume_daily_quota(
+            db,
+            current_user.id,
+            "ai_extract",
+            settings.daily_ai_extract_limit,
+            detail=(
+                f"Bạn đã dùng hết {settings.daily_ai_extract_limit} lượt quét AI miễn phí của hệ thống hôm nay. "
+                "Bạn có thể nhập API Key cá nhân trong Cài đặt hoặc chọn chế độ Offline (Heuristic)."
+            ),
+        )
 
     result = await extract_flagged_items(payload, settings)
 

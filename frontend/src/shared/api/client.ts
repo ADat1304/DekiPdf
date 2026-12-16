@@ -37,6 +37,12 @@ export async function parseError(res: Response, fallback: string): Promise<strin
   } catch {
     // ignore
   }
+  if (res.status === 413) {
+    return 'File tải lên vượt quá dung lượng cho phép.';
+  }
+  if (res.status === 429) {
+    return 'Bạn thao tác quá nhanh hoặc đã đạt giới hạn lượt dùng hôm nay. Vui lòng thử lại sau.';
+  }
   return `${fallback} (${res.status})`;
 }
 

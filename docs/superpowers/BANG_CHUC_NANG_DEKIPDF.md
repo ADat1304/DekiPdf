@@ -1,8 +1,8 @@
-# Bảng Chức Năng Dự Án DekiPdf & Đề Xuất Mở Rộng
+# Bảng Chức Năng Dự Án DekiPdf & Roadmap Ưu Tiên
 
-**Dự án:** DekiPdf — Nền tảng đọc tài liệu PDF tiếng Anh, ghi chú, trích xuất AI và ôn tập Flashcard SRS  
+**Dự án:** DekiPdf — Nền tảng đọc tài liệu PDF tiếng Anh, ghi chú, trích xuất AI và ôn tập Flashcard SRS theo lộ trình hằng ngày  
 **Kiến trúc:** React 18 + Vite + TypeScript + React Router | FastAPI + SQLAlchemy + MySQL 8.0 | OCRmyPDF + Tesseract | Google Drive OAuth2 & Picker | Gemini / OpenAI API  
-**Ngày tổng hợp:** 2026-12-10
+**Ngày cập nhật:** 2026-12-16
 
 ---
 
@@ -13,7 +13,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **AUTH-01** | Đăng ký / Đăng nhập Email & Mật khẩu | Tạo tài khoản mới, hash mật khẩu bằng `scrypt`, cấp JWT HS256 Bearer Token, tự kiểm tra phiên khi mở lại app. | `/login`, `/register` · `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/auth/me` | Đã hoàn thành |
 | **AUTH-02** | Đăng ký / Đăng nhập bằng Google | Tích hợp Google Identity Services (ID Token), tự tạo tài khoản mới hoặc tự liên kết nếu trùng email đã đăng ký (`auth_provider = both`). | `/login`, `/register` · `GET /api/v1/auth/config`, `POST /api/v1/auth/google` | Đã hoàn thành |
-| **AUTH-03** | Cô lập dữ liệu đa người dùng (FK) | Mọi bảng gốc (`pdf_documents`, `vocab_folders`, `export_presets`, `study_sessions`) đều gắn khóa ngoại `user_id -> users.id`; ràng buộc `UNIQUE(user_id, file_hash)` cho phép nhiều người cùng tải 1 file PDF độc lập. | Toàn bộ `/api/v1/*` qua dependency `get_current_user` | Đã hoàn thành |
+| **AUTH-03** | Cô lập dữ liệu đa người dùng (FK) | Mọi bảng gốc (`pdf_documents`, `vocab_folders`, `export_presets`, `study_sessions`, `daily_study_plans`, `deck_study_schedules`) đều gắn `user_id -> users.id`; ràng buộc `UNIQUE(user_id, file_hash)` cho phép nhiều người cùng tải 1 file PDF độc lập. | Toàn bộ `/api/v1/*` qua dependency `get_current_user` | Đã hoàn thành |
 
 ### 1.2. Thư viện Tài liệu & Kết nối Google Drive Cá Nhân
 | Mã | Chức năng | Mô tả chi tiết | Route UI / API chính | Trạng thái |
@@ -42,43 +42,58 @@
 ### 1.5. Học Flashcard SRS, Phát âm & Quản lý Thư mục Từ vựng
 | Mã | Chức năng | Mô tả chi tiết | Route UI / API chính | Trạng thái |
 | :--- | :--- | :--- | :--- | :--- |
-| **STD-01** | Trang chủ Học Flashcard & Tiến độ % SRS | Hiển thị khu vực **Gần đây mới mở** (tối đa 4 bài gần nhất), danh sách thư mục/file & bộ thẻ PDF kèm thanh tiến độ `%` theo SRS (`mastered + 0.5 * learning`) và badge số thẻ cần ôn hôm nay. | `/study`, `/study/library` · `GET /api/v1/study/overview` | Đã hoàn thành |
-| **STD-02** | Tách trang Xem trước & Chế độ Vào học tập trung | Trang ngoài (`/study/file/:id`, `/study/doc/:id`, `/study/all`) hiển thị thẻ gọn để lướt xem & quản lý; bấm **Vào học** mở URL riêng (`/learn`) ẩn toàn bộ Header/Sidebar, tập trung lật thẻ với 4 mức đánh giá **Quên / Khó / Tốt / Dễ** (thuật toán SM-2) và màn hình tổng kết vòng học. | `/study/...`, `/study/.../learn` · `POST /api/v1/study/cards/{id}/review`, `POST /api/v1/study/sessions` | Đã hoàn thành |
+| **STD-01** | Trang chủ Học Flashcard & Đồng bộ Reset `00:00` | Hiển thị khu vực **Tiếp tục học** & Thư viện bộ thẻ kèm trạng thái SRS (`Hẹn ôn DD/MM`, `Hẹn học DD/MM`, `Chưa lên lộ trình`) và tiến độ `%` theo ngày tự động reset về `0%` lúc `00:00` giờ local. | `/study`, `/study/library` · `GET /api/v1/study/overview?study_date=...` | Đã hoàn thành |
+| **STD-02** | Chế độ Vào học tập trung & Đồng bộ Lộ trình | Trang ngoài (`/study/file/:id`) cho xem trước, lọc thẻ & quản lý; bấm **Vào học** mở URL riêng (`/learn`) ẩn Header/Sidebar, đánh giá **Quên / Khó / Tốt / Dễ** (SM-2), đồng bộ trực tiếp tiến độ hôm nay và tự kích hoạt lộ trình SRS khi đạt `100% Dễ`. | `/study/...`, `/study/.../learn` · `POST /api/v1/study/cards/{id}/review`, `POST /api/v1/study/sessions` | Đã hoàn thành |
 | **STD-03** | Phát âm chuẩn Anh–Anh (UK) / Anh–Mỹ (US) & IPA | Tra từ điển lấy phiên âm IPA và audio MP3 phát âm người thật giọng UK/US (tự động dự phòng Web Speech TTS cho cụm từ dài). | `/study/*` · `GET /api/v1/study/pronounce` | Đã hoàn thành |
 | **VOC-01** | Thư mục & File từ vựng đồng bộ Google Drive | Tạo/xóa thư mục & file từ vựng theo chủ đề, thêm thẻ bổ sung, import thẻ từ PDF, lưu bộ thẻ từ trang Review vào thư mục và đồng bộ file JSON lên Google Drive. | `/study/create`, `/study/file/:id` · `/api/v1/vocab/folders/*`, `/api/v1/vocab/files/*` | Đã hoàn thành |
 | **VOC-02** | Nhập / Xuất danh sách từ vựng bằng Excel | Tải file Excel mẫu (`.xlsx`), xuất toàn bộ thẻ trong file từ vựng ra `.xlsx`, và nhập hàng loạt từ vựng từ file `.xlsx` (tự lọc dòng trống/trùng lặp). | `/study/file/:id` · `GET /vocab/excel-template`, `GET /export-excel`, `POST /import-excel` | Đã hoàn thành |
 
-### 1.6. Cài đặt, Phím tắt & Giao diện Đa thiết bị
+### 1.6. Tổng quan Hằng ngày, Lịch nhiều ngày & Lộ trình Bộ thẻ *(Mới cập nhật)*
 | Mã | Chức năng | Mô tả chi tiết | Route UI / API chính | Trạng thái |
 | :--- | :--- | :--- | :--- | :--- |
-| **SET-01** | Trang Cài đặt tập trung | Bật/tắt `Ctrl + Cuộn chuột` zoom PDF, tự động OCR khi upload, chọn giao diện **Sáng / Tối**, chọn mặt trước thẻ (Anh → Việt / Việt → Anh), cấu hình AI Provider/API Key/Model. | `/settings` | Đã hoàn thành |
-| **SET-02** | Tùy chỉnh Phím tắt bàn phím | Cho phép người dùng tự gán lại toàn bộ phím tắt (lật thẻ, đánh giá 1–4, chuyển trang PDF, công cụ vẽ...) và khôi phục mặc định. | `/settings` | Đã hoàn thành |
-| **UX-01** | Giao diện Mobile Responsive & Điều hướng Back | Bottom Tab Bar cố định cho điện thoại (`≤ 768px`), Drawer trượt thư mục trên trang Học Flashcard, lưới nút SRS 2×2, hỗ trợ `100dvh` & `safe-area-inset-bottom`, nút Back quay đúng trang trước. | Toàn bộ ứng dụng | Đã hoàn thành |
+| **DASH-01** | Bảng Tổng quan Hằng ngày, Streak & Check-in | Màn hình mặc định `/dashboard`: hiển thị ngọn lửa chuỗi ngày học (`StreakFlame`), thanh tuần `T2–CN`, lộ trình tuần tự từng bài đạt `100% Dễ`, bước **Tổng hợp cuối buổi** (nhắc lại nhanh 1 lượt để Check-in) và danh sách **Từ hay quên hôm nay** (tự reset `00:00`). | `/dashboard`, `/dashboard/synthesis` · `GET /api/v1/dashboard/today`, `POST/DELETE /dashboard/today/decks`, `GET/POST /dashboard/today/synthesis/*` | Đã hoàn thành |
+| **DASH-02** | Bảng `deck_study_schedules` & Tự dời lịch khi bỏ lỡ | Lưu từng buổi học của từng bộ thẻ theo chu kỳ Ebbinghaus `1 → 3 → 7 → 14 → 30 → 60` ngày (`stage 0..6`). Nếu quá `00:00` chưa học xong, ngày cũ được lưu vết `rescheduled` (*Chuyển sang ngày tiếp theo*) và mốc ôn tự động dời sang hôm nay cùng toàn bộ các mốc dự kiến sau nó. | Bảng `deck_study_schedules` · `sync_user_deck_schedules` | Đã hoàn thành |
+| **DASH-03** | Lịch tháng tương tác, Chi tiết từng ngày & Lên lịch trước | Bấm chọn **bất kỳ ngày nào** (quá khứ / hôm nay / tương lai) trên thanh tuần hoặc **Lịch tháng** để xem chi tiết từng bộ thẻ của ngày đó (đã xong, bị dời, dự kiến SRS) và chủ động **lên lịch trước bài mới** cho ngày tương lai. | `/dashboard` · `GET /api/v1/dashboard/calendar`, `GET /api/v1/dashboard/day`, `POST/DELETE /api/v1/dashboard/schedule` | Đã hoàn thành |
+| **DASH-04** | Tab Lộ trình & Lịch sử cho từng bộ thẻ | Tab `Lộ trình & Lịch sử` ngay trong trang bộ thẻ (`/study/file/:id?tab=roadmap`): hiển thị timeline dọc từ các mốc đã hoàn thành / ngày bị dời → mốc hiện tại → các mốc dự kiến tới `Mốc 60 ngày`, kèm nút **"Bắt đầu lộ trình hôm nay"**. | `/study/file/:id?tab=roadmap` · `GET /api/v1/study/vocab-files/{file_id}/roadmap` | Đã hoàn thành |
+
+### 1.7. Cài đặt, Phím tắt, Giao diện & Hạ tầng Deploy
+| Mã | Chức năng | Mô tả chi tiết | Route UI / API chính | Trạng thái |
+| :--- | :--- | :--- | :--- | :--- |
+| **SET-01** | Trang Cài đặt chia mục tập trung | Sidebar 5 nhóm: Đọc PDF & Giao diện (zoom, OCR, Sáng/Tối, mặt trước thẻ), Phím tắt, AI Provider/API Key/Model, Google Drive cá nhân, Trạng thái Hệ thống. | `/settings` | Đã hoàn thành |
+| **SET-02** | Tùy chỉnh Phím tắt bàn phím | Tự gán lại toàn bộ phím tắt (lật thẻ, đánh giá 1–4, chuyển trang PDF, công cụ vẽ...) và khôi phục mặc định. | `/settings` | Đã hoàn thành |
+| **UX-01** | Giao diện Mobile Responsive & Điều hướng Back | Bottom Tab Bar 4 mục cho điện thoại (`≤ 768px`), Drawer trượt thư mục trên `/study`, lưới nút SRS 2×2, hỗ trợ `100dvh` & `safe-area-inset-bottom`, nút Back quay đúng trang trước. | Toàn bộ ứng dụng | Đã hoàn thành |
+| **OPS-01** | Bảo vệ cấu hình Production & Docker/Nginx linh hoạt | `APP_ENV=production` tự kiểm tra fail-fast `AUTH_SECRET_KEY` và `CORS_ORIGINS` lúc khởi động; Backend Dockerfile hỗ trợ `${PORT:-8000}`; Frontend Nginx sinh cấu hình động theo `PORT` & `BACKEND_UPSTREAM` (chạy được cả Docker Compose lẫn standalone). | `backend/app/config.py`, `backend/Dockerfile`, `frontend/Dockerfile`, `frontend/docker-entrypoint-nginx.sh` | Đã hoàn thành |
+| **OPS-02** | Rate Limit API & Giới hạn Quota (`NEW-11`) | Chống brute-force đăng nhập/đăng ký theo IP (15 lần/phút → `429 Retry-After`), giới hạn dung lượng PDF (25MB → `413`), hạn mức ngày theo user trong bảng `user_daily_usage` (Upload 20, OCR 10, AI server-key 30; miễn quota nếu dùng API key cá nhân hoặc Heuristic). | `backend/app/services/rate_limit_service.py`, `user_daily_usage` | Đã hoàn thành |
 
 ---
 
-## Phần 2: Bảng Đề Xuất Chức Năng Có Thể Bổ Sung Thêm (Roadmap)
+## Phần 2: Roadmap Đề Xuất (Đã Sắp Xếp Lại Theo Mức Độ Cần Thiết)
 
-### Nhóm Ưu tiên Cao (`P0` — Nên bổ sung sớm khi đưa cho người khác dùng)
-| Mã | Tên chức năng đề xuất | Phân hệ | Giá trị mang lại cho người dùng | Độ phức tạp | Ghi chú kỹ thuật |
+### Nhóm `P0` — Thực sự cần thiết ngay (Trước / ngay khi mở Public Beta)
+| Mã | Tên chức năng đề xuất | Phân hệ | Lý do ưu tiên cao nhất | Độ phức tạp | Ghi chú kỹ thuật |
 | :--- | :--- | :--- | :--- | :---: | :--- |
-| **NEW-01** | **Chế độ Kiểm tra Trắc nghiệm (Quiz) & Gõ từ (Write / Dictation)** | Học Flashcard | Ghi nhớ chủ động sâu hơn nhiều so với chỉ lật thẻ (giống Quizlet Learn / Test / Spell); tận dụng luôn audio UK/US để luyện nghe – chép chính tả. | Trung bình | Bảng `study_sessions` đã có sẵn enum `mode = ('flip', 'quiz', 'write')` chỉ cần xây UI & logic sinh 3 đáp án nhiễu từ cùng bộ thẻ. |
-| **NEW-02** | **Biểu đồ Chuỗi ngày học (Streak) & Thống kê học tập** | Học Flashcard | Tạo động lực học mỗi ngày (số thẻ đã ôn hôm nay, chuỗi ngày liên tiếp, tỷ lệ nhớ 7 ngày gần nhất, heatmap giống Anki/GitHub). | Nhỏ – Trung bình | Dữ liệu đã có sẵn trong `study_sessions` và `card_study_progress.last_reviewed_at`. |
-| **NEW-03** | **Quên mật khẩu, Đổi mật khẩu & Chỉnh sửa hồ sơ cá nhân** | Tài khoản | Thiết yếu khi deploy public cho người dùng thật (đổi tên hiển thị, đổi mật khẩu, reset mật khẩu qua email SMTP / Resend). | Trung bình | Thêm bảng `password_reset_tokens` và trang Profile trong `/settings`. |
-| **NEW-04** | **Tìm kiếm toàn cục (Global Search)** | Toàn hệ thống | Tìm nhanh 1 từ vựng hoặc tài liệu xuyên suốt mọi PDF, ghi chú và thư mục từ vựng bằng `Ctrl + K`. | Nhỏ | Thêm 1 endpoint `GET /api/v1/search?q=...` lọc theo `current_user.id`. |
+| **NEW-11** | ~~**Rate Limit API & Giới hạn Quota (Upload / OCR / AI)**~~ | Bảo mật & Hạ tầng | **Đã hoàn thành (OPS-02).** Đã bật giới hạn IP Auth, giới hạn 25MB PDF (`413`) và quota ngày trong `user_daily_usage` (`429`). | Nhỏ – Trung bình | Xem mục **OPS-02** ở Phần 1.7. |
+| **NEW-05** | **Tra từ điển / Dịch nhanh 1 click ngay trên trang PDF** | Đọc PDF | **Điểm ăn tiền lớn nhất của DekiPdf:** bôi đen từ/cụm trên PDF hiện ngay nghĩa tiếng Việt, từ loại, IPA, loa UK/US và nút 1 click lưu thành thẻ — giải quyết trực tiếp nỗi đau lớn nhất khi đọc tài liệu tiếng Anh. | Trung bình | Kết hợp `/api/v1/study/pronounce` + endpoint dịch nhanh (có cache) ngay trong popover bôi đen của `ReaderPage`. |
+| **NEW-10** | **Import nhanh từ Quizlet (dán text `Tab / Xuống dòng`)** | Thư mục từ vựng | **Công nhỏ, hiệu quả kéo user cực lớn:** giúp người học chuyển toàn bộ bộ thẻ có sẵn từ Quizlet/Anki/Excel sang DekiPdf trong 10 giây mà không cần tạo file `.xlsx`. | Nhỏ | Tận dụng ngược logic delimiter của `exporter.py`, thêm modal "Dán nhanh từ Quizlet" ở trang Tạo bộ thẻ & `DeckPage`. |
+| **NEW-03** | **Đổi mật khẩu, Quên mật khẩu & Chỉnh sửa hồ sơ** | Tài khoản | Thiết yếu khi có người dùng đăng ký bằng Email + Mật khẩu. *(Nên làm trước Đổi tên + Đổi mật khẩu; gắn gửi email Reset Password qua Resend/SMTP khi có domain).* | Trung bình | Thêm mục Hồ sơ trong `/settings` và bảng `password_reset_tokens` cho luồng quên mật khẩu. |
 
-### Nhóm Tăng Trải Nghiệm Học Tiếng Anh (`P1` — Tạo điểm khác biệt vượt trội)
-| Mã | Tên chức năng đề xuất | Phân hệ | Giá trị mang lại cho người dùng | Độ phức tạp | Ghi chú kỹ thuật |
+### Nhóm `P1` — Nên làm ở Đợt 2 (Tăng chiều sâu ghi nhớ & trải nghiệm mobile)
+| Mã | Tên chức năng đề xuất | Phân hệ | Giá trị mang lại | Độ phức tạp | Ghi chú kỹ thuật |
 | :--- | :--- | :--- | :--- | :---: | :--- |
-| **NEW-05** | **Tra từ điển / Dịch nhanh 1 click ngay trên trang PDF** | Đọc PDF | Khi bôi đen 1 từ hoặc câu trên PDF, hiện ngay nghĩa tiếng Việt, từ loại, IPA và nút nghe phát âm UK/US trong popover trước khi lưu thẻ. | Trung bình | Gọi kết hợp `/api/v1/study/pronounce` + endpoint dịch nhanh (Gemini/OpenAI hoặc dictionary API) có cache. |
-| **NEW-06** | **AI tạo câu ví dụ, Collocation & Từ đồng nghĩa cho thẻ** | Học Flashcard | Bấm 1 nút trên thẻ để AI bổ sung 2 câu ví dụ thực tế, cụm từ đi kèm (collocations) và từ đồng nghĩa/trái nghĩa — cực hữu ích cho IELTS/TOEIC. | Nhỏ – Trung bình | Thêm cột JSON `extra_notes` vào `flashcard_drafts` và 1 endpoint `POST /api/v1/study/cards/{id}/enrich`. |
-| **NEW-07** | **Chia sẻ bộ thẻ công khai (Share Link / Clone Deck)** | Thư mục & Cộng đồng | Người dùng tạo link chỉ đọc để chia sẻ bộ từ vựng cho bạn bè/học viên, người nhận bấm "Lưu về thư viện của tôi" để clone bộ thẻ về học. | Trung bình | Thêm `share_token`, `is_public` vào `vocab_files` + route `/shared/:token`. |
-| **NEW-08** | **Gắn Tag & Phân loại độ khó / Chủ đề cho thẻ** | Review & Study | Gắn nhãn (`#ielts`, `#phrasal-verb`, `#grammar`) để lọc ôn tập chéo nhiều tài liệu theo chủ đề thay vì chỉ theo từng file. | Trung bình | Thêm bảng `tags` & `card_tags` hoặc cột JSON tags. |
-| **NEW-09** | **Nhắc nhở ôn tập thẻ đến hạn (Daily Reminder / PWA)** | Mobile & Study | Đóng gói thành **PWA** (cài ra màn hình chính điện thoại như app thật), hỗ trợ thông báo nhắc ôn khi có thẻ SRS đến hạn. | Trung bình | Thêm `manifest.webmanifest`, Service Worker cơ bản + Web Push hoặc nhắc lịch qua email. |
+| **NEW-01** | **Chế độ Kiểm tra Gõ từ (Write / Dictation) & Trắc nghiệm (Quiz)** | Học Flashcard | Tránh "ảo tưởng đã nhớ" khi chỉ lật thẻ; tận dụng audio UK/US để luyện nghe – gõ chính tả. *(Nên kiểm chứng từ khảo sát người dùng để chọn làm 1 chế độ hiệu quả nhất trước).* | Trung bình | Bảng `study_sessions` đã có sẵn enum `mode = ('flip', 'quiz', 'write')`. |
+| **NEW-09** | **Đóng gói PWA cơ bản (Cài ra màn hình điện thoại)** | Mobile | Mở DekiPdf full-screen trên điện thoại như app thật, không bị thanh địa chỉ chiếm diện tích khi lật thẻ. *(Chưa cần làm Web Push notification ở giai đoạn này).* | Nhỏ | Thêm `manifest.webmanifest`, bộ icon và Service Worker tối giản. |
 
-### Nhóm Vận Hành & Mở Rộng Khi Deploy (`P2` — Sản phẩm thương mại / Đội nhóm)
-| Mã | Tên chức năng đề xuất | Phân hệ | Giá trị mang lại cho người dùng | Độ phức tạp | Ghi chú kỹ thuật |
-| :--- | :--- | :--- | :--- | :---: | :--- |
-| **NEW-10** | **Import thẻ từ Quizlet / Anki (`.apkg` / text dán nhanh)** | Thư mục từ vựng | Giúp người dùng chuyển toàn bộ bộ thẻ cũ từ Quizlet/Anki sang DekiPdf trong 10 giây bằng cách dán text (`Tab / Xuống dòng`) hoặc tải file. | Nhỏ | Tận dụng ngược lại logic delimiter của `exporter.py`, thêm modal "Dán nhanh từ Quizlet" ở trang Tạo bộ thẻ. |
-| **NEW-11** | **Giới hạn dung lượng & Rate Limit API (Quota)** | Bảo mật & Hạ tầng | Bảo vệ server và chi phí AI Key khi mở public (giới hạn số lượt gọi AI/ngày, dung lượng upload PDF mỗi user, chống spam đăng nhập). | Nhỏ – Trung bình | Middleware rate-limit (SlowAPI / Redis) + cột quota trên `users`. |
-| **NEW-12** | **Trang Quản trị (Admin Dashboard) & Backup tự động** | Vận hành | Theo dõi số user, dung lượng lưu trữ, lỗi OCR/AI và lịch backup tự động database MySQL. | Trung bình | Thêm cột `role` (`user`/`admin`) vào `users` + màn hình `/admin`. |
+### Nhóm `P2` — Hoãn / Chưa cần thiết lúc này (YAGNI — chỉ làm khi có nhu cầu rõ ràng)
+| Mã | Tên chức năng đề xuất | Phân hệ | Lý do nên hoãn |
+| :--- | :--- | :--- | :--- |
+| **NEW-04** | **Tìm kiếm toàn cục (`Ctrl + K`)** | Toàn hệ thống | Mỗi màn hình (`/library`, `/study`, `/review`) đều đã có ô tìm kiếm riêng; chưa cần khi người dùng mới có ít tài liệu. |
+| **NEW-06** | **AI tạo câu ví dụ, Collocation & Từ đồng nghĩa** | Học Flashcard | Tốn thêm token AI và dễ làm mặt sau thẻ quá dài. Chỉ nên làm nếu khảo sát cho thấy người học thực sự cần. |
+| **NEW-07** | **Chia sẻ bộ thẻ công khai (Share Link / Clone Deck)** | Cộng đồng | Chỉ phát huy khi có cộng đồng/giáo viên dùng để phát bài; kéo theo bài toán phân quyền public và kiểm duyệt nội dung rác. |
+| **NEW-08** | **Gắn Tag & Phân loại chéo nhiều tài liệu** | Review & Study | Hệ thống đã có `Thư mục → Bộ thẻ` và lộ trình SRS theo bộ thẻ; thêm Tag sớm làm rối UI và phức tạp logic lọc ôn. |
+| **NEW-12** | **Trang Quản trị (Admin Dashboard) & UI Backup** | Vận hành | Chưa cần khi dưới vài trăm user; dùng cron `mysqldump` trên VPS và xem log Docker là đủ an toàn & tiết kiệm công. |
+
+---
+
+### Lưu ý vận hành khi đưa ra Public Beta
+1. **Google Drive OAuth (`DRV-01/02/03`):** Trước khi hoàn tất quy trình xác minh ứng dụng (App Verification) của Google, chế độ Testing chỉ hỗ trợ tối đa 100 email test. Luôn giữ **Local Storage** làm mặc định mượt mà cho người dùng chưa kết nối Drive.
+2. **Tác vụ nặng OCR (`LIB-03`):** `OCRmyPDF` tiêu thụ nhiều CPU/RAM — nên triển khai kèm **`NEW-11`** (giới hạn kích thước PDF & rate limit) ngay khi mở public.
