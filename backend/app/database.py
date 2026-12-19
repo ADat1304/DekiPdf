@@ -39,26 +39,60 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
-def init_db_with_retry(max_attempts: int = 12, delay_seconds: float = 2.0) -> None:
-    """Create tables (retrying briefly while MySQL container finishes booting) and seed presets."""
-    from app import models  # noqa: F401
-    from app.models import ExportPreset
+BASELINE_REVISION = "0001_baseline"
 
-    last_exc: Exception | None = None
+
+def _alembic_config():
+    from alembic.config import Config
+
+    cfg = Config()
+    cfg.set_main_option("script_location", str(Path(__file__).resolve().parent / "migrations"))
+    return cfg
+
+
+def _run_migrations() -> None:
+    """Bring the schema to Alembic head.
+
+    - empty DB: create_all, stamp head
+    - DB from before Alembic: legacy ALTERs (reach baseline), stamp baseline, upgrade
+    - versioned DB: upgrade
+    """
+    from alembic import command
+
+    from app import models  # noqa: F401
+
+    cfg = _alembic_config()
+    tables = set(inspect(engine).get_table_names())
+    if not tables:
+        Base.metadata.create_all(bind=engine)
+        command.stamp(cfg, "head")
+        return
+    if "alembic_version" not in tables:
+        # create_all here only fills baseline tables; a later revision that creates a table
+        # would clash for a DB still unversioned by then (every DB gets stamped on first boot).
+        Base.metadata.create_all(bind=engine)
+        _legacy_upgrade()
+        command.stamp(cfg, BASELINE_REVISION)
+    command.upgrade(cfg, "head")
+
+
+def init_db_with_retry(max_attempts: int = 12, delay_seconds: float = 2.0) -> None:
+    """Migrate schema (retrying briefly while MySQL container finishes booting) and seed presets."""
     for attempt in range(1, max_attempts + 1):
         try:
-            Base.metadata.create_all(bind=engine)
+            inspect(engine).get_table_names()  # connectivity probe
             break
-        except Exception as exc:
-            last_exc = exc
+        except Exception:
             if attempt == max_attempts:
                 raise
             time.sleep(delay_seconds)
 
-    if last_exc and attempt == max_attempts:
-        raise last_exc
+    _run_migrations()
+    _seed_presets()
 
-    # Safe additive column migrations for existing databases
+
+def _legacy_upgrade() -> None:
+    """Pre-Alembic additive migrations. Delete once every deployed DB has an alembic_version row."""
     inspector = inspect(engine)
     table_names = set(inspector.get_table_names())
     if "vocab_files" in table_names:
@@ -175,6 +209,11 @@ def init_db_with_retry(max_attempts: int = 12, delay_seconds: float = 2.0) -> No
                                 f"FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
                             )
                         )
+
+
+
+def _seed_presets() -> None:
+    from app.models import ExportPreset
 
     with SessionLocal() as db:
         existing_count = db.query(ExportPreset).count()
