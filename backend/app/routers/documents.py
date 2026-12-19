@@ -1,0 +1,560 @@
+import asyncio
+import hashlib
+from pathlib import Path
+
+from fastapi import Depends, File, Form, HTTPException, Response, UploadFile
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models import (
+    AnnotationItem,
+    ExtractionBatch,
+    FlashcardDraft,
+    PdfDocument,
+    PdfInkStroke,
+    User,
+    utcnow,
+)
+from app.schemas import (
+    AnnotationCreateIn,
+    AnnotationOut,
+    AnnotationUpdateIn,
+    DocumentOcrOut,
+    DocumentSummaryOut,
+    DocumentUpdateIn,
+    DocumentUploadOut,
+    DocumentWorkspaceOut,
+    FlashcardDraftOut,
+    InkStrokeCreateIn,
+    InkStrokeOut,
+    InkStrokeUpdateIn,
+    PdfDocumentOut,
+)
+from app.services.ocr_service import is_ocr_available, run_ocr_on_pdf_bytes
+from fastapi import APIRouter
+from app.deps import (
+    _read_upload,
+    _get_storage,
+    get_current_user,
+    _get_owned_doc,
+)
+
+router = APIRouter()
+
+
+# --- Documents & PDF Storage (MySQL + Google Drive) ---
+
+
+@router.get("/api/v1/documents", response_model=list[DocumentSummaryOut])
+def list_documents(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[DocumentSummaryOut]:
+    docs = (
+        db.query(PdfDocument)
+        .filter(PdfDocument.user_id == current_user.id)
+        .order_by(PdfDocument.last_opened_at.desc())
+        .all()
+    )
+    if not docs:
+        return []
+    doc_ids = [d.id for d in docs]
+
+    ann_counts = dict(
+        db.query(AnnotationItem.document_id, func.count(AnnotationItem.id))
+        .filter(AnnotationItem.document_id.in_(doc_ids))
+        .group_by(AnnotationItem.document_id)
+        .all()
+    )
+    flagged_counts = dict(
+        db.query(AnnotationItem.document_id, func.count(AnnotationItem.id))
+        .filter(AnnotationItem.document_id.in_(doc_ids), AnnotationItem.is_flagged.is_(True))
+        .group_by(AnnotationItem.document_id)
+        .all()
+    )
+    draft_counts = dict(
+        db.query(FlashcardDraft.document_id, func.count(FlashcardDraft.id))
+        .filter(FlashcardDraft.document_id.in_(doc_ids), FlashcardDraft.review_status != "superseded")
+        .group_by(FlashcardDraft.document_id)
+        .all()
+    )
+
+    result: list[DocumentSummaryOut] = []
+    for d in docs:
+        base = PdfDocumentOut.model_validate(d).model_dump()
+        result.append(
+            DocumentSummaryOut(
+                **base,
+                annotation_count=ann_counts.get(d.id, 0),
+                flagged_count=flagged_counts.get(d.id, 0),
+                draft_count=draft_counts.get(d.id, 0),
+            )
+        )
+    return result
+
+
+@router.post("/api/v1/documents/upload", response_model=DocumentUploadOut)
+async def upload_document(
+    file: UploadFile = File(...),
+    total_pages: int = Form(1),
+    has_text_layer: bool = Form(True),
+    auto_ocr: bool = Form(True),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DocumentUploadOut:
+    content = await _read_upload(file, require_pdf=True)
+    if not content:
+        raise HTTPException(status_code=400, detail="File PDF rỗng.")
+
+    file_hash = hashlib.sha256(content).hexdigest()
+    now = utcnow()
+    existing = (
+        db.query(PdfDocument)
+        .filter(PdfDocument.user_id == current_user.id, PdfDocument.file_hash == file_hash)
+        .first()
+    )
+
+    if existing:
+        existing.last_opened_at = now
+        existing.total_pages = max(1, total_pages)
+        existing.has_text_layer = bool(existing.has_text_layer or has_text_layer)
+        db.commit()
+        db.refresh(existing)
+        return DocumentUploadOut(
+            document=PdfDocumentOut.model_validate(existing),
+            is_restored=True,
+            ocr_applied=False,
+        )
+
+    file_name = Path(file.filename or "document.pdf").name
+    title = Path(file_name).stem or "Untitled PDF"
+
+    final_content = content
+    ocr_applied = False
+    if not has_text_layer and auto_ocr and is_ocr_available():
+        try:
+            final_content, ocr_applied = await asyncio.to_thread(run_ocr_on_pdf_bytes, content)
+            if ocr_applied:
+                has_text_layer = True
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Lỗi OCR PDF scan: {exc}") from exc
+
+    storage = _get_storage(current_user)
+    storage_key = f"{current_user.id[:8]}_{file_hash}"
+    try:
+        storage_type, storage_ref = storage.save_pdf(
+            file_hash=storage_key,
+            file_name=file_name,
+            content=final_content,
+        )
+    except Exception as exc:
+        mode_label = "gdrive" if storage.is_gdrive_enabled else "local"
+        raise HTTPException(status_code=502, detail=f"Lỗi lưu file PDF ({mode_label}): {exc}") from exc
+
+    doc = PdfDocument(
+        user_id=current_user.id,
+        file_hash=file_hash,
+        file_name=file_name,
+        title=title,
+        file_size_bytes=len(final_content),
+        total_pages=max(1, total_pages),
+        has_text_layer=has_text_layer,
+        storage_type=storage_type,
+        storage_ref=storage_ref,
+        last_export_preset_id="preset-quizlet-tab",
+        created_at=now,
+        last_opened_at=now,
+    )
+    db.add(doc)
+    db.commit()
+    db.refresh(doc)
+    return DocumentUploadOut(
+        document=PdfDocumentOut.model_validate(doc),
+        is_restored=False,
+        ocr_applied=ocr_applied,
+    )
+
+
+@router.post("/api/v1/documents/{doc_id}/ocr", response_model=DocumentOcrOut)
+async def ocr_existing_document(
+    doc_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DocumentOcrOut:
+    if not is_ocr_available():
+        raise HTTPException(
+            status_code=501,
+            detail="Máy chủ chưa cài đặt OCRmyPDF / Tesseract (chạy qua Docker để có sẵn OCR).",
+        )
+
+    doc = _get_owned_doc(db, doc_id, current_user.id)
+
+    storage = _get_storage(current_user)
+    try:
+        raw_bytes = storage.load_pdf(
+            file_hash=doc.file_hash,
+            storage_type=doc.storage_type,
+            storage_ref=doc.storage_ref,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Không thể tải PDF để OCR: {exc}") from exc
+
+    try:
+        ocr_bytes, ocr_applied = await asyncio.to_thread(run_ocr_on_pdf_bytes, raw_bytes)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Lỗi OCR PDF scan: {exc}") from exc
+
+    if ocr_applied:
+        old_type = doc.storage_type
+        old_ref = doc.storage_ref
+        try:
+            new_type, new_ref = storage.save_pdf(
+                file_hash=doc.file_hash,
+                file_name=doc.file_name,
+                content=ocr_bytes,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Lỗi lưu PDF sau khi OCR: {exc}") from exc
+
+        if old_type == "gdrive" and old_ref != new_ref:
+            storage.delete_pdf(
+                file_hash="__skip_cache_delete__",
+                storage_type=old_type,
+                storage_ref=old_ref,
+            )
+
+        doc.storage_type = new_type
+        doc.storage_ref = new_ref
+        doc.file_size_bytes = len(ocr_bytes)
+        doc.has_text_layer = True
+        db.commit()
+        db.refresh(doc)
+
+    return DocumentOcrOut(
+        document=PdfDocumentOut.model_validate(doc),
+        ocr_applied=ocr_applied,
+    )
+
+
+@router.get("/api/v1/documents/{doc_id}", response_model=DocumentWorkspaceOut)
+def get_document_workspace(
+    doc_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DocumentWorkspaceOut:
+    doc = _get_owned_doc(db, doc_id, current_user.id)
+
+    doc.last_opened_at = utcnow()
+    db.commit()
+    db.refresh(doc)
+
+    annotations = (
+        db.query(AnnotationItem)
+        .filter(AnnotationItem.document_id == doc_id)
+        .order_by(AnnotationItem.page_number.asc(), AnnotationItem.created_at.asc())
+        .all()
+    )
+    drafts = (
+        db.query(FlashcardDraft)
+        .filter(
+            FlashcardDraft.document_id == doc_id,
+            FlashcardDraft.review_status != "superseded",
+        )
+        .order_by(FlashcardDraft.sort_order.asc())
+        .all()
+    )
+    latest_batch = (
+        db.query(ExtractionBatch)
+        .filter(ExtractionBatch.document_id == doc_id)
+        .order_by(ExtractionBatch.created_at.desc())
+        .first()
+    )
+    ink_strokes = (
+        db.query(PdfInkStroke)
+        .filter(PdfInkStroke.document_id == doc_id)
+        .order_by(PdfInkStroke.page_number.asc(), PdfInkStroke.created_at.asc())
+        .all()
+    )
+
+    return DocumentWorkspaceOut(
+        document=PdfDocumentOut.model_validate(doc),
+        annotations=[AnnotationOut.model_validate(a) for a in annotations],
+        drafts=[FlashcardDraftOut.model_validate(d) for d in drafts],
+        latest_batch=latest_batch,
+        ink_strokes=[InkStrokeOut.model_validate(s) for s in ink_strokes],
+    )
+
+
+@router.patch("/api/v1/documents/{doc_id}", response_model=PdfDocumentOut)
+def update_document(
+    doc_id: str,
+    payload: DocumentUpdateIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> PdfDocumentOut:
+    doc = _get_owned_doc(db, doc_id, current_user.id)
+
+    data = payload.model_dump(exclude_unset=True)
+    for k, v in data.items():
+        setattr(doc, k, v)
+    db.commit()
+    db.refresh(doc)
+    return PdfDocumentOut.model_validate(doc)
+
+
+@router.post("/api/v1/documents/{doc_id}/save-annotated-drive")
+async def save_annotated_pdf_to_drive(
+    doc_id: str,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, str]:
+    doc = _get_owned_doc(db, doc_id, current_user.id)
+    if not current_user.gdrive_refresh_token_enc:
+        raise HTTPException(
+            status_code=400,
+            detail="Bạn chưa kết nối Google Drive cá nhân. Hãy vào Cài đặt để kết nối trước.",
+        )
+    content = await _read_upload(file, require_pdf=True)
+    if not content:
+        raise HTTPException(status_code=400, detail="File PDF xuất ra bị rỗng.")
+
+    file_name = Path(file.filename or f"{doc.title}-annotated.pdf").name
+    if not file_name.lower().endswith(".pdf"):
+        file_name = f"{file_name}.pdf"
+
+    storage = _get_storage(current_user)
+    try:
+        drive_file_id, drive_url = storage.save_or_update_drive_pdf(
+            file_name=file_name,
+            content=content,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Không thể lưu file lên Google Drive: {exc}") from exc
+
+    return {
+        "drive_file_id": drive_file_id,
+        "file_name": file_name,
+        "drive_url": drive_url,
+    }
+
+
+@router.get("/api/v1/documents/{doc_id}/file")
+def download_document_pdf(
+    doc_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> Response:
+    doc = _get_owned_doc(db, doc_id, current_user.id)
+
+    storage = _get_storage(current_user)
+    try:
+        pdf_bytes = storage.load_pdf(
+            file_hash=doc.file_hash,
+            storage_type=doc.storage_type,
+            storage_ref=doc.storage_ref,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Không thể tải PDF từ {doc.storage_type}: {exc}") from exc
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{doc.file_name}"'},
+    )
+
+
+@router.delete("/api/v1/documents/{doc_id}")
+def delete_document(
+    doc_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, bool]:
+    doc = _get_owned_doc(db, doc_id, current_user.id)
+
+    storage = _get_storage(current_user)
+    storage.delete_pdf(
+        file_hash=f"{current_user.id[:8]}_{doc.file_hash}",
+        storage_type=doc.storage_type,
+        storage_ref=doc.storage_ref,
+    )
+    db.delete(doc)
+    db.commit()
+    return {"deleted": True}
+
+
+# --- Annotations ---
+
+
+@router.post("/api/v1/documents/{doc_id}/annotations", response_model=AnnotationOut)
+def create_annotation(
+    doc_id: str,
+    payload: AnnotationCreateIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> AnnotationOut:
+    _get_owned_doc(db, doc_id, current_user.id)
+
+    now = utcnow()
+    ann = AnnotationItem(
+        document_id=doc_id,
+        page_number=payload.page_number,
+        item_type=payload.item_type,
+        selected_text=payload.selected_text,
+        user_input=payload.user_input,
+        context_text=payload.context_text,
+        anchor_json=payload.anchor_json,
+        color=payload.color,
+        is_flagged=payload.is_flagged,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(ann)
+    db.commit()
+    db.refresh(ann)
+    return AnnotationOut.model_validate(ann)
+
+
+@router.patch("/api/v1/annotations/{ann_id}", response_model=AnnotationOut)
+def update_annotation(
+    ann_id: str,
+    payload: AnnotationUpdateIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> AnnotationOut:
+    ann = (
+        db.query(AnnotationItem)
+        .join(PdfDocument, PdfDocument.id == AnnotationItem.document_id)
+        .filter(AnnotationItem.id == ann_id, PdfDocument.user_id == current_user.id)
+        .first()
+    )
+    if not ann:
+        raise HTTPException(status_code=404, detail="Không tìm thấy mục đánh dấu.")
+
+    data = payload.model_dump(exclude_unset=True)
+    for k, v in data.items():
+        setattr(ann, k, v)
+    ann.updated_at = utcnow()
+    db.commit()
+    db.refresh(ann)
+    return AnnotationOut.model_validate(ann)
+
+
+@router.delete("/api/v1/annotations/{ann_id}")
+def delete_annotation(
+    ann_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, bool]:
+    ann = (
+        db.query(AnnotationItem)
+        .join(PdfDocument, PdfDocument.id == AnnotationItem.document_id)
+        .filter(AnnotationItem.id == ann_id, PdfDocument.user_id == current_user.id)
+        .first()
+    )
+    if not ann:
+        raise HTTPException(status_code=404, detail="Không tìm thấy mục đánh dấu.")
+
+    # Preserve reviewed/draft flashcards per ON DELETE SET NULL
+    db.query(FlashcardDraft).filter(FlashcardDraft.annotation_id == ann_id).update(
+        {FlashcardDraft.annotation_id: None},
+        synchronize_session=False,
+    )
+    db.delete(ann)
+    db.commit()
+    return {"deleted": True}
+
+
+# --- Ink Strokes / Drawings / Shapes / Typewriter ---
+
+
+@router.post("/api/v1/documents/{doc_id}/ink-strokes", response_model=InkStrokeOut)
+def create_ink_stroke(
+    doc_id: str,
+    payload: InkStrokeCreateIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> InkStrokeOut:
+    _get_owned_doc(db, doc_id, current_user.id)
+
+    stroke = PdfInkStroke(
+        document_id=doc_id,
+        page_number=payload.page_number,
+        tool=payload.tool,
+        color=payload.color,
+        stroke_width=payload.stroke_width,
+        opacity=payload.opacity,
+        points_json=[p.model_dump() for p in payload.points_json],
+        text_content=payload.text_content,
+        created_at=utcnow(),
+    )
+    db.add(stroke)
+    db.commit()
+    db.refresh(stroke)
+    return InkStrokeOut.model_validate(stroke)
+
+
+@router.patch("/api/v1/ink-strokes/{stroke_id}", response_model=InkStrokeOut)
+def update_ink_stroke(
+    stroke_id: str,
+    payload: InkStrokeUpdateIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> InkStrokeOut:
+    stroke = (
+        db.query(PdfInkStroke)
+        .join(PdfDocument, PdfDocument.id == PdfInkStroke.document_id)
+        .filter(PdfInkStroke.id == stroke_id, PdfDocument.user_id == current_user.id)
+        .first()
+    )
+    if not stroke:
+        raise HTTPException(status_code=404, detail="Không tìm thấy nét vẽ.")
+
+    data = payload.model_dump(exclude_unset=True)
+    if "points_json" in data and data["points_json"] is not None:
+        data["points_json"] = [p.model_dump() if hasattr(p, "model_dump") else p for p in data["points_json"]]
+    for k, v in data.items():
+        setattr(stroke, k, v)
+    db.commit()
+    db.refresh(stroke)
+    return InkStrokeOut.model_validate(stroke)
+
+
+@router.delete("/api/v1/ink-strokes/{stroke_id}")
+def delete_ink_stroke(
+    stroke_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, bool]:
+    stroke = (
+        db.query(PdfInkStroke)
+        .join(PdfDocument, PdfDocument.id == PdfInkStroke.document_id)
+        .filter(PdfInkStroke.id == stroke_id, PdfDocument.user_id == current_user.id)
+        .first()
+    )
+    if not stroke:
+        raise HTTPException(status_code=404, detail="Không tìm thấy nét vẽ.")
+
+    db.delete(stroke)
+    db.commit()
+    return {"deleted": True}
+
+
+@router.delete("/api/v1/documents/{doc_id}/pages/{page_number}/ink-strokes")
+def clear_page_ink_strokes(
+    doc_id: str,
+    page_number: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, int]:
+    _get_owned_doc(db, doc_id, current_user.id)
+    deleted_count = (
+        db.query(PdfInkStroke)
+        .filter(PdfInkStroke.document_id == doc_id, PdfInkStroke.page_number == page_number)
+        .delete(synchronize_session=False)
+    )
+    db.commit()
+    return {"deleted_count": int(deleted_count)}
