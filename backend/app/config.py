@@ -31,6 +31,7 @@ class Settings(BaseSettings):
 
     storage_mode: str = "auto"
     local_storage_dir: str = str(BACKEND_DIR / "storage")
+    max_upload_mb: int = 64  # keep in sync with nginx client_max_body_size
 
     google_client_id: str = ""
     google_client_secret: str = ""
