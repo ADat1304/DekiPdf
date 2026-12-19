@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
 import app.main as main_module
+import app.routers.auth as auth_router
 from app.database import init_db_with_retry
 from app.main import app
 
@@ -561,7 +562,7 @@ def test_auth_register_login_google_and_cross_user_isolation(monkeypatch, tmp_pa
             return {"sub": f"gsub-{uid_a}", "email": email_a, "name": "Alice G", "picture": "https://img/a.png"}
         return {"sub": f"gsub-{uid_b}", "email": email_b, "name": "Bob Google", "picture": None}
 
-    monkeypatch.setattr(main_module, "verify_google_id_token", fake_verify_google)
+    monkeypatch.setattr(auth_router, "verify_google_id_token", fake_verify_google)
     g_link = anon.post("/api/v1/auth/google", json={"id_token": "token-alice-google"})
     assert g_link.status_code == 200
     assert g_link.json()["user"]["email"] == email_a

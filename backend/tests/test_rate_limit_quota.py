@@ -185,7 +185,9 @@ def test_ai_extraction_quota_skips_heuristic_and_personal_key_but_limits_server_
             ],
         )
 
-    monkeypatch.setattr(main_module, "extract_flagged_items", fake_extract)
+    import app.routers.flashcards as flashcards_router
+
+    monkeypatch.setattr(flashcards_router, "extract_flagged_items", fake_extract)
 
     base_req = {
         "document_title": "Test",

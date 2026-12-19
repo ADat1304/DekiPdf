@@ -53,11 +53,8 @@ auth_rate_limiter = SlidingWindowLimiter()
 
 
 def get_client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for") or request.headers.get("X-Forwarded-For")
-    if forwarded:
-        first = forwarded.split(",", 1)[0].strip()
-        if first:
-            return first
+    # Never read X-Forwarded-For here: its first entry is client-controlled, so trusting it
+    # lets anyone dodge the limit. uvicorn --proxy-headers already resolves the real IP from nginx.
     if request.client and request.client.host:
         return request.client.host
     return "unknown"

@@ -33,11 +33,23 @@ cd backend
 ### run Becken n Linux
 cd /home/kis/DekiPdf/backend && ./.venv/bin/python -m uvicorn app.main:app --reload --port 8000
 
-Chạy test backend:
+Chạy test backend (tự dùng SQLite tạm + lưu file local, không cần MySQL, không đụng Google Drive):
 ```powershell
 cd backend
 .\.venv\Scripts\python.exe -m pytest -v
 ```
+
+### Thay đổi schema database (Alembic)
+App tự chạy migration khi khởi động. Khi sửa `app/models.py`, tạo revision mới rồi kiểm tra file sinh ra trong `app/migrations/versions/`:
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m alembic revision --autogenerate -m "mo ta thay doi"
+```
+
+### Cấu trúc backend
+- `app/main.py`: tạo app, middleware, gắn router
+- `app/deps.py`: settings, xác thực, helper kiểm tra quyền sở hữu
+- `app/routers/`: endpoint theo nhóm (auth, gdrive, documents, flashcards, study, dashboard, vocab)
 
 ### Frontend (`React + Vite`)
 ```powershell
