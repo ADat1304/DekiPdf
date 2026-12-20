@@ -1,4 +1,5 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -6,15 +7,25 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import validate_production_settings
 from app.database import engine, init_db_with_retry
 from app.services.ocr_service import is_ocr_available
+from app.services.notification_service import reminder_loop, should_start_reminder_loop
 from app.deps import logger, settings
-from app.routers import auth, gdrive, documents, flashcards, study, dashboard, vocab
+from app.routers import auth, gdrive, documents, flashcards, study, dashboard, vocab, notifications
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     for warn in validate_production_settings(settings):
         logger.warning(warn)
     init_db_with_retry()
+    reminder_task = None
+    if should_start_reminder_loop(settings):
+        reminder_task = asyncio.create_task(reminder_loop())
+    elif settings.app_env != "test":
+        logger.warning("OneSignal chưa cấu hình: tắt thông báo nhắc học.")
     yield
+    if reminder_task:
+        reminder_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await reminder_task
 
 
 app = FastAPI(
@@ -58,4 +69,5 @@ app.include_router(flashcards.router)
 app.include_router(study.router)
 app.include_router(dashboard.router)
 app.include_router(vocab.router)
+app.include_router(notifications.router)
 

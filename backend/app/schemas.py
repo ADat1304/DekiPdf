@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from typing import Any, Literal
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 ItemType = Literal["highlight", "note"]
 InkTool = Literal["pencil", "highlighter", "rectangle", "typewriter"]
@@ -800,3 +800,29 @@ class DeckRoadmapOut(BaseModel):
     history: list[DeckRoadmapEntryOut] = Field(default_factory=list)
     active: DeckRoadmapEntryOut | None = None
     upcoming: list[DeckRoadmapUpcomingOut] = Field(default_factory=list)
+
+
+class NotificationSettingsIn(BaseModel):
+    enabled: bool
+    morning_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    evening_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    timezone: str = Field(max_length=64)
+
+    @field_validator("timezone")
+    @classmethod
+    def _valid_timezone(cls, value: str) -> str:
+        from zoneinfo import ZoneInfo
+
+        try:
+            ZoneInfo(value)
+        except Exception as exc:
+            raise ValueError("Múi giờ không hợp lệ") from exc
+        return value
+
+
+class NotificationSettingsOut(BaseModel):
+    enabled: bool
+    morning_time: str
+    evening_time: str
+    timezone: str
+    push_configured: bool

@@ -51,6 +51,10 @@ class Settings(BaseSettings):
 
     # Rate Limiting & Daily Quotas (0 = unlimited)
     max_pdf_upload_mb: int = 25
+
+    onesignal_app_id: str = ""
+    onesignal_rest_api_key: str = ""
+    frontend_base_url: str = "http://localhost:5173"
     auth_rate_limit_per_minute: int = 15
     daily_upload_limit: int = 20
     daily_ocr_limit: int = 10

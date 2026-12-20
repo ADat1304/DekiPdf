@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import {
+  Bell,
   Cloud,
   CloudOff,
   Cpu,
@@ -29,6 +30,8 @@ import {
 } from '../../shared/api';
 import { openDriveFolderPicker } from '../../shared/services/googlePicker';
 import { useGoBack } from '../../shared/hooks/useGoBack';
+import { isOneSignalEnabled } from '../../shared/services/oneSignal';
+import { NotificationSettingsSection } from './NotificationSettingsSection';
 import {
   DEFAULT_KEYBOARD_SHORTCUTS,
   SHORTCUT_DEFINITIONS,
@@ -39,9 +42,9 @@ import {
   type ShortcutActionId,
 } from '../../shared/constants/shortcuts';
 
-type SettingsSectionId = 'general' | 'shortcuts' | 'ai' | 'storage' | 'system';
+type SettingsSectionId = 'general' | 'shortcuts' | 'ai' | 'storage' | 'notifications' | 'system';
 
-const SETTINGS_NAV_ITEMS: Array<{
+const ALL_SETTINGS_NAV_ITEMS: Array<{
   id: SettingsSectionId;
   label: string;
   desc: string;
@@ -72,12 +75,22 @@ const SETTINGS_NAV_ITEMS: Array<{
     icon: <Cloud size={16} />,
   },
   {
+    id: 'notifications',
+    label: 'Thông báo',
+    desc: 'Nhắc học buổi sáng & tối',
+    icon: <Bell size={16} />,
+  },
+  {
     id: 'system',
     label: 'Hệ thống',
     desc: 'Trạng thái kết nối Backend',
     icon: <SlidersHorizontal size={16} />,
   },
 ];
+
+const SETTINGS_NAV_ITEMS = ALL_SETTINGS_NAV_ITEMS.filter(
+  (item) => item.id !== 'notifications' || isOneSignalEnabled(),
+);
 
 export const SettingsPage: React.FC = () => {
   const { backendDefaultProvider, backendInfo } = useAuth();
@@ -654,6 +667,8 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </section>
             )}
+
+            {activeSection === 'notifications' && <NotificationSettingsSection />}
 
             {activeSection === 'system' && (
               <section className="settings-section-card subtle">
