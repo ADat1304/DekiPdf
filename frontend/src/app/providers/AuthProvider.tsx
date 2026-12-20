@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router';
 import type { AuthUser } from '../../types/erd';
 import { checkBackendHealth, clearAuthToken, fetchCurrentUser } from '../../shared/api';
 import { useToast } from './ToastProvider';
+import { oneSignalLogin, oneSignalLogout } from '../../shared/services/oneSignal';
 
 export interface BackendInfo {
   db: string;
@@ -44,6 +45,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     },
     [navigate, pushToast],
   );
+
+  useEffect(() => {
+    if (currentUser) oneSignalLogin(currentUser.id);
+    else if (authChecked) oneSignalLogout();
+  }, [currentUser, authChecked]);
 
   useEffect(() => {
     const onUnauthorized = () => {
