@@ -1,5 +1,6 @@
 @import './tokens-and-shell.css';
 @import './reader.css';
+@import './reader-tool-dock.css';
 @import './review-and-primitives.css';
 @import './study-core.css';
 @import './theme-refinements.css';

@@ -1,61 +1,85 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
+  CloudUpload,
+  Download,
   FolderPlus,
   Maximize2,
-  StickyNote,
-  Undo2,
+  MoreHorizontal,
+  Trash2,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { ActiveDrawTool } from '../../../types/erd';
-
-const TOOL_LABELS: Record<ActiveDrawTool, string> = {
-  select: 'Chọn chữ',
-  pencil: 'Pencil',
-  highlighter: 'Dạ quang',
-  eraser: 'Eraser',
-  rectangle: 'Rectangle',
-  typewriter: 'Typewriter',
-  note: 'Ghim Note',
-};
 
 interface PdfToolbarProps {
   scale: number;
   totalPages: number;
   currentPageInput: string;
-  activeTool: ActiveDrawTool;
   onChangeScale: (updater: (prev: number) => number) => void;
   onResetScale: () => void;
   onFitWidth?: () => void;
   onChangePageInput: (value: string) => void;
   onPageInputFocusChange: (focused: boolean) => void;
   onJumpToPage: (pageNum: number) => void;
-  onResetTool: () => void;
   onSaveToFolder?: () => void;
-  onOpenPageNote: () => void;
-  canUndo?: boolean;
-  onUndo?: () => void;
+  currentPageNumber: number;
+  currentPageStrokeCount: number;
+  isExportingPdf: boolean;
+  isSavingDrivePdf: boolean;
+  onDownloadAnnotatedPdf: () => void;
+  onSaveAnnotatedPdfToDrive?: () => void;
+  onClearPageInk: (pageNumber: number) => void;
 }
 
 export const PdfToolbar: React.FC<PdfToolbarProps> = ({
   scale,
   totalPages,
   currentPageInput,
-  activeTool,
   onChangeScale,
   onResetScale,
   onFitWidth,
   onChangePageInput,
   onPageInputFocusChange,
   onJumpToPage,
-  onResetTool,
   onSaveToFolder,
-  onOpenPageNote,
-  canUndo,
-  onUndo,
-}) => (
+  currentPageNumber,
+  currentPageStrokeCount,
+  isExportingPdf,
+  isSavingDrivePdf,
+  onDownloadAnnotatedPdf,
+  onSaveAnnotatedPdfToDrive,
+  onClearPageInk,
+}) => {
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setIsMenuOpen(false);
+      }
+    };
+    const onPointer = (e: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setIsMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    // capture phase: PdfPageCanvas stops propagation on note/typewriter taps
+    window.addEventListener('pointerdown', onPointer, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('pointerdown', onPointer, true);
+    };
+  }, [isMenuOpen]);
+
+  const runAndClose = (action: () => void) => () => {
+    setIsMenuOpen(false);
+    action();
+  };
+
+  return (
   <div className="pdf-toolbar" role="toolbar" aria-label="Công cụ trang PDF">
     <div className="toolbar-group toolbar-group-zoom">
       <div className="toolbar-segmented" role="group" aria-label="Phóng to và thu nhỏ">
@@ -147,65 +171,65 @@ export const PdfToolbar: React.FC<PdfToolbarProps> = ({
       >
         <ChevronRight size={15} />
       </button>
-      <button
-        type="button"
-        className="btn-ghost-sm toolbar-go-btn"
-        onClick={() => onJumpToPage(Number(currentPageInput))}
-      >
-        Đi tới
-      </button>
     </div>
 
     <div className="toolbar-group toolbar-group-actions">
-      {activeTool !== 'select' && (
-        <button
-          type="button"
-          className="toolbar-active-tool-pill"
-          onClick={onResetTool}
-          title="Nhấn hoặc bấm Esc để quay lại chế độ chọn chữ"
-        >
-          Đang dùng: <strong>{TOOL_LABELS[activeTool]}</strong> · Esc
-        </button>
-      )}
-      {onUndo && canUndo && (
-        <button
-          type="button"
-          className="btn-icon toolbar-mobile-undo-btn"
-          onClick={onUndo}
-          title="Hoàn tác nét vẽ gần nhất"
-          aria-label="Hoàn tác nét vẽ gần nhất"
-        >
-          <Undo2 size={15} />
-        </button>
-      )}
       {onSaveToFolder && (
         <button
           type="button"
           className="btn-primary-sm toolbar-save-btn"
           onClick={onSaveToFolder}
           title="Lưu các thẻ của tài liệu PDF này thành 1 bộ thẻ trong thư mục"
-          aria-label="Lưu vào thư mục"
+          aria-label="Lưu bộ thẻ"
         >
-          <FolderPlus size={14} /> <span className="toolbar-action-label">Lưu vào thư mục</span>
+          <FolderPlus size={14} /> <span className="toolbar-action-label">Lưu bộ thẻ</span>
         </button>
       )}
-      <button
-        type="button"
-        className={`btn-secondary-sm toolbar-note-btn ${activeTool === 'note' ? 'active' : ''}`}
-        onClick={onOpenPageNote}
-        title={
-          activeTool === 'note'
-            ? 'Đang ở chế độ ghim Note — bấm vào vị trí bất kỳ trên PDF để đặt Note (Esc để thoát)'
-            : 'Bật chế độ Ghim Note: bấm vào bất kỳ vị trí nào trên trang PDF để tạo Note không cần chọn chữ'
-        }
-        aria-label="Ghim Note lên trang"
-        aria-pressed={activeTool === 'note'}
-      >
-        <StickyNote size={15} />{' '}
-        <span className="toolbar-action-label">
-          {activeTool === 'note' ? 'Đang ghim Note...' : 'Ghim Note'}
-        </span>
-      </button>
+      <div className="toolbar-more" ref={menuRef}>
+        <button
+          type="button"
+          className="btn-icon toolbar-more-btn"
+          aria-haspopup="menu"
+          aria-expanded={isMenuOpen}
+          aria-label="Thêm thao tác"
+          title="Thêm thao tác"
+          onClick={() => setIsMenuOpen((v) => !v)}
+        >
+          <MoreHorizontal size={16} />
+        </button>
+        {isMenuOpen && (
+          <div className="toolbar-more-menu" role="menu">
+            <button
+              type="button"
+              role="menuitem"
+              disabled={isExportingPdf}
+              onClick={runAndClose(onDownloadAnnotatedPdf)}
+            >
+              <Download size={15} /> {isExportingPdf ? 'Đang xuất...' : 'Tải PDF đã vẽ'}
+            </button>
+            {onSaveAnnotatedPdfToDrive && (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={isSavingDrivePdf}
+                onClick={runAndClose(onSaveAnnotatedPdfToDrive)}
+              >
+                <CloudUpload size={15} /> {isSavingDrivePdf ? 'Đang lưu...' : 'Lưu PDF lên Drive'}
+              </button>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              className="is-danger"
+              disabled={currentPageStrokeCount === 0}
+              onClick={runAndClose(() => onClearPageInk(currentPageNumber))}
+            >
+              <Trash2 size={15} /> Xóa nét vẽ trang {currentPageNumber} ({currentPageStrokeCount})
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   </div>
-);
+  );
+};

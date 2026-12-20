@@ -145,12 +145,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.toolbar-note-btn:hover {
-  background: var(--bg-subtle);
-  border-color: var(--primary);
-  color: var(--primary);
-}
-
 .br01-warning-banner {
   position: relative;
   background: var(--warning-bg);
@@ -204,7 +198,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 20px;
+  padding: 20px 20px 110px; /* bottom room so the tool dock never covers the last page */
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -702,4 +696,82 @@
   justify-content: flex-end;
   gap: 6px;
   margin-top: 4px;
+}
+/* Note pins live above the text and ink layers so they are clickable in every tool */
+.pdf-note-pin-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+}
+
+.pdf-note-pin.is-focused {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.pdf-note-preview {
+  position: absolute;
+  z-index: 1;
+  width: min(260px, 70vw);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--violet);
+  border-radius: 10px;
+  box-shadow: var(--shadow-md);
+  color: var(--text-main);
+  pointer-events: auto;
+  cursor: auto;
+}
+
+.pdf-note-preview-title,
+.pdf-note-preview-body {
+  margin: 0;
+  border-radius: 6px;
+  word-break: break-word;
+}
+
+.pdf-note-preview-title {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.pdf-note-preview-body {
+  max-height: 180px;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  color: var(--text-muted);
+}
+
+.pdf-note-preview-body.is-empty {
+  font-style: italic;
+  opacity: 0.7;
+}
+
+/* Inline edit fields keep the same look as the text they replace */
+.pdf-note-preview-input {
+  width: 100%;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  box-sizing: content-box;
+  border: 1px solid var(--primary);
+  background: var(--bg-subtle);
+  color: var(--text-main);
+  font-family: inherit;
+  outline: none;
+  resize: vertical;
+}
+
+@media (max-width: 768px) {
+  .pdf-note-pin {
+    width: 30px;
+    height: 30px;
+    font-size: 13px;
+  }
 }

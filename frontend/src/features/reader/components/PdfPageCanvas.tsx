@@ -31,6 +31,7 @@ interface PdfPageCanvasProps {
     anchorRect: DOMRect;
   }) => void;
   onSelectAnnotation: (id: string) => void;
+  onUpdateAnnotation: (id: string, patch: Partial<AnnotationItem>) => Promise<void>;
   onPlaceNoteAt?: (payload: {
     pageNumber: number;
     point: InkPoint;
@@ -98,6 +99,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
   highlightedAnnotationId,
   onTextSelected,
   onSelectAnnotation,
+  onUpdateAnnotation,
   onPlaceNoteAt,
   onCreateInkStroke,
   onUpdateInkStroke,
@@ -111,6 +113,44 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
     width: Math.round(estimatedBaseDims.width * scale),
     height: Math.round(estimatedBaseDims.height * scale),
   }));
+
+  const [openNoteId, setOpenNoteId] = useState<string | null>(null);
+  const [noteEdit, setNoteEdit] = useState<{ field: 'title' | 'content'; value: string } | null>(null);
+  const noteLayerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => setNoteEdit(null), [openNoteId]);
+
+  const saveNoteEdit = useCallback(
+    (ann: AnnotationItem) => {
+      if (!noteEdit) return;
+      const value = noteEdit.value.trim() || null;
+      const field = noteEdit.field === 'title' ? 'selected_text' : 'user_input';
+      setNoteEdit(null);
+      if (value !== (ann[field]?.trim() || null)) void onUpdateAnnotation(ann.id, { [field]: value });
+    },
+    [noteEdit, onUpdateAnnotation],
+  );
+
+  // Close the note preview on Esc or a tap anywhere outside the note pins/preview
+  useEffect(() => {
+    if (!openNoteId) return;
+    const onKey = (e: KeyboardEvent) => {
+      // While editing, Esc belongs to the input (cancels the edit)
+      if (e.key === 'Escape' && !(e.target as HTMLElement | null)?.closest('.pdf-note-preview-input')) {
+        e.stopPropagation();
+        setOpenNoteId(null);
+      }
+    };
+    const onPointer = (e: PointerEvent) => {
+      if (!noteLayerRef.current?.contains(e.target as Node)) setOpenNoteId(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('pointerdown', onPointer, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('pointerdown', onPointer, true);
+    };
+  }, [openNoteId]);
 
   const isPointerDownRef = useRef(false);
   const erasedDuringDragRef = useRef<Set<string>>(new Set());
@@ -698,20 +738,6 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
                   }}
                 />
               ))}
-              {ann.item_type === 'note' && (
-                <button
-                  type="button"
-                  onClick={() => onSelectAnnotation(ann.id)}
-                  title={ann.user_input || 'Ghi chú'}
-                  className={`pdf-note-pin ${ann.is_flagged ? 'is-flagged' : ''} ${isFocused ? 'is-focused' : ''}`}
-                  style={{
-                    left: `${(ann.anchor_json.rects[0]?.x ?? ann.anchor_json.notePosition?.x ?? 0.92) * 100}%`,
-                    top: `${(ann.anchor_json.rects[0]?.y ?? ann.anchor_json.notePosition?.y ?? 0.05) * 100}%`,
-                  }}
-                >
-                  {ann.is_flagged ? '⚑' : '✎'}
-                </button>
-              )}
             </React.Fragment>
           );
         })}
@@ -1061,6 +1087,100 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
             />
           </div>
         )}
+      </div>
+
+      {/* Note pins sit above the text/ink layers so they stay clickable in every tool */}
+      <div className="pdf-note-pin-layer" ref={noteLayerRef}>
+        {pageAnnotations
+          .filter((ann) => ann.item_type === 'note')
+          .map((ann) => {
+            const x = ann.anchor_json.rects[0]?.x ?? ann.anchor_json.notePosition?.x ?? 0.92;
+            const y = ann.anchor_json.rects[0]?.y ?? ann.anchor_json.notePosition?.y ?? 0.05;
+            const isOpen = openNoteId === ann.id;
+            const title = ann.selected_text?.trim();
+            const content = ann.user_input?.trim();
+            return (
+              <React.Fragment key={ann.id}>
+                <button
+                  type="button"
+                  aria-label={`Ghi chú: ${title || content || 'không có nội dung'}`}
+                  aria-expanded={isOpen}
+                  title={title || content || 'Ghi chú'}
+                  className={`pdf-note-pin ${ann.is_flagged ? 'is-flagged' : ''} ${ann.id === highlightedAnnotationId ? 'is-focused' : ''}`}
+                  style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onMouseUp={(e) => e.stopPropagation()}
+                  onClick={() => {
+                    onSelectAnnotation(ann.id);
+                    setOpenNoteId(isOpen ? null : ann.id);
+                  }}
+                >
+                  {ann.is_flagged ? '⚑' : '✎'}
+                </button>
+                {isOpen && (
+                  <div
+                    className="pdf-note-preview"
+                    role="dialog"
+                    aria-label="Nội dung ghi chú"
+                    style={{
+                      left: `${x * 100}%`,
+                      top: `${y * 100}%`,
+                      // The page clips overflow, so open toward the side with more room
+                      transform: `translate(${x > 0.6 ? '-100%' : '0'}, ${y > 0.5 ? 'calc(-100% - 6px)' : '24px'})`,
+                    }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onMouseUp={(e) => e.stopPropagation()}
+                  >
+                    {noteEdit?.field === 'title' ? (
+                      <input
+                        className="pdf-note-preview-input pdf-note-preview-title"
+                        autoFocus
+                        value={noteEdit.value}
+                        aria-label="Sửa tiêu đề ghi chú"
+                        onChange={(e) => setNoteEdit({ field: 'title', value: e.target.value })}
+                        onBlur={() => saveNoteEdit(ann)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') saveNoteEdit(ann);
+                          if (e.key === 'Escape') setNoteEdit(null);
+                        }}
+                      />
+                    ) : (
+                      <div
+                        className="pdf-note-preview-title"
+                        title="Nhấp đúp để sửa"
+                        onDoubleClick={() => setNoteEdit({ field: 'title', value: title || '' })}
+                      >
+                        {title || 'Ghi chú'}
+                      </div>
+                    )}
+                    {noteEdit?.field === 'content' ? (
+                      <textarea
+                        className="pdf-note-preview-input pdf-note-preview-body"
+                        autoFocus
+                        rows={3}
+                        value={noteEdit.value}
+                        aria-label="Sửa nội dung ghi chú"
+                        onChange={(e) => setNoteEdit({ field: 'content', value: e.target.value })}
+                        onBlur={() => saveNoteEdit(ann)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) saveNoteEdit(ann);
+                          if (e.key === 'Escape') setNoteEdit(null);
+                        }}
+                      />
+                    ) : (
+                      <p
+                        className={`pdf-note-preview-body ${content ? '' : 'is-empty'}`}
+                        title="Nhấp đúp để sửa"
+                        onDoubleClick={() => setNoteEdit({ field: 'content', value: content || '' })}
+                      >
+                        {content || 'Nhấp đúp để thêm nội dung'}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </React.Fragment>
+            );
+          })}
       </div>
 
       <div className="pdf-page-badge">Trang {pageNumber}</div>

@@ -142,6 +142,7 @@ class AnnotationCreateIn(BaseModel):
 
 
 class AnnotationUpdateIn(BaseModel):
+    selected_text: str | None = None
     user_input: str | None = None
     color: str | None = None
     is_flagged: bool | None = None
