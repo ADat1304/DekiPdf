@@ -714,7 +714,6 @@
   position: absolute;
   z-index: 1;
   width: min(260px, 70vw);
-  margin-top: 14px;
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
@@ -727,10 +726,6 @@
   color: var(--text-main);
   pointer-events: auto;
   cursor: auto;
-}
-
-.pdf-note-preview.is-left {
-  transform: translateX(-100%);
 }
 
 .pdf-note-preview-head {
