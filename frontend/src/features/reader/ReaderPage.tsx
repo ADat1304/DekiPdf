@@ -41,20 +41,11 @@ import { SelectionPopover, type PendingSelection } from './components/SelectionP
 import { DrawingToolsSidebar } from './components/DrawingToolsSidebar';
 import { AnnotationsSidebar } from './components/AnnotationsSidebar';
 import { GooeyToolPicker } from './components/GooeyToolPicker';
+import { TOOL_LABELS } from './toolMeta';
 import { matchesShortcut } from '../../shared/constants/shortcuts';
 import { SlidingPillTabs } from '../../shared/components/SlidingPillTabs';
 
 type SidebarTab = 'annotations' | 'tools';
-
-const MOBILE_TOOL_LABELS: Record<ActiveDrawTool, string> = {
-  select: 'Chọn chữ',
-  pencil: 'Bút chì',
-  highlighter: 'Bút dạ quang',
-  eraser: 'Cục tẩy',
-  rectangle: 'Khung chữ nhật',
-  typewriter: 'Gõ chữ',
-  note: 'Ghim Note',
-};
 
 const EMPTY_ANNOTATIONS: AnnotationItem[] = [];
 const EMPTY_STROKES: InkStroke[] = [];
@@ -1201,7 +1192,7 @@ export const ReaderPage: React.FC = () => {
             {sidebarTab === 'tools' ? (
               <>
                 <Wrench size={14} />
-                <span>Tùy chỉnh · {MOBILE_TOOL_LABELS[activeTool]}</span>
+                <span>Tùy chỉnh · {TOOL_LABELS[activeTool]}</span>
               </>
             ) : (
               <>

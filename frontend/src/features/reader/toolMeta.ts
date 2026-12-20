@@ -1,0 +1,72 @@
+import type { ActiveDrawTool } from '../../types/erd';
+
+export const TOOL_LABELS: Record<ActiveDrawTool, string> = {
+  select: 'Chọn chữ',
+  pencil: 'Bút',
+  highlighter: 'Dạ quang',
+  eraser: 'Tẩy',
+  rectangle: 'Khung',
+  typewriter: 'Gõ chữ',
+  note: 'Ghim Note',
+};
+
+export const TOOL_ORDER: ActiveDrawTool[] = [
+  'select',
+  'pencil',
+  'highlighter',
+  'eraser',
+  'rectangle',
+  'typewriter',
+  'note',
+];
+
+export const TOOL_HINTS: Partial<Record<ActiveDrawTool, string>> = {
+  note: 'Nhấn vào bất kỳ vị trí nào trên trang PDF để ghim Note mà không cần bôi đen chữ.',
+  typewriter: 'Nhấn vào vị trí bất kỳ trên trang PDF để gõ chữ, hoặc nhấn vào chữ đã viết để sửa.',
+  eraser: 'Nhấn hoặc kéo qua nét vẽ, khung chữ nhật hoặc chữ Gõ chữ để xóa.',
+};
+
+export const DRAW_COLORS = [
+  { label: 'Đen than', hex: '#1c1917' },
+  { label: 'Đỏ', hex: '#dc2626' },
+  { label: 'Xanh ngọc', hex: '#0f5c52' },
+  { label: 'Xanh dương', hex: '#2563eb' },
+  { label: 'Vàng cam', hex: '#d97706' },
+  { label: 'Tím', hex: '#7c3aed' },
+];
+
+export const STROKE_WIDTH_PRESETS = [
+  { label: 'Mảnh', value: 1.8 },
+  { label: 'Vừa', value: 3.2 },
+  { label: 'Dày', value: 5.5 },
+];
+
+export const FONT_SIZE_PRESETS = [
+  { label: 'Nhỏ', value: 13 },
+  { label: 'Vừa', value: 16 },
+  { label: 'Lớn', value: 22 },
+];
+
+export const ERASER_SIZE_PRESETS = [
+  { label: 'Nhỏ', value: 1.8 },
+  { label: 'Vừa', value: 3.2 },
+  { label: 'Lớn', value: 5.5 },
+];
+
+export type ToolSizeKind = 'stroke' | 'eraser' | 'font' | null;
+
+/** Which style controls a tool needs in the dock. */
+export function toolOptions(tool: ActiveDrawTool): { color: boolean; size: ToolSizeKind } {
+  switch (tool) {
+    case 'pencil':
+    case 'highlighter':
+    case 'rectangle':
+      return { color: true, size: 'stroke' };
+    case 'typewriter':
+      return { color: true, size: 'font' };
+    case 'eraser':
+      return { color: false, size: 'eraser' };
+    default:
+      return { color: false, size: null };
+  }
+}
