@@ -517,6 +517,7 @@ export const ReaderPage: React.FC = () => {
     async (id: string, patch: Partial<AnnotationItem>) => {
       try {
         const updated = await updateAnnotationApi(id, {
+          selected_text: patch.selected_text,
           user_input: patch.user_input,
           color: patch.color,
           is_flagged: patch.is_flagged,
@@ -798,12 +799,6 @@ export const ReaderPage: React.FC = () => {
 
   const handleSelectAnnotation = useCallback((id: string) => {
     setFocusedAnnId(id);
-  }, []);
-
-  // From a note preview on the page: focus its card and reveal the list (bottom sheet on small screens)
-  const handleOpenAnnotationInList = useCallback((id: string) => {
-    setFocusedAnnId(id);
-    setIsMobileSheetOpen(true);
   }, []);
 
   const handleFocusAnnotationFromSidebar = useCallback(
@@ -1125,7 +1120,7 @@ export const ReaderPage: React.FC = () => {
               onTextSelected={handleTextSelected}
               onPlaceNoteAt={handlePlaceNoteAt}
               onSelectAnnotation={handleSelectAnnotation}
-              onOpenAnnotationInList={handleOpenAnnotationInList}
+              onUpdateAnnotation={handleUpdateAnnotation}
               onCreateInkStroke={inkHistory.createStrokeTracked}
               onUpdateInkStroke={updateInkStroke}
               onDeleteInkStroke={inkHistory.deleteStrokeTracked}
