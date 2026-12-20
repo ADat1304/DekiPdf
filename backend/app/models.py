@@ -50,6 +50,10 @@ class User(Base):
     gdrive_email = Column(String(255), nullable=True)
     created_at = Column(DateTime, nullable=False, default=utcnow)
     last_login_at = Column(DateTime, nullable=True)
+    notify_enabled = Column(Boolean, nullable=False, default=False, server_default="0")
+    notify_morning_time = Column(String(5), nullable=False, default="08:00", server_default="08:00")
+    notify_evening_time = Column(String(5), nullable=False, default="21:00", server_default="21:00")
+    timezone = Column(String(64), nullable=False, default="Asia/Ho_Chi_Minh", server_default="Asia/Ho_Chi_Minh")
 
     documents = relationship(
         "PdfDocument",
@@ -541,3 +545,26 @@ class UserDailyUsage(Base):
     metric = Column(String(32), nullable=False)
     count = Column(Integer, nullable=False, default=0)
     updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class NotificationLog(Base):
+    __tablename__ = "notification_logs"
+    __table_args__ = (
+        UniqueConstraint("user_id", "kind", "local_date", name="uq_notification_user_kind_date"),
+    )
+
+    id = Column(String(36), primary_key=True, default=new_uuid)
+    user_id = Column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    kind = Column(SqlEnum("morning", "evening", name="notification_kind_enum"), nullable=False)
+    local_date = Column(Date, nullable=False)
+    status = Column(
+        SqlEnum("sent", "skipped", "failed", name="notification_status_enum"),
+        nullable=False,
+        default="skipped",
+    )
+    detail = Column(String(255), nullable=True)
+    sent_at = Column(DateTime, nullable=False, default=utcnow)
