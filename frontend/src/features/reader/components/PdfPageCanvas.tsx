@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { TextLayer, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist';
-import { Check, GripVertical, Minus, Plus, Trash2 } from 'lucide-react';
+import { Check, GripVertical, ListChecks, Minus, Plus, Trash2, X } from 'lucide-react';
 import type {
   ActiveDrawTool,
   AnnotationItem,
@@ -31,6 +31,7 @@ interface PdfPageCanvasProps {
     anchorRect: DOMRect;
   }) => void;
   onSelectAnnotation: (id: string) => void;
+  onOpenAnnotationInList: (id: string) => void;
   onPlaceNoteAt?: (payload: {
     pageNumber: number;
     point: InkPoint;
@@ -98,6 +99,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
   highlightedAnnotationId,
   onTextSelected,
   onSelectAnnotation,
+  onOpenAnnotationInList,
   onPlaceNoteAt,
   onCreateInkStroke,
   onUpdateInkStroke,
@@ -111,6 +113,29 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
     width: Math.round(estimatedBaseDims.width * scale),
     height: Math.round(estimatedBaseDims.height * scale),
   }));
+
+  const [openNoteId, setOpenNoteId] = useState<string | null>(null);
+  const noteLayerRef = useRef<HTMLDivElement | null>(null);
+
+  // Close the note preview on Esc or a tap anywhere outside the note pins/preview
+  useEffect(() => {
+    if (!openNoteId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpenNoteId(null);
+      }
+    };
+    const onPointer = (e: PointerEvent) => {
+      if (!noteLayerRef.current?.contains(e.target as Node)) setOpenNoteId(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('pointerdown', onPointer, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('pointerdown', onPointer, true);
+    };
+  }, [openNoteId]);
 
   const isPointerDownRef = useRef(false);
   const erasedDuringDragRef = useRef<Set<string>>(new Set());
@@ -698,20 +723,6 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
                   }}
                 />
               ))}
-              {ann.item_type === 'note' && (
-                <button
-                  type="button"
-                  onClick={() => onSelectAnnotation(ann.id)}
-                  title={ann.user_input || 'Ghi chú'}
-                  className={`pdf-note-pin ${ann.is_flagged ? 'is-flagged' : ''} ${isFocused ? 'is-focused' : ''}`}
-                  style={{
-                    left: `${(ann.anchor_json.rects[0]?.x ?? ann.anchor_json.notePosition?.x ?? 0.92) * 100}%`,
-                    top: `${(ann.anchor_json.rects[0]?.y ?? ann.anchor_json.notePosition?.y ?? 0.05) * 100}%`,
-                  }}
-                >
-                  {ann.is_flagged ? '⚑' : '✎'}
-                </button>
-              )}
             </React.Fragment>
           );
         })}
@@ -1061,6 +1072,77 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
             />
           </div>
         )}
+      </div>
+
+      {/* Note pins sit above the text/ink layers so they stay clickable in every tool */}
+      <div className="pdf-note-pin-layer" ref={noteLayerRef}>
+        {pageAnnotations
+          .filter((ann) => ann.item_type === 'note')
+          .map((ann) => {
+            const x = ann.anchor_json.rects[0]?.x ?? ann.anchor_json.notePosition?.x ?? 0.92;
+            const y = ann.anchor_json.rects[0]?.y ?? ann.anchor_json.notePosition?.y ?? 0.05;
+            const isOpen = openNoteId === ann.id;
+            const title = ann.selected_text?.trim();
+            const content = ann.user_input?.trim();
+            return (
+              <React.Fragment key={ann.id}>
+                <button
+                  type="button"
+                  aria-label={`Ghi chú: ${title || content || 'không có nội dung'}`}
+                  aria-expanded={isOpen}
+                  title={title || content || 'Ghi chú'}
+                  className={`pdf-note-pin ${ann.is_flagged ? 'is-flagged' : ''} ${ann.id === highlightedAnnotationId ? 'is-focused' : ''}`}
+                  style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onMouseUp={(e) => e.stopPropagation()}
+                  onClick={() => {
+                    onSelectAnnotation(ann.id);
+                    setOpenNoteId(isOpen ? null : ann.id);
+                  }}
+                >
+                  {ann.is_flagged ? '⚑' : '✎'}
+                </button>
+                {isOpen && (
+                  <div
+                    className={`pdf-note-preview ${x > 0.6 ? 'is-left' : ''}`}
+                    role="dialog"
+                    aria-label="Nội dung ghi chú"
+                    style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onMouseUp={(e) => e.stopPropagation()}
+                  >
+                    <div className="pdf-note-preview-head">
+                      <span className="pdf-note-preview-title">{title || 'Ghi chú'}</span>
+                      <button
+                        type="button"
+                        className="pdf-note-preview-close"
+                        aria-label="Đóng ghi chú"
+                        onClick={() => setOpenNoteId(null)}
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                    <p className={`pdf-note-preview-body ${content ? '' : 'is-empty'}`}>
+                      {content || 'Ghi chú này chưa có nội dung.'}
+                    </p>
+                    {ann.is_flagged && (
+                      <span className="pdf-note-preview-flag">⚑ Đã cắm cờ để quét AI</span>
+                    )}
+                    <button
+                      type="button"
+                      className="pdf-note-preview-open"
+                      onClick={() => {
+                        setOpenNoteId(null);
+                        onOpenAnnotationInList(ann.id);
+                      }}
+                    >
+                      <ListChecks size={14} /> Xem / sửa trong danh sách
+                    </button>
+                  </div>
+                )}
+              </React.Fragment>
+            );
+          })}
       </div>
 
       <div className="pdf-page-badge">Trang {pageNumber}</div>

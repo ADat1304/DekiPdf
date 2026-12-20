@@ -697,3 +697,123 @@
   gap: 6px;
   margin-top: 4px;
 }
+/* Note pins live above the text and ink layers so they are clickable in every tool */
+.pdf-note-pin-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+}
+
+.pdf-note-pin.is-focused {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.pdf-note-preview {
+  position: absolute;
+  z-index: 1;
+  width: min(260px, 70vw);
+  margin-top: 14px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--violet);
+  border-radius: 10px;
+  box-shadow: var(--shadow-md);
+  color: var(--text-main);
+  pointer-events: auto;
+  cursor: auto;
+}
+
+.pdf-note-preview.is-left {
+  transform: translateX(-100%);
+}
+
+.pdf-note-preview-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pdf-note-preview-title {
+  font-size: 13px;
+  font-weight: 700;
+  word-break: break-word;
+}
+
+.pdf-note-preview-close {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.pdf-note-preview-close:hover {
+  background: var(--bg-subtle);
+  color: var(--text-main);
+}
+
+.pdf-note-preview-body {
+  margin: 0;
+  max-height: 180px;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.pdf-note-preview-body.is-empty {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.pdf-note-preview-flag {
+  color: var(--amber);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.pdf-note-preview-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  color: var(--text-main);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pdf-note-preview-open:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+@media (max-width: 768px) {
+  .pdf-note-pin {
+    width: 30px;
+    height: 30px;
+    font-size: 13px;
+  }
+
+  .pdf-note-preview-open {
+    min-height: 40px;
+  }
+}
