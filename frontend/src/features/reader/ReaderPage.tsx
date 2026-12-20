@@ -974,8 +974,11 @@ export const ReaderPage: React.FC = () => {
         e.preventDefault();
         handleOpenPageNote();
       } else if (matchesShortcut(e, shortcuts.toggleSidebarTab)) {
-        e.preventDefault();
-        setIsMobileSheetOpen((prev) => !prev);
+        // Above 1024px the sidebar is always visible; toggling the sheet would only hide the dock
+        if (window.matchMedia('(max-width: 1024px)').matches) {
+          e.preventDefault();
+          setIsMobileSheetOpen((prev) => !prev);
+        }
       }
     };
 
