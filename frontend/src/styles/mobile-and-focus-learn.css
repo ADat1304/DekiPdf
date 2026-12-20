@@ -7,7 +7,6 @@
 .mobile-drawer-close-btn,
 .mobile-drawer-backdrop,
 .mobile-reader-header-left,
-.toolbar-mobile-undo-btn,
 .br01-warning-short,
 .br01-ocr-label-short,
 .reader-sheet-backdrop,
@@ -26,16 +25,6 @@
 }
 
 @media (max-width: 1024px) {
-  .toolbar-active-tool-pill {
-    display: none;
-  }
-
-  .toolbar-mobile-undo-btn {
-    display: inline-grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-  }
 
   .reader-sheet-backdrop {
     display: block;
@@ -55,16 +44,6 @@
     background: var(--border-strong);
     margin: 7px auto 2px;
     flex-shrink: 0;
-  }
-
-  .sidebar-tabs-desktop,
-  .tools-desktop-picker-group,
-  .tools-desktop-extras-group {
-    display: none;
-  }
-
-  .mobile-sheet-title {
-    display: inline-flex;
   }
 }
 
@@ -447,8 +426,7 @@
     gap: 3px;
   }
 
-  .toolbar-page-prefix,
-  .toolbar-go-btn {
+  .toolbar-page-prefix {
     display: none;
   }
 
@@ -463,8 +441,7 @@
     gap: 5px;
   }
 
-  .toolbar-group-actions .toolbar-save-btn,
-  .toolbar-group-actions .toolbar-note-btn {
+  .toolbar-group-actions .toolbar-save-btn {
     width: 30px;
     height: 30px;
     min-height: 30px;
@@ -531,15 +508,6 @@
   .sidebar-header {
     padding: 10px 12px;
     flex-wrap: wrap;
-  }
-
-  .tools-sidebar-body {
-    padding: 10px 12px 24px;
-    gap: 10px;
-  }
-
-  .tools-section {
-    gap: 6px;
   }
 
   /* Auth & Inputs (prevent iOS Safari auto-zoom on focus) */

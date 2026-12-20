@@ -32,7 +32,7 @@ export async function createAnnotationApi(
 
 export async function updateAnnotationApi(
   annId: string,
-  patch: Partial<Pick<AnnotationItem, 'user_input' | 'color' | 'is_flagged'>>,
+  patch: Partial<Pick<AnnotationItem, 'selected_text' | 'user_input' | 'color' | 'is_flagged'>>,
 ): Promise<AnnotationItem> {
   const res = await authFetch(`/api/v1/annotations/${annId}`, {
     method: 'PATCH',
