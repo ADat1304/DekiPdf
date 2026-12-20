@@ -11,15 +11,7 @@ import {
 } from 'lucide-react';
 import type { ActiveDrawTool } from '../../../types/erd';
 
-const TOOL_LABELS: Record<ActiveDrawTool, string> = {
-  select: 'Chọn chữ',
-  pencil: 'Pencil',
-  highlighter: 'Dạ quang',
-  eraser: 'Eraser',
-  rectangle: 'Rectangle',
-  typewriter: 'Typewriter',
-  note: 'Ghim Note',
-};
+import { TOOL_LABELS } from '../toolMeta';
 
 interface PdfToolbarProps {
   scale: number;
