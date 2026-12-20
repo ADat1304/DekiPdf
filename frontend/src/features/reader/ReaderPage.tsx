@@ -800,6 +800,12 @@ export const ReaderPage: React.FC = () => {
     setFocusedAnnId(id);
   }, []);
 
+  // From a note preview on the page: focus its card and reveal the list (bottom sheet on small screens)
+  const handleOpenAnnotationInList = useCallback((id: string) => {
+    setFocusedAnnId(id);
+    setIsMobileSheetOpen(true);
+  }, []);
+
   const handleFocusAnnotationFromSidebar = useCallback(
     (id: string, pageNumber: number) => {
       setFocusedAnnId(id);
@@ -1119,6 +1125,7 @@ export const ReaderPage: React.FC = () => {
               onTextSelected={handleTextSelected}
               onPlaceNoteAt={handlePlaceNoteAt}
               onSelectAnnotation={handleSelectAnnotation}
+              onOpenAnnotationInList={handleOpenAnnotationInList}
               onCreateInkStroke={inkHistory.createStrokeTracked}
               onUpdateInkStroke={updateInkStroke}
               onDeleteInkStroke={inkHistory.deleteStrokeTracked}

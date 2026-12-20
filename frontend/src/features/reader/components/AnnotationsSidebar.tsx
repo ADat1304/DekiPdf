@@ -45,6 +45,14 @@ export const AnnotationsSidebar: React.FC<AnnotationsSidebarProps> = ({
   const [quickNoteFlagged, setQuickNoteFlagged] = useState(true);
   const [isSavingQuickNote, setIsSavingQuickNote] = useState(false);
 
+  // Bring the focused card into view (e.g. opened from a note pin on the page)
+  useEffect(() => {
+    if (!focusedAnnId) return;
+    document
+      .querySelector<HTMLElement>(`.annotation-card[data-ann-id="${CSS.escape(focusedAnnId)}"]`)
+      ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [focusedAnnId]);
+
   useEffect(() => {
     if (!showQuickNoteForm) {
       setQuickNotePage(currentPageNumber);
@@ -236,6 +244,7 @@ export const AnnotationsSidebar: React.FC<AnnotationsSidebarProps> = ({
             return (
               <article
                 key={ann.id}
+                data-ann-id={ann.id}
                 className={`annotation-card ${focusedAnnId === ann.id ? 'focused' : ''} ${ann.is_flagged ? 'flagged' : ''}`}
               >
                 <div className="ann-card-top">
