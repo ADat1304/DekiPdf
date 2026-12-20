@@ -1104,10 +1104,15 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
                 </button>
                 {isOpen && (
                   <div
-                    className={`pdf-note-preview ${x > 0.6 ? 'is-left' : ''}`}
+                    className="pdf-note-preview"
                     role="dialog"
                     aria-label="Nội dung ghi chú"
-                    style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
+                    style={{
+                      left: `${x * 100}%`,
+                      top: `${y * 100}%`,
+                      // The page clips overflow, so open toward the side with more room
+                      transform: `translate(${x > 0.6 ? '-100%' : '0'}, ${y > 0.5 ? 'calc(-100% - 6px)' : '24px'})`,
+                    }}
                     onPointerDown={(e) => e.stopPropagation()}
                     onMouseUp={(e) => e.stopPropagation()}
                   >
