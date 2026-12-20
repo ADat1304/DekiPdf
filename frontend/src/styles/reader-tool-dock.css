@@ -242,6 +242,13 @@
   width: 100%;
 }
 
+/* Sidebar becomes a bottom sheet at <=1024px, so the dock needs a way to open it */
+@media (max-width: 1024px) {
+  .dock-annotations-group {
+    display: flex;
+  }
+}
+
 @media (max-width: 768px) {
   .reader-tool-dock-wrap {
     bottom: calc(10px + env(safe-area-inset-bottom, 0px));
@@ -258,10 +265,6 @@
     padding: 4px;
   }
 
-  .dock-annotations-group {
-    display: flex;
-  }
-
   .dock-hint {
     font-size: 11.5px;
   }
@@ -272,4 +275,63 @@
   .dock-btn {
     transition: none;
   }
+}
+
+/* Sidebar header now that it only holds annotations */
+.sidebar-annotations-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* Top toolbar "⋯" menu */
+.toolbar-more {
+  position: relative;
+}
+
+.toolbar-more-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 230px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-md);
+}
+
+.toolbar-more-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-main);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.toolbar-more-menu button:hover:not(:disabled) {
+  background: var(--bg-subtle);
+}
+
+.toolbar-more-menu button.is-danger {
+  color: var(--danger-text);
+}
+
+.toolbar-more-menu button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }

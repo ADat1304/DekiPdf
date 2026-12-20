@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { AlertTriangle, ScanText, StickyNote, Wrench, X } from 'lucide-react';
+import { AlertTriangle, ScanText, StickyNote, X } from 'lucide-react';
 import type {
   ActiveDrawTool,
   AnnotationItem,
@@ -38,14 +38,10 @@ import { useInkHistory, type CreateInkPayload } from './hooks/useInkHistory';
 import { PdfToolbar } from './components/PdfToolbar';
 import { PdfPageCanvas } from './components/PdfPageCanvas';
 import { SelectionPopover, type PendingSelection } from './components/SelectionPopover';
-import { DrawingToolsSidebar } from './components/DrawingToolsSidebar';
 import { AnnotationsSidebar } from './components/AnnotationsSidebar';
-import { GooeyToolPicker } from './components/GooeyToolPicker';
-import { TOOL_LABELS } from './toolMeta';
+import { ReaderToolDock } from './components/ReaderToolDock';
 import { matchesShortcut } from '../../shared/constants/shortcuts';
-import { SlidingPillTabs } from '../../shared/components/SlidingPillTabs';
 
-type SidebarTab = 'annotations' | 'tools';
 
 const EMPTY_ANNOTATIONS: AnnotationItem[] = [];
 const EMPTY_STROKES: InkStroke[] = [];
@@ -129,7 +125,8 @@ export const ReaderPage: React.FC = () => {
   const [draftColor, setDraftColor] = useState('amber');
   const [draftFlagged, setDraftFlagged] = useState(true);
 
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('annotations');
+  const [isDockDimmed, setIsDockDimmed] = useState(false);
+  const dockDimTimerRef = useRef<number | undefined>(undefined);
   const [activeTool, setActiveTool] = useState<ActiveDrawTool>('select');
   const [drawColor, setDrawColor] = useState('#1c1917');
   const [strokeWidth, setStrokeWidth] = useState(3.2);
@@ -812,7 +809,18 @@ export const ReaderPage: React.FC = () => {
     [jumpToPage],
   );
 
-  const handleGooeySelectTool = useCallback(
+  // Fade the tool dock while the user draws or scrolls; restore 700ms after the last activity
+  const dimDockBriefly = useCallback((keepDimmed = false) => {
+    setIsDockDimmed(true);
+    window.clearTimeout(dockDimTimerRef.current);
+    if (!keepDimmed) {
+      dockDimTimerRef.current = window.setTimeout(() => setIsDockDimmed(false), 700);
+    }
+  }, []);
+
+  useEffect(() => () => window.clearTimeout(dockDimTimerRef.current), []);
+
+  const handleSelectTool = useCallback(
     (tool: ActiveDrawTool) => {
       setActiveTool(tool);
       if (tool === 'highlighter' && drawColor === '#1c1917') {
@@ -823,10 +831,6 @@ export const ReaderPage: React.FC = () => {
     [drawColor],
   );
 
-  const handleOpenMobilePanel = useCallback((tab: SidebarTab) => {
-    setSidebarTab(tab);
-    setIsMobileSheetOpen(true);
-  }, []);
 
   // Pre-group annotations and strokes by page so PdfPageCanvas memoization stays effective
   const annotationsByPage = useMemo(() => {
@@ -935,22 +939,22 @@ export const ReaderPage: React.FC = () => {
 
       if (matchesShortcut(e, shortcuts.toolSelect)) {
         e.preventDefault();
-        handleGooeySelectTool('select');
+        handleSelectTool('select');
       } else if (matchesShortcut(e, shortcuts.toolPencil)) {
         e.preventDefault();
-        handleGooeySelectTool('pencil');
+        handleSelectTool('pencil');
       } else if (matchesShortcut(e, shortcuts.toolHighlighter)) {
         e.preventDefault();
-        handleGooeySelectTool('highlighter');
+        handleSelectTool('highlighter');
       } else if (matchesShortcut(e, shortcuts.toolEraser)) {
         e.preventDefault();
-        handleGooeySelectTool('eraser');
+        handleSelectTool('eraser');
       } else if (matchesShortcut(e, shortcuts.toolRectangle)) {
         e.preventDefault();
-        handleGooeySelectTool('rectangle');
+        handleSelectTool('rectangle');
       } else if (matchesShortcut(e, shortcuts.toolTypewriter)) {
         e.preventDefault();
-        handleGooeySelectTool('typewriter');
+        handleSelectTool('typewriter');
       } else if (matchesShortcut(e, shortcuts.zoomIn)) {
         e.preventDefault();
         handleManualScaleChange((s) => +(s + 0.15).toFixed(2));
@@ -971,7 +975,7 @@ export const ReaderPage: React.FC = () => {
         handleOpenPageNote();
       } else if (matchesShortcut(e, shortcuts.toggleSidebarTab)) {
         e.preventDefault();
-        setSidebarTab((prev) => (prev === 'annotations' ? 'tools' : 'annotations'));
+        setIsMobileSheetOpen((prev) => !prev);
       }
     };
 
@@ -981,7 +985,7 @@ export const ReaderPage: React.FC = () => {
     activeTool,
     activeVisiblePage,
     handleFitWidth,
-    handleGooeySelectTool,
+    handleSelectTool,
     handleManualScaleChange,
     handleOpenPageNote,
     inkHistory,
@@ -1011,7 +1015,6 @@ export const ReaderPage: React.FC = () => {
           scale={scale}
           totalPages={doc.total_pages}
           currentPageInput={currentPageInput}
-          activeTool={activeTool}
           onChangeScale={handleManualScaleChange}
           onResetScale={handleResetScale}
           onFitWidth={handleFitWidth}
@@ -1020,11 +1023,14 @@ export const ReaderPage: React.FC = () => {
             pageInputFocusedRef.current = focused;
           }}
           onJumpToPage={jumpToPage}
-          onResetTool={() => setActiveTool('select')}
           onSaveToFolder={() => openSaveToFolder(doc, draftCount)}
-          onOpenPageNote={handleOpenPageNote}
-          canUndo={inkHistory.canUndo}
-          onUndo={() => void inkHistory.undo()}
+          currentPageNumber={currentPageNum}
+          currentPageStrokeCount={currentPageStrokeCount}
+          isExportingPdf={isExportingPdf}
+          isSavingDrivePdf={isSavingDrivePdf}
+          onDownloadAnnotatedPdf={() => void handleDownloadAnnotatedPdf()}
+          onSaveAnnotatedPdfToDrive={() => void handleSaveAnnotatedPdfToDrive()}
+          onClearPageInk={(p) => void handleClearPageInkStrokes(p)}
         />
 
         {!doc.has_text_layer && !isOcrBannerDismissed && (
@@ -1078,8 +1084,18 @@ export const ReaderPage: React.FC = () => {
               setIsMobileSheetOpen(false);
             }
           }}
+          onPointerDown={() => {
+            if (activeTool !== 'select') dimDockBriefly(true);
+          }}
+          onPointerUp={() => {
+            if (isDockDimmed) dimDockBriefly();
+          }}
+          onPointerCancel={() => {
+            if (isDockDimmed) dimDockBriefly();
+          }}
           onScroll={() => {
             if (pendingSelection && !composerMode) setPendingSelection(null);
+            dimDockBriefly();
           }}
         >
           {pageNumbers.map((pageNum) => (
@@ -1107,18 +1123,24 @@ export const ReaderPage: React.FC = () => {
           ))}
         </div>
 
-        <GooeyToolPicker
+        <ReaderToolDock
           activeTool={activeTool}
           drawColor={drawColor}
           strokeWidth={strokeWidth}
           typewriterFontSize={typewriterFontSize}
+          shortcuts={preferences.shortcuts}
+          canUndo={inkHistory.canUndo}
+          canRedo={inkHistory.canRedo}
           annotationsCount={annotations.length}
+          dimmed={isDockDimmed}
           hidden={isMobileSheetOpen}
-          onSelectTool={handleGooeySelectTool}
+          onSelectTool={handleSelectTool}
           onChangeDrawColor={setDrawColor}
           onChangeStrokeWidth={setStrokeWidth}
           onChangeTypewriterFontSize={setTypewriterFontSize}
-          onOpenPanel={handleOpenMobilePanel}
+          onUndo={() => void inkHistory.undo()}
+          onRedo={() => void inkHistory.redo()}
+          onOpenAnnotations={() => setIsMobileSheetOpen(true)}
         />
 
         {pendingSelection && (
@@ -1157,49 +1179,9 @@ export const ReaderPage: React.FC = () => {
       <aside className={`annotation-sidebar ${isMobileSheetOpen ? 'is-mobile-open' : ''}`}>
         <div className="mobile-sheet-grabber" aria-hidden="true" />
         <div className="sidebar-mode-tabs">
-          <div className="sidebar-tabs-desktop">
-            <SlidingPillTabs<SidebarTab>
-              ariaLabel="Chế độ thanh bên"
-              size="sm"
-              fullWidth
-              activeId={sidebarTab}
-              onChange={(nextTab) => {
-                setSidebarTab(nextTab);
-              }}
-              items={[
-                {
-                  id: 'annotations',
-                  label: (
-                    <>
-                      <StickyNote size={14} /> Mục đánh dấu
-                    </>
-                  ),
-                  badge: annotations.length,
-                },
-                {
-                  id: 'tools',
-                  label: (
-                    <>
-                      <Wrench size={14} /> Công cụ
-                    </>
-                  ),
-                  badge: inkStrokes.length > 0 ? inkStrokes.length : undefined,
-                },
-              ]}
-            />
-          </div>
-          <div className="mobile-sheet-title">
-            {sidebarTab === 'tools' ? (
-              <>
-                <Wrench size={14} />
-                <span>Tùy chỉnh · {TOOL_LABELS[activeTool]}</span>
-              </>
-            ) : (
-              <>
-                <StickyNote size={14} />
-                <span>Mục đánh dấu ({annotations.length})</span>
-              </>
-            )}
+          <div className="sidebar-annotations-title">
+            <StickyNote size={14} />
+            <span>Mục đánh dấu ({annotations.length})</span>
           </div>
           <button
             type="button"
@@ -1213,45 +1195,18 @@ export const ReaderPage: React.FC = () => {
         </div>
 
         <div className="sidebar-panel-content">
-          {sidebarTab === 'tools' ? (
-            <DrawingToolsSidebar
-              activeTool={activeTool}
-              drawColor={drawColor}
-              strokeWidth={strokeWidth}
-              typewriterFontSize={typewriterFontSize}
-              shortcuts={preferences.shortcuts}
-              currentPageNumber={currentPageNum}
-              currentPageStrokeCount={currentPageStrokeCount}
-              totalStrokeCount={inkStrokes.length}
-              totalHighlightCount={annotations.length}
-              canUndo={inkHistory.canUndo}
-              canRedo={inkHistory.canRedo}
-              isExportingPdf={isExportingPdf}
-              isSavingDrivePdf={isSavingDrivePdf}
-              onSelectTool={setActiveTool}
-              onChangeDrawColor={setDrawColor}
-              onChangeStrokeWidth={setStrokeWidth}
-              onChangeTypewriterFontSize={setTypewriterFontSize}
-              onUndo={() => void inkHistory.undo()}
-              onRedo={() => void inkHistory.redo()}
-              onClearPageInk={(p) => void handleClearPageInkStrokes(p)}
-              onDownloadAnnotatedPdf={() => void handleDownloadAnnotatedPdf()}
-              onSaveAnnotatedPdfToDrive={() => void handleSaveAnnotatedPdfToDrive()}
-            />
-          ) : (
-            <AnnotationsSidebar
-              annotations={annotations}
-              focusedAnnId={focusedAnnId}
-              isScanning={isScanning}
-              currentPageNumber={currentPageNum}
-              totalPages={doc.total_pages}
-              onFocusAnnotation={handleFocusAnnotationFromSidebar}
-              onUpdateAnnotation={handleUpdateAnnotation}
-              onDeleteAnnotation={handleDeleteAnnotation}
-              onCreateQuickNote={handleCreateQuickNote}
-              onScanFlagged={handleScanFlagged}
-            />
-          )}
+          <AnnotationsSidebar
+            annotations={annotations}
+            focusedAnnId={focusedAnnId}
+            isScanning={isScanning}
+            currentPageNumber={currentPageNum}
+            totalPages={doc.total_pages}
+            onFocusAnnotation={handleFocusAnnotationFromSidebar}
+            onUpdateAnnotation={handleUpdateAnnotation}
+            onDeleteAnnotation={handleDeleteAnnotation}
+            onCreateQuickNote={handleCreateQuickNote}
+            onScanFlagged={handleScanFlagged}
+          />
         </div>
       </aside>
     </div>

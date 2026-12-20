@@ -145,12 +145,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.toolbar-note-btn:hover {
-  background: var(--bg-subtle);
-  border-color: var(--primary);
-  color: var(--primary);
-}
-
 .br01-warning-banner {
   position: relative;
   background: var(--warning-bg);

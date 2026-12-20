@@ -47,7 +47,7 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
   { id: 'addPageNote', label: 'Thêm Note trang', group: 'actions', defaultKey: 'n' },
   { id: 'undo', label: 'Hoàn tác nét vẽ', group: 'actions', defaultKey: 'ctrl+z' },
   { id: 'redo', label: 'Làm lại nét vẽ', group: 'actions', defaultKey: 'ctrl+y' },
-  { id: 'toggleSidebarTab', label: 'Đổi tab Mục đánh dấu / Công cụ', group: 'actions', defaultKey: '\\' },
+  { id: 'toggleSidebarTab', label: 'Mở / đóng Mục đánh dấu (mobile)', group: 'actions', defaultKey: '\\' },
 ];
 
 export const DEFAULT_KEYBOARD_SHORTCUTS: KeyboardShortcutsMap = SHORTCUT_DEFINITIONS.reduce(
