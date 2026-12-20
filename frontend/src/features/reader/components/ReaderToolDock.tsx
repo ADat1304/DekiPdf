@@ -116,12 +116,20 @@ export const ReaderToolDock: React.FC<ReaderToolDockProps> = ({
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setPopover(null);
     };
     window.addEventListener('keydown', onKey, true);
-    window.addEventListener('pointerdown', onPointer);
+    // capture phase: PdfPageCanvas stops propagation on note/typewriter taps
+    window.addEventListener('pointerdown', onPointer, true);
     return () => {
       window.removeEventListener('keydown', onKey, true);
-      window.removeEventListener('pointerdown', onPointer);
+      window.removeEventListener('pointerdown', onPointer, true);
     };
   }, [popover]);
+
+  // The tool strip scrolls on narrow screens; keep the active tool in view
+  useEffect(() => {
+    rootRef.current
+      ?.querySelector<HTMLElement>('.dock-tools .dock-btn.active')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [activeTool]);
 
   const togglePopover = (view: Exclude<PopoverView, null>) => {
     setIsCustomColorOpen(false);

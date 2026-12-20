@@ -66,10 +66,11 @@ export const PdfToolbar: React.FC<PdfToolbarProps> = ({
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) setIsMenuOpen(false);
     };
     window.addEventListener('keydown', onKey, true);
-    window.addEventListener('pointerdown', onPointer);
+    // capture phase: PdfPageCanvas stops propagation on note/typewriter taps
+    window.addEventListener('pointerdown', onPointer, true);
     return () => {
       window.removeEventListener('keydown', onKey, true);
-      window.removeEventListener('pointerdown', onPointer);
+      window.removeEventListener('pointerdown', onPointer, true);
     };
   }, [isMenuOpen]);
 
