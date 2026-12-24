@@ -561,9 +561,8 @@
 }
 
 /* Pinch zoom is handled in useTouchNavigation, so the browser must not zoom the whole app. */
-.pdf-scroll-container,
-.finger-scrolls .pdf-ink-layer {
-  touch-action: pan-x pan-y !important; /* wins over the per-tool "none" above */
+.pdf-scroll-container {
+  touch-action: pan-x pan-y;
 }
 
 .pdf-eraser-ring {

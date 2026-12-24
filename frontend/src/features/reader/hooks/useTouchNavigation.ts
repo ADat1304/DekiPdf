@@ -15,6 +15,8 @@ interface Options {
 }
 
 interface Pinch {
+  /** Fingers moving together scroll, moving apart or together zoom; fixed until they lift. */
+  mode: 'undecided' | 'scroll' | 'zoom';
   distance: number;
   x: number;
   y: number;
@@ -30,11 +32,13 @@ interface Pinch {
   fy: number;
 }
 
+const DECIDE_PX = 10;
+
 const isStylus = (t: Touch) => (t as Touch & { touchType?: string }).touchType === 'stylus';
 
 /**
- * Two-finger pinch zoom and pan, and no scrolling by pen or palm while drawing.
- * One-finger scrolling stays native (see touch-action in settings-and-ink.css).
+ * Two fingers scroll or zoom with every tool, and pen or palm never scroll while drawing.
+ * One-finger scrolling outside the drawing tools stays native (see touch-action in settings-and-ink.css).
  */
 export function useTouchNavigation(options: Options): void {
   const latest = useRef(options);
@@ -77,6 +81,7 @@ export function useTouchNavigation(options: Options): void {
       if (!page) return;
       const rect = page.getBoundingClientRect();
       pinch = {
+        mode: 'undecided',
         distance,
         x,
         y,
@@ -112,6 +117,19 @@ export function useTouchNavigation(options: Options): void {
         if (e.cancelable) e.preventDefault();
         const { minScale, maxScale } = latest.current;
         const now = measure(e);
+        if (pinch.mode === 'undecided') {
+          const moved = Math.hypot(now.x - pinch.x, now.y - pinch.y);
+          const spread = Math.abs(now.distance - pinch.distance);
+          if (Math.max(moved, spread) < DECIDE_PX) return;
+          pinch.mode = spread > moved ? 'zoom' : 'scroll';
+          // Start from here, so the page does not jump by the distance it took to decide
+          pinch.distance = now.distance;
+        }
+        if (pinch.mode === 'scroll') {
+          container.scrollLeft = pinch.scrollLeft + pinch.x - now.x;
+          container.scrollTop = pinch.scrollTop + pinch.y - now.y;
+          return;
+        }
         mid = { x: now.x, y: now.y };
         zoom =
           Math.max(minScale, Math.min(maxScale, (pinch.scale * now.distance) / pinch.distance)) /
@@ -131,6 +149,7 @@ export function useTouchNavigation(options: Options): void {
       const done = pinch;
       const target = mid;
       pinch = null;
+      if (done.mode !== 'zoom') return;
 
       const place = () => {
         const rect = done.page.getBoundingClientRect();
@@ -139,8 +158,7 @@ export function useTouchNavigation(options: Options): void {
       };
 
       const nextScale = +(done.scale * zoom).toFixed(2);
-      // A two-finger scroll always changes the distance a little; do not zoom for that.
-      if (Math.abs(zoom - 1) < 0.03 || nextScale === done.scale) {
+      if (nextScale === done.scale) {
         clearPreview();
         place();
         return;

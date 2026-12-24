@@ -81,7 +81,7 @@ export const ReaderPage: React.FC = () => {
     refreshRecentDocs,
     openSaveToFolder,
   } = useDocuments();
-  const { preferences, notePenDetected, aiSettings } = usePreferences();
+  const { preferences, aiSettings } = usePreferences();
   const { pushToast } = useToast();
 
   const initialFocusedPage =
@@ -905,7 +905,6 @@ export const ReaderPage: React.FC = () => {
   }, []);
 
   const [inputGate] = useState(() => new InputGate());
-  inputGate.drawWithFinger = preferences.drawWithFinger;
 
   useEffect(() => {
     const onUp = (e: PointerEvent) => inputGate.up(e.pointerId);
@@ -1145,9 +1144,8 @@ export const ReaderPage: React.FC = () => {
 
         <div
           ref={scrollContainerRef}
-          className={`pdf-scroll-container ${preferences.drawWithFinger ? '' : 'finger-scrolls'}`}
+          className="pdf-scroll-container"
           onPointerDownCapture={(e) => {
-            if (e.pointerType === 'pen') notePenDetected();
             inputGate.down(e.pointerId, e.pointerType, e.isPrimary);
             if (isMobileSheetOpen) {
               e.stopPropagation();

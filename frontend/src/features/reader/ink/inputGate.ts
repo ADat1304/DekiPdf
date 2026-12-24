@@ -1,9 +1,13 @@
+/** Between two letters the pen is up but the palm may land again; it must not leave marks. */
+const PALM_GUARD_MS = 800;
+
 /** Decides which pointer may draw when a pen, fingers and a resting palm share the screen. */
 export class InputGate {
-  drawWithFinger = true;
+  now = () => performance.now();
 
   private touches = new Set<number>();
   private penId: number | null = null;
+  private penLiftedAt = -Infinity;
   private draft: { id: number; type: string; cancel: () => void } | null = null;
 
   get penDown(): boolean {
@@ -26,12 +30,15 @@ export class InputGate {
 
   up(id: number): void {
     this.touches.delete(id);
-    if (this.penId === id) this.penId = null;
+    if (this.penId !== id) return;
+    this.penId = null;
+    this.penLiftedAt = this.now();
   }
 
   canDraw(type: string): boolean {
     if (type !== 'touch') return true;
-    return this.drawWithFinger && !this.penDown && this.touches.size === 1;
+    const palmLikely = this.penDown || this.now() - this.penLiftedAt < PALM_GUARD_MS;
+    return !palmLikely && this.touches.size === 1;
   }
 
   /** Register an unfinished stroke; `cancel` runs if a pen or a second finger takes over. */
