@@ -10,6 +10,8 @@ import {
   listPresetsApi,
   uploadDocument,
 } from '../../shared/api';
+import type { NotebookPart } from '../../services/notebook';
+import { isPdfFile } from '../../shared/utils/notebookFiles';
 import { useAuth } from './AuthProvider';
 import { usePreferences } from './PreferencesProvider';
 import { useToast } from './ToastProvider';
@@ -46,7 +48,11 @@ interface DocumentsContextValue {
   setActiveDocStats: React.Dispatch<React.SetStateAction<ActiveDocStats>>;
   isUploadingPdf: boolean;
   refreshRecentDocs: () => Promise<void>;
-  uploadAndOpenPdf: (buffer: ArrayBuffer, fileName: string) => Promise<void>;
+  /** One PDF opens directly; several files or images go through the join dialog. */
+  openFiles: (files: File[]) => Promise<void>;
+  notebookFiles: File[] | null;
+  createNotebook: (parts: NotebookPart[], name: string) => Promise<void>;
+  closeNotebook: () => void;
   loadSamplePdf: () => Promise<void>;
   deleteSavedDocument: (docSummary: DocumentSummary) => Promise<void>;
   consumePendingPdf: (docId: string) => PendingLoadedPdf | null;
@@ -72,6 +78,7 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     draftCount: 0,
   });
   const [isUploadingPdf, setIsUploadingPdf] = useState(false);
+  const [notebookFiles, setNotebookFiles] = useState<File[] | null>(null);
   const [saveToFolderTarget, setSaveToFolderTarget] = useState<SaveToFolderTarget | null>(null);
 
   // Handoff cache so freshly uploaded PDF doesn't get downloaded twice on ReaderPage mount
@@ -99,6 +106,7 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setActiveDoc(null);
       setActiveDocStats({ flaggedCount: 0, draftCount: 0 });
       setSaveToFolderTarget(null);
+      setNotebookFiles(null);
       destroyPendingPdf();
       return;
     }
@@ -141,7 +149,7 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, [destroyPendingPdf]);
 
   const uploadAndOpenPdf = useCallback(
-    async (buffer: ArrayBuffer, fileName: string) => {
+    async (buffer: ArrayBuffer, fileName: string): Promise<boolean> => {
       setIsUploadingPdf(true);
       try {
         const { loadPdfFromBuffer } = await import('../../services/pdfService');
@@ -192,17 +200,46 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             `Đã lưu "${savedDoc.title}" (${savedDoc.total_pages} trang) lên ${storageLabel}.`,
           );
         }
+        return true;
       } catch (err) {
         console.error(err);
         pushToast(
           'error',
           `Không thể mở/lưu file PDF: ${err instanceof Error ? err.message : 'Lỗi không xác định'}`,
         );
+        return false;
       } finally {
         setIsUploadingPdf(false);
       }
     },
     [backendInfo?.ocr, destroyPendingPdf, navigate, preferences.autoOcrOnUpload, pushToast, refreshRecentDocs],
+  );
+
+  const openFiles = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) return;
+      if (files.length === 1 && isPdfFile(files[0])) {
+        await uploadAndOpenPdf(await files[0].arrayBuffer(), files[0].name);
+      } else {
+        setNotebookFiles(files);
+      }
+    },
+    [uploadAndOpenPdf],
+  );
+
+  const closeNotebook = useCallback(() => setNotebookFiles(null), []);
+
+  const maxPdfMb = backendInfo?.maxPdfMb ?? 0;
+  const createNotebook = useCallback(
+    async (parts: NotebookPart[], name: string) => {
+      const { assertFits, mergeParts } = await import('../../services/notebook');
+      const bytes = await mergeParts(parts);
+      assertFits(bytes, maxPdfMb);
+      // The server takes the title from the file name, where these characters do not survive
+      const fileName = `${name.replace(/[/\\"]/g, '-')}.pdf`;
+      if (await uploadAndOpenPdf(new Uint8Array(bytes).buffer, fileName)) setNotebookFiles(null);
+    },
+    [maxPdfMb, uploadAndOpenPdf],
   );
 
   const loadSamplePdf = useCallback(async () => {
@@ -253,7 +290,10 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setActiveDocStats,
         isUploadingPdf,
         refreshRecentDocs,
-        uploadAndOpenPdf,
+        openFiles,
+        notebookFiles,
+        createNotebook,
+        closeNotebook,
         loadSamplePdf,
         deleteSavedDocument,
         consumePendingPdf,

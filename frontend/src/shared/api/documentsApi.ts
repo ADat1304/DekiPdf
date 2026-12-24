@@ -76,6 +76,23 @@ export async function updateDocument(
   return (await res.json()) as PdfDocument;
 }
 
+/** Replace the PDF after inserting or dropping pages. pageMap: old page number per new page, null = new. */
+export async function replaceDocumentPages(
+  doc: Pick<PdfDocument, 'id' | 'file_hash'>,
+  bytes: Uint8Array,
+  pageMap: (number | null)[],
+  hasTextLayer: boolean,
+): Promise<PdfDocument> {
+  const form = new FormData();
+  form.append('file', new Blob([new Uint8Array(bytes)], { type: 'application/pdf' }), 'notebook.pdf');
+  form.append('base_hash', doc.file_hash);
+  form.append('page_map', JSON.stringify(pageMap));
+  form.append('has_text_layer', String(hasTextLayer));
+  const res = await authFetch(`/api/v1/documents/${doc.id}/pages`, { method: 'POST', body: form });
+  if (!res.ok) throw new Error(await parseError(res, 'Lỗi cập nhật trang'));
+  return (await res.json()) as PdfDocument;
+}
+
 export async function deleteDocument(docId: string): Promise<void> {
   const res = await authFetch(`/api/v1/documents/${docId}`, { method: 'DELETE' });
   if (!res.ok) throw new Error(await parseError(res, 'Lỗi xóa tài liệu'));

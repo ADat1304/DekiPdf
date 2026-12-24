@@ -61,6 +61,7 @@ def health_check() -> dict[str, object]:
         "db_dialect": engine.dialect.name,
         "storage_mode": settings.resolved_storage_mode,
         "ocr_available": is_ocr_available(),
+        "max_pdf_upload_mb": settings.max_pdf_upload_mb,
     }
 
 

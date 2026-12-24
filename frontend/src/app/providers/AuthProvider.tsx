@@ -9,6 +9,8 @@ export interface BackendInfo {
   db: string;
   storage: string;
   ocr: boolean;
+  /** 0 = unlimited */
+  maxPdfMb: number;
 }
 
 interface AuthContextValue {
@@ -71,6 +73,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           db: health.db_dialect || 'mysql',
           storage: health.storage_mode || 'local',
           ocr: Boolean(health.ocr_available),
+          maxPdfMb: health.max_pdf_upload_mb ?? 0,
         });
       }
       setCurrentUser(me);

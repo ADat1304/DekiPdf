@@ -649,3 +649,66 @@ button:disabled {
     border-bottom: 1px solid var(--border);
   }
 }
+/* Notebook: joining files */
+.notebook-modal {
+  max-height: 100%;
+  overflow-y: auto;
+}
+
+.notebook-modal .settings-form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.notebook-modal .settings-form > .btn-secondary-sm {
+  align-self: flex-start;
+}
+
+.notebook-parts:empty {
+  display: none;
+}
+
+.notebook-parts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.notebook-parts li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.notebook-part-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notebook-part-pages {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.modal-desc.is-too-big,
+.notebook-errors {
+  color: var(--danger-text);
+}
+
+.notebook-errors p {
+  margin: 0;
+  font-size: 13px;
+}
