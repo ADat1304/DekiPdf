@@ -187,6 +187,7 @@ export const SettingsPage: React.FC = () => {
   };
 
   const [ctrlWheelZoom, setCtrlWheelZoom] = useState(preferences.ctrlWheelZoom);
+  const [drawWithFinger, setDrawWithFinger] = useState(preferences.drawWithFinger);
   const [autoOcrOnUpload, setAutoOcrOnUpload] = useState(preferences.autoOcrOnUpload);
   const [flashcardFront, setFlashcardFront] = useState<'en' | 'vi'>(preferences.flashcardFront);
   const [shortcuts, setShortcuts] = useState<KeyboardShortcutsMap>(() => ({
@@ -273,7 +274,7 @@ export const SettingsPage: React.FC = () => {
     e.preventDefault();
     saveSettings(
       { provider, apiKey, aiModel, preserveEditedOnRescan },
-      { ctrlWheelZoom, autoOcrOnUpload, flashcardFront, shortcuts },
+      { ctrlWheelZoom, drawWithFinger, autoOcrOnUpload, flashcardFront, shortcuts },
     );
     pushToast('success', 'Đã lưu cài đặt.');
     goBackOrFallback('/library');
@@ -356,6 +357,22 @@ export const SettingsPage: React.FC = () => {
                       type="checkbox"
                       checked={ctrlWheelZoom}
                       onChange={(e) => setCtrlWheelZoom(e.target.checked)}
+                    />
+                  </label>
+
+                  <label className="setting-toggle-row" htmlFor="pref-draw-with-finger">
+                    <div className="setting-toggle-copy">
+                      <strong>Vẽ bằng ngón tay</strong>
+                      <span>
+                        Tắt thì ngón tay dùng để cuộn trang, chỉ bút hoặc chuột mới vẽ được. Tự tắt khi
+                        app nhận ra bút (như Apple Pencil) lần đầu.
+                      </span>
+                    </div>
+                    <input
+                      id="pref-draw-with-finger"
+                      type="checkbox"
+                      checked={drawWithFinger}
+                      onChange={(e) => setDrawWithFinger(e.target.checked)}
                     />
                   </label>
 

@@ -4,6 +4,7 @@ from pathlib import Path
 
 from fastapi import Depends, File, Form, HTTPException, Response, UploadFile
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -28,6 +29,7 @@ from app.schemas import (
     FlashcardDraftOut,
     InkStrokeCreateIn,
     InkStrokeOut,
+    InkStrokesReplaceIn,
     InkStrokeUpdateIn,
     PdfDocumentOut,
 )
@@ -521,6 +523,44 @@ def create_ink_stroke(
     db.commit()
     db.refresh(stroke)
     return InkStrokeOut.model_validate(stroke)
+
+
+@router.post("/api/v1/documents/{doc_id}/ink-strokes/replace", response_model=list[InkStrokeOut])
+def replace_ink_strokes(
+    doc_id: str,
+    payload: InkStrokesReplaceIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[InkStrokeOut]:
+    """Delete and create strokes in one transaction (erase, undo and redo)."""
+    _get_owned_doc(db, doc_id, current_user.id)
+
+    delete_ids = set(payload.delete_ids)
+    if delete_ids:
+        deleted = (
+            db.query(PdfInkStroke)
+            .filter(PdfInkStroke.document_id == doc_id, PdfInkStroke.id.in_(delete_ids))
+            .delete(synchronize_session=False)
+        )
+        if deleted != len(delete_ids):
+            db.rollback()
+            raise HTTPException(status_code=404, detail="Không tìm thấy nét vẽ.")
+
+    strokes = [
+        PdfInkStroke(
+            **item.model_dump(exclude={"created_at"}),
+            document_id=doc_id,
+            created_at=item.created_at or utcnow(),
+        )
+        for item in payload.create
+    ]
+    db.add_all(strokes)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Nét vẽ này đã tồn tại.") from exc
+    return [InkStrokeOut.model_validate(s) for s in strokes]
 
 
 @router.patch("/api/v1/ink-strokes/{stroke_id}", response_model=InkStrokeOut)

@@ -3,6 +3,7 @@ export type ShortcutActionId =
   | 'toolPencil'
   | 'toolHighlighter'
   | 'toolEraser'
+  | 'toolLasso'
   | 'toolRectangle'
   | 'toolTypewriter'
   | 'zoomIn'
@@ -35,6 +36,7 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
   { id: 'toolPencil', label: 'Bút chì (Pencil)', group: 'tools', defaultKey: 'p' },
   { id: 'toolHighlighter', label: 'Bút dạ quang', group: 'tools', defaultKey: 'h' },
   { id: 'toolEraser', label: 'Cục tẩy (Eraser)', group: 'tools', defaultKey: 'e' },
+  { id: 'toolLasso', label: 'Khoanh vùng (Lasso)', group: 'tools', defaultKey: 'l' },
   { id: 'toolRectangle', label: 'Khung chữ nhật (Rectangle)', group: 'tools', defaultKey: 'r' },
   { id: 'toolTypewriter', label: 'Gõ chữ (Typewriter)', group: 'tools', defaultKey: 't' },
 

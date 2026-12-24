@@ -1,9 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type { InkPoint, InkStroke, InkTool } from '../../../types/erd';
-
-type InkHistoryEntry =
-  | { kind: 'create'; stroke: InkStroke }
-  | { kind: 'delete'; stroke: InkStroke };
+import { replaceInkStrokesApi, updateInkStrokeApi } from '../../../shared/api';
 
 export interface CreateInkPayload {
   page_number: number;
@@ -15,94 +12,180 @@ export interface CreateInkPayload {
   text_content?: string | null;
 }
 
-interface UseInkHistoryOptions {
-  docId: string;
-  onCreateStroke: (payload: CreateInkPayload) => Promise<InkStroke | null>;
-  onDeleteStroke: (strokeId: string) => Promise<void>;
+export type InkStrokePatch = Partial<
+  Pick<InkStroke, 'text_content' | 'color' | 'stroke_width' | 'points_json'>
+>;
+
+interface InkChange {
+  removed: InkStroke[];
+  added: InkStroke[];
 }
 
-export function useInkHistory({ docId, onCreateStroke, onDeleteStroke }: UseInkHistoryOptions) {
-  const [undoStack, setUndoStack] = useState<InkHistoryEntry[]>([]);
-  const [redoStack, setRedoStack] = useState<InkHistoryEntry[]>([]);
+type InkEdit = (strokes: InkStroke[]) => InkStroke[];
 
-  useEffect(() => {
+/** One opened document: what is on screen, what the server has, and the saves still in flight. */
+interface InkSession {
+  docId: string;
+  strokes: InkStroke[];
+  saved: InkStroke[];
+  queue: Promise<void>;
+  failed: boolean;
+}
+
+const newSession = (docId: string, strokes: InkStroke[]): InkSession => ({
+  docId,
+  strokes,
+  saved: strokes,
+  queue: Promise.resolve(),
+  failed: false,
+});
+
+/** UUID v4. crypto.randomUUID is missing on plain-http pages, e.g. an iPad opening a LAN address. */
+export function newStrokeId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** The server sends UTC without a suffix. */
+const createdMs = (s: InkStroke) =>
+  Date.parse(/Z|[+-]\d\d:\d\d$/.test(s.created_at) ? s.created_at : `${s.created_at}Z`);
+
+const applyChange =
+  ({ removed, added }: InkChange): InkEdit =>
+    (strokes) => {
+      const removedIds = new Set(removed.map((s) => s.id));
+      return [...strokes.filter((s) => !removedIds.has(s.id)), ...added].sort(
+        (a, b) => createdMs(a) - createdMs(b),
+      );
+    };
+
+/** Owns the ink of the open document: shows edits at once, saves them in order, and undoes them. */
+export function useInkHistory(onError: (message: string) => void) {
+  const [inkStrokes, setInkStrokes] = useState<InkStroke[]>([]);
+  const [undoStack, setUndoStack] = useState<InkChange[]>([]);
+  const [redoStack, setRedoStack] = useState<InkChange[]>([]);
+  const sessionRef = useRef<InkSession>(newSession('', []));
+
+  const loadStrokes = useCallback((docId: string, strokes: InkStroke[]) => {
+    sessionRef.current = newSession(docId, strokes);
+    setInkStrokes(strokes);
     setUndoStack([]);
     setRedoStack([]);
-  }, [docId]);
+  }, []);
 
-  const createStrokeTracked = useCallback(
-    async (payload: CreateInkPayload) => {
-      const created = await onCreateStroke(payload);
-      if (created) {
-        setUndoStack((prev) => [...prev.slice(-39), { kind: 'create', stroke: created }]);
-        setRedoStack([]);
-      }
+  const commit = useCallback(
+    (edit: InkEdit, save: (docId: string) => Promise<unknown>) => {
+      const session = sessionRef.current;
+      session.strokes = edit(session.strokes);
+      setInkStrokes(session.strokes);
+
+      session.queue = session.queue.then(async () => {
+        // Later edits build on the failed one, so they are dropped with it.
+        if (session.failed) return;
+        try {
+          await save(session.docId);
+          session.saved = edit(session.saved);
+        } catch (err) {
+          session.failed = true;
+          onError(
+            `Chưa lưu được nét vẽ, đã trở về lần lưu gần nhất. ${err instanceof Error ? err.message : ''}`.trim(),
+          );
+          if (sessionRef.current === session) loadStrokes(session.docId, session.saved);
+        }
+      });
     },
-    [onCreateStroke],
+    [loadStrokes, onError],
   );
 
-  const deleteStrokeTracked = useCallback(
-    async (stroke: InkStroke) => {
-      await onDeleteStroke(stroke.id);
-      setUndoStack((prev) => [...prev.slice(-39), { kind: 'delete', stroke }]);
+  const applyInkChange = useCallback(
+    (change: InkChange) =>
+      commit(applyChange(change), (docId) =>
+        replaceInkStrokesApi(docId, change.removed.map((s) => s.id), change.added),
+      ),
+    [commit],
+  );
+
+  const changeStrokes = useCallback(
+    (removed: InkStroke[], added: InkStroke[]) => {
+      const current = new Set(sessionRef.current.strokes.map((s) => s.id));
+      const change = { removed: removed.filter((s) => current.has(s.id)), added };
+      if (change.removed.length === 0 && added.length === 0) return;
+      applyInkChange(change);
+      setUndoStack((prev) => [...prev.slice(-39), change]);
       setRedoStack([]);
     },
-    [onDeleteStroke],
+    [applyInkChange],
   );
 
-  const undo = useCallback(async () => {
+  const createStroke = useCallback(
+    async (payload: CreateInkPayload) => {
+      changeStrokes(
+        [],
+        [
+          {
+            ...payload,
+            text_content: payload.text_content ?? null,
+            id: newStrokeId(),
+            document_id: sessionRef.current.docId,
+            created_at: new Date().toISOString(),
+          },
+        ],
+      );
+    },
+    [changeStrokes],
+  );
+
+  const updateStroke = useCallback(
+    async (strokeId: string, patch: InkStrokePatch) => {
+      commit(
+        (strokes) => strokes.map((s) => (s.id === strokeId ? { ...s, ...patch } : s)),
+        () => updateInkStrokeApi(strokeId, patch),
+      );
+    },
+    [commit],
+  );
+
+  /** Reverse a change, keeping edits made to the added strokes since then. */
+  const revert = useCallback(
+    (change: InkChange): InkChange => {
+      const current = new Map(sessionRef.current.strokes.map((s) => [s.id, s]));
+      const inverse = {
+        removed: change.added.map((s) => current.get(s.id) ?? s),
+        added: change.removed,
+      };
+      applyInkChange(inverse);
+      return inverse;
+    },
+    [applyInkChange],
+  );
+
+  const undo = useCallback(() => {
     const last = undoStack[undoStack.length - 1];
     if (!last) return;
     setUndoStack((prev) => prev.slice(0, -1));
+    const inverse = revert(last);
+    setRedoStack((prev) => [...prev, inverse]);
+  }, [revert, undoStack]);
 
-    if (last.kind === 'create') {
-      await onDeleteStroke(last.stroke.id);
-      setRedoStack((prev) => [...prev, last]);
-    } else {
-      const recreated = await onCreateStroke({
-        page_number: last.stroke.page_number,
-        tool: last.stroke.tool,
-        color: last.stroke.color,
-        stroke_width: last.stroke.stroke_width,
-        opacity: last.stroke.opacity,
-        points_json: last.stroke.points_json,
-        text_content: last.stroke.text_content,
-      });
-      if (recreated) {
-        setRedoStack((prev) => [...prev, { kind: 'delete', stroke: recreated }]);
-      }
-    }
-  }, [onCreateStroke, onDeleteStroke, undoStack]);
-
-  const redo = useCallback(async () => {
+  const redo = useCallback(() => {
     const last = redoStack[redoStack.length - 1];
     if (!last) return;
     setRedoStack((prev) => prev.slice(0, -1));
-
-    if (last.kind === 'create') {
-      const recreated = await onCreateStroke({
-        page_number: last.stroke.page_number,
-        tool: last.stroke.tool,
-        color: last.stroke.color,
-        stroke_width: last.stroke.stroke_width,
-        opacity: last.stroke.opacity,
-        points_json: last.stroke.points_json,
-        text_content: last.stroke.text_content,
-      });
-      if (recreated) {
-        setUndoStack((prev) => [...prev, { kind: 'create', stroke: recreated }]);
-      }
-    } else {
-      await onDeleteStroke(last.stroke.id);
-      setUndoStack((prev) => [...prev, last]);
-    }
-  }, [onCreateStroke, onDeleteStroke, redoStack]);
+    const inverse = revert(last);
+    setUndoStack((prev) => [...prev, inverse]);
+  }, [revert, redoStack]);
 
   return {
+    inkStrokes,
+    loadStrokes,
+    changeStrokes,
+    createStroke,
+    updateStroke,
     canUndo: undoStack.length > 0,
     canRedo: redoStack.length > 0,
-    createStrokeTracked,
-    deleteStrokeTracked,
     undo,
     redo,
   };

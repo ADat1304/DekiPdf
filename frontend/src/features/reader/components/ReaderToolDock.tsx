@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Eraser,
   Highlighter,
+  LassoSelect,
   ListChecks,
   MousePointer2,
   Pencil,
@@ -34,6 +35,7 @@ const TOOL_ICONS: Record<ActiveDrawTool, React.ReactNode> = {
   pencil: <Pencil size={17} />,
   highlighter: <Highlighter size={17} />,
   eraser: <Eraser size={17} />,
+  lasso: <LassoSelect size={17} />,
   rectangle: <Square size={17} />,
   typewriter: <Type size={17} />,
   note: <StickyNote size={17} />,
@@ -44,6 +46,7 @@ const TOOL_SHORTCUT_IDS: Partial<Record<ActiveDrawTool, ShortcutActionId>> = {
   pencil: 'toolPencil',
   highlighter: 'toolHighlighter',
   eraser: 'toolEraser',
+  lasso: 'toolLasso',
   rectangle: 'toolRectangle',
   typewriter: 'toolTypewriter',
 };

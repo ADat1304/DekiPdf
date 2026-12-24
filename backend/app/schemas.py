@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -228,6 +228,23 @@ class InkStrokeCreateIn(BaseModel):
     opacity: float = Field(default=1.0, gt=0.0, le=1.0)
     points_json: list[InkPoint] = Field(..., min_length=1)
     text_content: str | None = None
+
+
+class InkStrokeRestoreIn(InkStrokeCreateIn):
+    """A stroke whose id the client chose, so undo can bring it back unchanged."""
+
+    id: str = Field(..., pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+    created_at: datetime | None = None
+
+    @field_validator("created_at")
+    @classmethod
+    def _to_naive_utc(cls, value: datetime | None) -> datetime | None:
+        return value.astimezone(timezone.utc).replace(tzinfo=None) if value and value.tzinfo else value
+
+
+class InkStrokesReplaceIn(BaseModel):
+    delete_ids: list[str] = Field(default_factory=list, max_length=5000)
+    create: list[InkStrokeRestoreIn] = Field(default_factory=list, max_length=5000)
 
 
 class InkStrokeUpdateIn(BaseModel):

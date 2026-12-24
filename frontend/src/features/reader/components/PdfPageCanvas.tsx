@@ -10,6 +10,21 @@ import type {
   NormalizedRect,
 } from '../../../types/erd';
 import { computeSelectionRects } from '../../../services/pdfService';
+import { newStrokeId } from '../hooks/useInkHistory';
+import { erasePoints } from '../ink/eraseStroke';
+import type { InputGate } from '../ink/inputGate';
+import {
+  clampMove,
+  clampScale,
+  isInLasso,
+  rectangleOutline,
+  strokeBox,
+  transformBox,
+  transformStroke,
+  unionBox,
+  type InkBox,
+  type InkTransform,
+} from '../ink/selection';
 
 interface PdfPageCanvasProps {
   pdfDoc: PDFDocumentProxy;
@@ -50,7 +65,10 @@ interface PdfPageCanvasProps {
     strokeId: string,
     patch: Partial<Pick<InkStroke, 'text_content' | 'color' | 'stroke_width' | 'points_json'>>,
   ) => Promise<void>;
-  onDeleteInkStroke: (stroke: InkStroke) => Promise<void>;
+  onChangeInkStrokes: (removed: InkStroke[], added: InkStroke[]) => void;
+  inputGate: InputGate;
+  selectedInkIds: string[];
+  onSelectInk: (pageNumber: number, ids: string[]) => void;
 }
 
 const COLOR_MAP: Record<string, string> = {
@@ -84,6 +102,17 @@ function buildSmoothSvgPath(points: InkPoint[], width: number, height: number): 
   return d;
 }
 
+/** useState plus a ref that is up to date before the next render. */
+function useLatestState<T>(initial: T) {
+  const [state, setState] = useState(initial);
+  const ref = useRef(initial);
+  const set = useCallback((next: T) => {
+    ref.current = next;
+    setState(next);
+  }, []);
+  return [state, set, ref] as const;
+}
+
 const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
   pdfDoc,
   pageNumber,
@@ -103,7 +132,10 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
   onPlaceNoteAt,
   onCreateInkStroke,
   onUpdateInkStroke,
-  onDeleteInkStroke,
+  onChangeInkStrokes,
+  inputGate,
+  selectedInkIds,
+  onSelectInk,
 }) => {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -152,10 +184,22 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
     };
   }, [openNoteId]);
 
-  const isPointerDownRef = useRef(false);
-  const erasedDuringDragRef = useRef<Set<string>>(new Set());
-  const [draftPoints, setDraftPoints] = useState<InkPoint[]>([]);
-  const [draftRect, setDraftRect] = useState<{ start: InkPoint; end: InkPoint } | null>(null);
+  const activePointerRef = useRef<number | null>(null);
+  // Strokes touched by the current eraser drag, with what is left of each
+  const [erased, setErased] = useState<Map<string, InkStroke[]> | null>(null);
+  const erasedRef = useRef<Map<string, InkStroke[]>>(new Map());
+  const lastErasePointRef = useRef<InkPoint | null>(null);
+  const eraserRingRef = useRef<SVGCircleElement | null>(null);
+  const [selectionBox, setSelectionBox] = useState<InkBox | null>(null);
+  const [selectionTransform, setSelectionTransform, selectionTransformRef] =
+    useLatestState<InkTransform | null>(null);
+  // Drag of the selection: `corner` is the grabbed corner when resizing, null when moving
+  const selectionDragRef = useRef<{ start: InkPoint; box: InkBox; corner: InkPoint | null } | null>(null);
+  // A finger tap that places a note or text, run on release so scrolling and pinching do not trigger it
+  const pendingPlaceRef = useRef<(() => void) | null>(null);
+  // Drafts are read on release, when the last move may not have rendered yet, so a ref holds the latest
+  const [draftPoints, setDraftPoints, draftPointsRef] = useLatestState<InkPoint[]>([]);
+  const [draftRect, setDraftRect, draftRectRef] = useLatestState<{ start: InkPoint; end: InkPoint } | null>(null);
 
   const [typewriterDraft, setTypewriterDraft] = useState<{
     point: InkPoint;
@@ -318,22 +362,59 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
     const pt = getNormalizedPoint(e);
     if (!pt) return;
 
-    if (activeTool === 'note') {
+    if (activeTool === 'note' || activeTool === 'typewriter') {
       e.stopPropagation();
+      if (e.pointerType !== 'touch') {
+        placeAt(pt, e.clientX, e.clientY);
+        return;
+      }
+      const { clientX, clientY } = e;
+      pendingPlaceRef.current = () => placeAt(pt, clientX, clientY);
+      inputGate.begin(e.pointerId, 'touch', () => {
+        pendingPlaceRef.current = null;
+      });
+      return;
+    }
+
+    if (activePointerRef.current !== null || !inputGate.canDraw(e.pointerType)) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    activePointerRef.current = e.pointerId;
+    inputGate.begin(e.pointerId, e.pointerType, discardDraft);
+
+    if (activeTool === 'pencil' || activeTool === 'highlighter') {
+      setDraftPoints([pt]);
+    } else if (activeTool === 'rectangle') {
+      setDraftRect({ start: pt, end: pt });
+    } else if (activeTool === 'eraser') {
+      erasedRef.current = new Map();
+      lastErasePointRef.current = pt;
+      moveEraserRing(pt);
+      eraseTo(pt);
+    } else if (activeTool === 'lasso') {
+      const drag = grabSelection(pt, e.pointerType === 'mouse' ? 12 : 24);
+      selectionDragRef.current = drag;
+      if (!drag) {
+        setDraftPoints([pt]);
+        onSelectInk(pageNumber, []);
+      }
+    }
+  };
+
+  const placeAt = (pt: InkPoint, clientX: number, clientY: number) => {
+    if (activeTool === 'note') {
       if (onPlaceNoteAt) {
         const clampedX = Math.max(0.02, Math.min(0.96, pt.x));
         const clampedY = Math.max(0.02, Math.min(0.96, pt.y));
         onPlaceNoteAt({
           pageNumber,
           point: { x: +clampedX.toFixed(4), y: +clampedY.toFixed(4) },
-          anchorRect: new DOMRect(e.clientX, e.clientY, 1, 1),
+          anchorRect: new DOMRect(clientX, clientY, 1, 1),
         });
       }
       return;
     }
 
     if (activeTool === 'typewriter') {
-      e.stopPropagation();
       if (typewriterDraftRef.current) {
         void commitTypewriterDraft();
         return;
@@ -351,50 +432,241 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
         color: drawColor,
         text: '',
       });
-      return;
-    }
-
-    e.currentTarget.setPointerCapture(e.pointerId);
-    isPointerDownRef.current = true;
-    erasedDuringDragRef.current.clear();
-
-    if (activeTool === 'pencil' || activeTool === 'highlighter') {
-      setDraftPoints([pt]);
-    } else if (activeTool === 'rectangle') {
-      setDraftRect({ start: pt, end: pt });
     }
   };
 
+  const discardDraft = () => {
+    activePointerRef.current = null;
+    setDraftPoints([]);
+    setDraftRect(null);
+    setErased(null);
+    setSelectionTransform(null);
+    selectionDragRef.current = null;
+    moveEraserRing(null);
+  };
+
+  // A shortcut can switch tools in the middle of a stroke
+  useEffect(() => discardDraft, [activeTool]);
+
+  const widthScale = Math.min(pageDims.width, pageDims.height) / 600;
+  const eraserRadius = Math.max(6, strokeWidth * 3 * scale);
+
+  const moveEraserRing = (pt: InkPoint | null) => {
+    const ring = eraserRingRef.current;
+    if (!ring) return;
+    ring.style.display = pt ? '' : 'none';
+    if (!pt) return;
+    ring.setAttribute('cx', String(pt.x * pageDims.width));
+    ring.setAttribute('cy', String(pt.y * pageDims.height));
+  };
+
+  const eraseTo = (pt: InkPoint) => {
+    const from = lastErasePointRef.current ?? pt;
+    lastErasePointRef.current = pt;
+    const next = new Map(erasedRef.current);
+    let changed = false;
+
+    for (const stroke of pageStrokes) {
+      if (stroke.tool === 'typewriter') continue;
+      const radius = eraserRadius + Math.max(1, stroke.stroke_width * widthScale) / 2;
+
+      if (stroke.tool === 'rectangle') {
+        // A box is one object: touching its border removes all of it
+        if (!next.has(stroke.id) && erasePoints(rectangleOutline(stroke), from, pt, radius, pageDims)) {
+          next.set(stroke.id, []);
+          changed = true;
+        }
+        continue;
+      }
+
+      let touched = false;
+      const left = (next.get(stroke.id) ?? [stroke]).flatMap((piece) => {
+        const pieces = erasePoints(piece.points_json, from, pt, radius, pageDims);
+        if (!pieces) return [piece];
+        touched = true;
+        return pieces.map((points_json) => ({ ...stroke, id: newStrokeId(), points_json }));
+      });
+      if (touched) {
+        next.set(stroke.id, left);
+        changed = true;
+      }
+    }
+
+    if (!changed) return;
+    erasedRef.current = next;
+    setErased(next);
+  };
+
+  /** Text is laid out by the browser, so its box is measured; everything else comes from its points. */
+  const inkBox = (stroke: InkStroke): InkBox | null => {
+    if (stroke.tool !== 'typewriter') {
+      return strokeBox(stroke, pageDims, Math.max(1, stroke.stroke_width * widthScale));
+    }
+    const el = wrapperRef.current?.querySelector<HTMLElement>(`[data-ink-id="${stroke.id}"]`);
+    if (!el) return null;
+    return {
+      x0: el.offsetLeft / pageDims.width,
+      y0: el.offsetTop / pageDims.height,
+      x1: Math.min(1, (el.offsetLeft + el.offsetWidth) / pageDims.width),
+      y1: Math.min(1, (el.offsetTop + el.offsetHeight) / pageDims.height),
+    };
+  };
+
+  const inkOutline = (stroke: InkStroke): InkPoint[] => {
+    if (stroke.tool === 'rectangle') return rectangleOutline(stroke);
+    if (stroke.tool !== 'typewriter') return stroke.points_json;
+    const box = inkBox(stroke);
+    if (!box) return [];
+    const y = (box.y0 + box.y1) / 2;
+    return [{ x: box.x0, y }, { x: box.x1, y }];
+  };
+
+  useLayoutEffect(() => {
+    const selected = pageStrokes.filter((s) => selectedInkIds.includes(s.id));
+    setSelectionBox(unionBox(selected.map(inkBox).filter((b): b is InkBox => b !== null)));
+    // inkBox only depends on the values below
+  }, [pageStrokes, selectedInkIds, pageDims, shouldRender]);
+
+  const pxDistance = (a: InkPoint, b: InkPoint) =>
+    Math.hypot((a.x - b.x) * pageDims.width, (a.y - b.y) * pageDims.height);
+
+  const grabSelection = (pt: InkPoint, reach: number) => {
+    const box = selectionBox;
+    if (!box) return null;
+    const center = { x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2 };
+    const corner = [box.x0, box.x1]
+      .flatMap((x) => [box.y0, box.y1].map((y) => ({ x, y })))
+      .find((c) => pxDistance(c, pt) <= reach && pxDistance(c, pt) < pxDistance(center, pt));
+    if (corner) return { start: pt, box, corner };
+    const inside = pt.x >= box.x0 && pt.x <= box.x1 && pt.y >= box.y0 && pt.y <= box.y1;
+    return inside || pxDistance(center, pt) <= reach ? { start: pt, box, corner: null } : null;
+  };
+
+  const dragSelection = (pt: InkPoint) => {
+    const drag = selectionDragRef.current;
+    if (!drag) return;
+    const { start, box, corner } = drag;
+    if (!corner) {
+      const move = clampMove(box, pt.x - start.x, pt.y - start.y);
+      setSelectionTransform({ ox: 0, oy: 0, k: 1, ...move });
+      return;
+    }
+    const anchor = {
+      x: corner.x === box.x0 ? box.x1 : box.x0,
+      y: corner.y === box.y0 ? box.y1 : box.y0,
+    };
+    // Follow the pointer along the diagonal, so dragging past the anchor shrinks instead of flipping
+    const diagX = (corner.x - anchor.x) * pageDims.width;
+    const diagY = (corner.y - anchor.y) * pageDims.height;
+    const diagSq = Math.max(1, diagX * diagX + diagY * diagY);
+    const moveX = (pt.x - start.x) * pageDims.width;
+    const moveY = (pt.y - start.y) * pageDims.height;
+    const k = 1 + (moveX * diagX + moveY * diagY) / diagSq;
+    const minK = Math.min(1, 16 / Math.sqrt(diagSq));
+    setSelectionTransform({
+      ox: anchor.x,
+      oy: anchor.y,
+      k: clampScale(box, anchor, k, minK),
+      dx: 0,
+      dy: 0,
+    });
+  };
+
+  const finishLasso = () => {
+    const points = draftPointsRef.current;
+    setDraftPoints([]);
+    const start = points[0];
+    if (!start) return;
+    if (points.every((p) => pxDistance(p, start) < 6)) {
+      // A tap picks the topmost object under it
+      const hit = [...pageStrokes].reverse().find((s) => {
+        const outline = inkOutline(s);
+        const box = s.tool === 'typewriter' ? inkBox(s) : null;
+        const reach = 10 + (box ? ((box.y1 - box.y0) * pageDims.height) / 2 : (s.stroke_width * widthScale) / 2);
+        return outline.length > 0 && erasePoints(outline, start, start, reach, pageDims) !== null;
+      });
+      onSelectInk(pageNumber, hit ? [hit.id] : []);
+      return;
+    }
+    onSelectInk(
+      pageNumber,
+      pageStrokes
+        .filter((s) => {
+          const outline = inkOutline(s);
+          return outline.length > 0 && isInLasso(outline, points);
+        })
+        .map((s) => s.id),
+    );
+  };
+
   const handleInkPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!isPointerDownRef.current) return;
     const pt = getNormalizedPoint(e);
     if (!pt) return;
+    if (activeTool === 'eraser' && e.pointerType !== 'touch') moveEraserRing(pt);
+    if (activePointerRef.current !== e.pointerId) return;
 
-    if (activeTool === 'pencil' || activeTool === 'highlighter') {
-      setDraftPoints((prev) => {
-        if (prev.length === 0) return [pt];
-        const last = prev[prev.length - 1];
-        const dx = pt.x - last.x;
-        const dy = pt.y - last.y;
-        if (dx * dx + dy * dy < 0.000008) return prev;
-        return [...prev, pt];
-      });
+    if (activeTool === 'eraser') {
+      moveEraserRing(pt);
+      eraseTo(pt);
+    } else if (activeTool === 'lasso') {
+      if (selectionDragRef.current) dragSelection(pt);
+      else setDraftPoints([...draftPointsRef.current, pt]);
+    } else if (activeTool === 'pencil' || activeTool === 'highlighter') {
+      const prev = draftPointsRef.current;
+      const last = prev[prev.length - 1];
+      if (last && (pt.x - last.x) ** 2 + (pt.y - last.y) ** 2 < 0.000008) return;
+      setDraftPoints([...prev, pt]);
     } else if (activeTool === 'rectangle') {
-      setDraftRect((prev) => (prev ? { ...prev, end: pt } : null));
+      if (draftRectRef.current) setDraftRect({ ...draftRectRef.current, end: pt });
     }
   };
 
   const handleInkPointerUp = async (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!isPointerDownRef.current) return;
-    isPointerDownRef.current = false;
+    const place = pendingPlaceRef.current;
+    if (place && e.pointerType === 'touch') {
+      pendingPlaceRef.current = null;
+      inputGate.end(e.pointerId);
+      if (e.type === 'pointerup') place();
+      return;
+    }
+    if (activePointerRef.current !== e.pointerId) return;
+    activePointerRef.current = null;
+    inputGate.end(e.pointerId);
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {
       // ignore if not captured
     }
+    // The system cancels a touch when it turns out to be a palm
+    if (e.type === 'pointercancel' && e.pointerType === 'touch') {
+      discardDraft();
+      return;
+    }
 
-    if (activeTool === 'pencil' || activeTool === 'highlighter') {
-      const pts = draftPoints;
+    if (activeTool === 'eraser') {
+      if (e.pointerType === 'touch') moveEraserRing(null);
+      const touched = erasedRef.current;
+      setErased(null);
+      if (touched.size > 0) {
+        onChangeInkStrokes(
+          pageStrokes.filter((s) => touched.has(s.id)),
+          [...touched.values()].flat(),
+        );
+      }
+    } else if (activeTool === 'lasso') {
+      if (!selectionDragRef.current) {
+        finishLasso();
+        return;
+      }
+      selectionDragRef.current = null;
+      const transform = selectionTransformRef.current;
+      setSelectionTransform(null);
+      if (transform && (transform.k !== 1 || transform.dx !== 0 || transform.dy !== 0)) {
+        const selected = pageStrokes.filter((s) => selectedInkIds.includes(s.id));
+        onChangeInkStrokes(selected, selected.map((s) => transformStroke(s, transform)));
+      }
+    } else if (activeTool === 'pencil' || activeTool === 'highlighter') {
+      const pts = draftPointsRef.current;
       setDraftPoints([]);
       if (pts.length > 0) {
         await onCreateInkStroke({
@@ -407,7 +679,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
         });
       }
     } else if (activeTool === 'rectangle') {
-      const rect = draftRect;
+      const rect = draftRectRef.current;
       setDraftRect(null);
       if (
         rect &&
@@ -426,13 +698,6 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
     }
   };
 
-  const handleEraseTarget = (stroke: InkStroke) => {
-    if (activeTool !== 'eraser') return;
-    if (erasedDuringDragRef.current.has(stroke.id)) return;
-    erasedDuringDragRef.current.add(stroke.id);
-    void onDeleteInkStroke(stroke);
-  };
-
   const commitTypewriterDraft = useCallback(async () => {
     const draft = typewriterDraftRef.current;
     if (!draft) return;
@@ -448,7 +713,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
 
     if (editingId) {
       if (!trimmed) {
-        if (editingStroke) await onDeleteInkStroke(editingStroke);
+        if (editingStroke) onChangeInkStrokes([editingStroke], []);
       } else {
         await onUpdateInkStroke(editingId, {
           text_content: trimmed,
@@ -470,7 +735,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
       points_json: pointsPayload,
       text_content: trimmed,
     });
-  }, [onCreateInkStroke, onDeleteInkStroke, onUpdateInkStroke, pageNumber]);
+  }, [onChangeInkStrokes, onCreateInkStroke, onUpdateInkStroke, pageNumber]);
 
   const isTypewriterOpen = Boolean(typewriterDraft);
 
@@ -608,7 +873,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
   const handleSavedTwPointerDown = (item: InkStroke, e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
     if (activeTool === 'eraser') {
-      void onDeleteInkStroke(item);
+      if (inputGate.canDraw(e.pointerType)) onChangeInkStrokes([item], []);
       return;
     }
     if (activeTool !== 'typewriter') return;
@@ -699,9 +964,15 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
     );
   }
 
-  const vectorStrokes = pageStrokes.filter((s) => s.tool !== 'typewriter');
-  const typewriterStrokes = pageStrokes.filter((s) => s.tool === 'typewriter');
-  const widthScale = Math.min(pageDims.width, pageDims.height) / 600;
+  const shownStrokes = selectionTransform
+    ? pageStrokes.map((s) => (selectedInkIds.includes(s.id) ? transformStroke(s, selectionTransform) : s))
+    : pageStrokes;
+  const shownBox =
+    selectionBox && selectionTransform ? transformBox(selectionBox, selectionTransform) : selectionBox;
+  const vectorStrokes = shownStrokes
+    .filter((s) => s.tool !== 'typewriter')
+    .flatMap((s) => erased?.get(s.id) ?? [s]);
+  const typewriterStrokes = shownStrokes.filter((s) => s.tool === 'typewriter');
 
   return (
     <div
@@ -756,6 +1027,9 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
         onPointerMove={handleInkPointerMove}
         onPointerUp={handleInkPointerUp}
         onPointerCancel={handleInkPointerUp}
+        onPointerLeave={() => {
+          if (activePointerRef.current === null) moveEraserRing(null);
+        }}
       >
         {vectorStrokes.map((stroke) => {
           const scaledWidth = Math.max(1, stroke.stroke_width * widthScale);
@@ -769,46 +1043,19 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
             const h = Math.abs(p2.y - p1.y) * pageDims.height;
 
             return (
-              <g
+              <rect
                 key={stroke.id}
-                className={activeTool === 'eraser' ? 'ink-erasable' : undefined}
-                onPointerDown={(ev) => {
-                  if (activeTool === 'eraser') {
-                    ev.stopPropagation();
-                    isPointerDownRef.current = true;
-                    handleEraseTarget(stroke);
-                  }
-                }}
-                onPointerEnter={() => {
-                  if (activeTool === 'eraser' && isPointerDownRef.current) {
-                    handleEraseTarget(stroke);
-                  }
-                }}
-              >
-                <rect
-                  x={x}
-                  y={y}
-                  width={w}
-                  height={h}
-                  fill={stroke.color}
-                  fillOpacity={0.08}
-                  stroke={stroke.color}
-                  strokeWidth={scaledWidth}
-                  strokeOpacity={stroke.opacity}
-                  rx={2}
-                />
-                {activeTool === 'eraser' && (
-                  <rect
-                    x={x}
-                    y={y}
-                    width={w}
-                    height={h}
-                    fill="transparent"
-                    stroke="transparent"
-                    strokeWidth={scaledWidth + Math.max(8, Math.round(strokeWidth * 4.5 * scale))}
-                  />
-                )}
-              </g>
+                x={x}
+                y={y}
+                width={w}
+                height={h}
+                fill={stroke.color}
+                fillOpacity={0.08}
+                stroke={stroke.color}
+                strokeWidth={scaledWidth}
+                strokeOpacity={stroke.opacity}
+                rx={2}
+              />
             );
           }
 
@@ -816,44 +1063,27 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
           if (!d) return null;
 
           return (
-            <g
+            <path
               key={stroke.id}
-              className={activeTool === 'eraser' ? 'ink-erasable' : undefined}
-              onPointerDown={(ev) => {
-                if (activeTool === 'eraser') {
-                  ev.stopPropagation();
-                  isPointerDownRef.current = true;
-                  handleEraseTarget(stroke);
-                }
-              }}
-              onPointerEnter={() => {
-                if (activeTool === 'eraser' && isPointerDownRef.current) {
-                  handleEraseTarget(stroke);
-                }
-              }}
-            >
-              <path
-                d={d}
-                fill="none"
-                stroke={stroke.color}
-                strokeWidth={scaledWidth}
-                strokeOpacity={stroke.opacity}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              {activeTool === 'eraser' && (
-                <path
-                  d={d}
-                  fill="none"
-                  stroke="transparent"
-                  strokeWidth={scaledWidth + Math.max(8, Math.round(strokeWidth * 4.5 * scale))}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              )}
-            </g>
+              d={d}
+              fill="none"
+              stroke={stroke.color}
+              strokeWidth={scaledWidth}
+              strokeOpacity={stroke.opacity}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
           );
         })}
+
+        {activeTool === 'eraser' && (
+          <circle
+            ref={eraserRingRef}
+            className="pdf-eraser-ring"
+            r={eraserRadius}
+            style={{ display: 'none' }}
+          />
+        )}
 
         {draftPoints.length > 0 && (activeTool === 'pencil' || activeTool === 'highlighter') && (
           <path
@@ -883,7 +1113,62 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
             rx={2}
           />
         )}
+
+        {activeTool === 'lasso' && draftPoints.length > 1 && (
+          <polygon
+            className="pdf-lasso-path"
+            points={draftPoints
+              .map((p) => `${(p.x * pageDims.width).toFixed(1)},${(p.y * pageDims.height).toFixed(1)}`)
+              .join(' ')}
+          />
+        )}
+
+        {shownBox && (
+          <>
+            <rect
+              className="pdf-selection-box"
+              x={shownBox.x0 * pageDims.width}
+              y={shownBox.y0 * pageDims.height}
+              width={(shownBox.x1 - shownBox.x0) * pageDims.width}
+              height={(shownBox.y1 - shownBox.y0) * pageDims.height}
+            />
+            {[shownBox.x0, shownBox.x1].map((x, i) =>
+              [shownBox.y0, shownBox.y1].map((y, j) => (
+                <circle
+                  key={`${i}-${j}`}
+                  className="pdf-selection-handle"
+                  style={{ cursor: i === j ? 'nwse-resize' : 'nesw-resize' }}
+                  cx={x * pageDims.width}
+                  cy={y * pageDims.height}
+                  r={7}
+                />
+              )),
+            )}
+          </>
+        )}
       </svg>
+
+      {selectionBox && !selectionTransform && (
+        <button
+          type="button"
+          className="pdf-selection-delete"
+          style={{
+            left: Math.max(0, Math.min(pageDims.width - 40, ((selectionBox.x0 + selectionBox.x1) / 2) * pageDims.width - 20)),
+            top:
+              selectionBox.y0 * pageDims.height > 56
+                ? selectionBox.y0 * pageDims.height - 54
+                : Math.min(pageDims.height - 40, selectionBox.y1 * pageDims.height + 14),
+          }}
+          aria-label={`Xóa ${selectedInkIds.length} mục đã chọn`}
+          title="Xóa mục đã chọn"
+          onClick={() => {
+            onChangeInkStrokes(pageStrokes.filter((s) => selectedInkIds.includes(s.id)), []);
+            onSelectInk(pageNumber, []);
+          }}
+        >
+          <Trash2 size={17} />
+        </button>
+      )}
 
       <div className="pdf-typewriter-layer">
         {typewriterStrokes.map((item) => {
@@ -905,6 +1190,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
           return (
             <div
               key={item.id}
+              data-ink-id={item.id}
               role="button"
               tabIndex={activeTool === 'typewriter' || activeTool === 'eraser' ? 0 : -1}
               className={`pdf-typewriter-item ${activeTool === 'eraser' ? 'is-erasable' : ''} ${activeTool === 'typewriter' ? 'is-editable' : ''} ${isBeingDragged ? 'is-dragging' : ''}`}
@@ -1015,7 +1301,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
                 onClick={() => {
                   const strokeToDelete = typewriterDraft.editingStroke;
                   setTypewriterDraft(null);
-                  if (strokeToDelete) void onDeleteInkStroke(strokeToDelete);
+                  if (strokeToDelete) onChangeInkStrokes([strokeToDelete], []);
                 }}
               >
                 <Trash2 size={12} />
