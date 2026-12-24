@@ -2,8 +2,8 @@
 // Lucian UX/UI Prompt #404 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#404
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { BookOpen, LogIn, UserPlus } from 'lucide-react';
-import type { AuthConfig } from '../../types/erd';
+import { BookOpen, FlaskConical, LogIn, UserPlus } from 'lucide-react';
+import type { AuthConfig, AuthTokenResponse } from '../../types/erd';
 import { fetchAuthConfig, googleAuthApi, loginApi, registerApi, setAuthToken } from '../../shared/api';
 import { useAuth } from '../../app/providers/AuthProvider';
 import { ThemeToggleButton } from '../../shared/components/ThemeToggleButton';
@@ -15,6 +15,9 @@ interface AuthPageProps {
 }
 
 type FieldKey = 'name' | 'email' | 'password';
+
+// Shared public account created by backend/app/seed_demo.py; keep both in sync.
+const DEMO_LOGIN = { email: 'demo@dekipdf.local', password: 'dekipdf-demo' };
 
 const STRENGTH_LABELS = ['', 'Yếu', 'Trung bình', 'Mạnh', 'Rất mạnh'];
 
@@ -162,6 +165,34 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
     targetRef.current?.focus({ preventScroll: true });
   };
 
+  const finishAuth = (res: AuthTokenResponse) => {
+    setAuthToken(res.access_token);
+    setSubmitState('ok');
+    setLiveStatus(mode === 'register' ? 'Đăng ký thành công' : 'Đăng nhập thành công');
+
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    successTimerRef.current = setTimeout(
+      () => setAuthenticatedUser(res.user),
+      reducedMotion ? 80 : 520,
+    );
+  };
+
+  const handleDemoLogin = async () => {
+    setError(null);
+    setErrorField(null);
+    setSubmitState('busy');
+    setLiveStatus('Đang vào tài khoản dùng thử...');
+    try {
+      finishAuth(await loginApi(DEMO_LOGIN));
+    } catch (err) {
+      setSubmitState('idle');
+      setLiveStatus('');
+      setError(`Không vào được tài khoản dùng thử: ${err instanceof Error ? err.message : 'lỗi không xác định.'}`);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitState !== 'idle') return;
@@ -202,17 +233,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
             email: trimmedEmail,
             password,
           });
-      setAuthToken(res.access_token);
-      setSubmitState('ok');
-      setLiveStatus(mode === 'register' ? 'Đăng ký thành công' : 'Đăng nhập thành công');
-
-      const reducedMotion =
-        typeof window !== 'undefined' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      successTimerRef.current = setTimeout(
-        () => setAuthenticatedUser(res.user),
-        reducedMotion ? 80 : 520,
-      );
+      finishAuth(res);
     } catch (err) {
       setSubmitState('idle');
       const msg = err instanceof Error ? err.message : 'Xác thực thất bại.';
@@ -431,6 +452,17 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
         <div className="auth-divider">
           <span>hoặc</span>
         </div>
+
+        {mode === 'login' && (
+          <button
+            type="button"
+            className="btn-secondary-full"
+            disabled={submitState !== 'idle'}
+            onClick={() => void handleDemoLogin()}
+          >
+            <FlaskConical size={15} aria-hidden="true" /> Dùng thử với tài khoản demo
+          </button>
+        )}
 
         <div className="auth-google-section">
           {authConfig?.google_enabled ? (
