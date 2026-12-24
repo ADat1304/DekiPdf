@@ -18,7 +18,9 @@ import { ThemeToggleButton } from '../shared/components/ThemeToggleButton';
 import { SlidingPillTabs } from '../shared/components/SlidingPillTabs';
 import { useGoBack } from '../shared/hooks/useGoBack';
 import { isStudyLearnPath } from '../shared/utils/studyRoutes';
+import { NotebookModal } from '../features/library/NotebookModal';
 import { SaveToFolderModal } from '../features/library/SaveToFolderModal';
+import { NOTEBOOK_ACCEPT } from '../shared/utils/notebookFiles';
 
 type AppTab = 'dashboard' | 'reader' | 'review' | 'study' | 'settings';
 
@@ -34,7 +36,10 @@ export const AppShell: React.FC = () => {
     activeDoc,
     activeDocStats,
     isUploadingPdf,
-    uploadAndOpenPdf,
+    openFiles,
+    notebookFiles,
+    createNotebook,
+    closeNotebook,
     clearActiveDoc,
     refreshRecentDocs,
   } = useDocuments();
@@ -69,11 +74,9 @@ export const AppShell: React.FC = () => {
   })();
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const buffer = await file.arrayBuffer();
-    await uploadAndOpenPdf(buffer, file.name);
+    const files = Array.from(e.target.files ?? []);
     e.target.value = '';
+    await openFiles(files);
   };
 
   const handleGoReader = () => {
@@ -203,7 +206,8 @@ export const AppShell: React.FC = () => {
             <input
               ref={fileInputRef}
               type="file"
-              accept="application/pdf,.pdf"
+              accept={NOTEBOOK_ACCEPT}
+              multiple
               hidden
               onChange={(e) => void handleFileChange(e)}
             />
@@ -266,6 +270,13 @@ export const AppShell: React.FC = () => {
       </main>
 
       <SaveToFolderModal />
+      {notebookFiles && (
+        <NotebookModal
+          initialFiles={notebookFiles}
+          onSubmit={(parts, { name }) => createNotebook(parts, name)}
+          onClose={closeNotebook}
+        />
+      )}
 
       {!isStudyLearnMode && (
         <nav className="mobile-bottom-nav" aria-label="Điều hướng chính">

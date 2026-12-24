@@ -7,6 +7,7 @@ export interface HealthStatus {
   db_dialect?: string;
   storage_mode?: string;
   ocr_available?: boolean;
+  max_pdf_upload_mb?: number;
 }
 
 export async function checkBackendHealth(): Promise<HealthStatus | null> {

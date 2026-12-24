@@ -4,6 +4,8 @@ import {
   ChevronRight,
   CloudUpload,
   Download,
+  FileMinus2,
+  FilePlus2,
   FolderPlus,
   Maximize2,
   MoreHorizontal,
@@ -30,6 +32,8 @@ interface PdfToolbarProps {
   onDownloadAnnotatedPdf: () => void;
   onSaveAnnotatedPdfToDrive?: () => void;
   onClearPageInk: (pageNumber: number) => void;
+  onInsertPages: () => void;
+  onDropPage: (pageNumber: number) => void;
 }
 
 export const PdfToolbar: React.FC<PdfToolbarProps> = ({
@@ -50,6 +54,8 @@ export const PdfToolbar: React.FC<PdfToolbarProps> = ({
   onDownloadAnnotatedPdf,
   onSaveAnnotatedPdfToDrive,
   onClearPageInk,
+  onInsertPages,
+  onDropPage,
 }) => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -217,6 +223,18 @@ export const PdfToolbar: React.FC<PdfToolbarProps> = ({
                 <CloudUpload size={15} /> {isSavingDrivePdf ? 'Đang lưu...' : 'Lưu PDF lên Drive'}
               </button>
             )}
+            <button type="button" role="menuitem" onClick={runAndClose(onInsertPages)}>
+              <FilePlus2 size={15} /> Chèn PDF hoặc ảnh
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="is-danger"
+              disabled={totalPages <= 1}
+              onClick={runAndClose(() => onDropPage(currentPageNumber))}
+            >
+              <FileMinus2 size={15} /> Bỏ trang {currentPageNumber}
+            </button>
             <button
               type="button"
               role="menuitem"

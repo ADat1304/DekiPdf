@@ -1,9 +1,11 @@
 import asyncio
 import hashlib
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import Depends, File, Form, HTTPException, Response, UploadFile
-from sqlalchemy import func
+from pydantic import TypeAdapter, ValidationError
+from sqlalchemy import case, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -391,8 +393,126 @@ def download_document_pdf(
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'inline; filename="{doc.file_name}"'},
+        # Headers are latin-1 only, so Vietnamese names need the RFC 5987 form
+        headers={"Content-Disposition": f"inline; filename*=UTF-8''{quote(doc.file_name, safe='')}"},
     )
+
+
+def _move_rows_to_new_pages(db: Session, doc: PdfDocument, page_map: list[int | None]) -> None:
+    """Make every row follow its page. Marks on dropped pages go; flashcards stay without a page."""
+    new_page = {old: new for new, old in enumerate(page_map, start=1) if old is not None}
+    dropped = [p for p in range(1, doc.total_pages + 1) if p not in new_page]
+    moved = {old: new for old, new in new_page.items() if old != new}
+
+    for model in (AnnotationItem, PdfInkStroke):
+        db.query(model).filter(model.document_id == doc.id, model.page_number.in_(dropped)).delete(
+            synchronize_session=False
+        )
+    db.query(FlashcardDraft).filter(
+        FlashcardDraft.document_id == doc.id, FlashcardDraft.page_number.in_(dropped)
+    ).update({"page_number": None, "updated_at": FlashcardDraft.updated_at}, synchronize_session=False)
+
+    for model in (AnnotationItem, PdfInkStroke, FlashcardDraft):
+        rows = db.query(model).filter(model.document_id == doc.id)
+        used = {page for (page,) in rows.with_entities(model.page_number).distinct()}
+        moves = {old: new for old, new in moved.items() if old in used}
+        if not moves:
+            continue
+        # One statement: moving 1->2 and then 2->3 would carry the same rows twice
+        values = {"page_number": case(moves, value=model.page_number)}
+        if model is not PdfInkStroke:
+            values["updated_at"] = model.updated_at
+        rows.filter(model.page_number.in_(moves)).update(values, synchronize_session=False)
+
+
+@router.post("/api/v1/documents/{doc_id}/pages", response_model=PdfDocumentOut)
+async def replace_document_pages(
+    doc_id: str,
+    file: UploadFile = File(...),
+    base_hash: str = Form(...),
+    page_map: str = Form(...),
+    has_text_layer: bool = Form(False),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> PdfDocumentOut:
+    """Swap in a PDF with pages inserted or dropped.
+
+    page_map lists, for each page of the new PDF, its old page number, or null for a new page.
+    """
+    doc = _get_owned_doc(db, doc_id, current_user.id)
+    if doc.storage_ref == "manual":
+        raise HTTPException(status_code=400, detail="Bộ thẻ tự tạo không có file PDF.")
+    changed_elsewhere = HTTPException(
+        status_code=409, detail="Tài liệu này vừa được thay đổi ở nơi khác. Hãy tải lại trang rồi thử lại."
+    )
+    if doc.file_hash != base_hash:
+        raise changed_elsewhere
+
+    try:
+        pages = TypeAdapter(list[int | None]).validate_json(page_map, strict=True)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail="Danh sách trang không hợp lệ.") from exc
+    kept = [p for p in pages if p is not None]
+    if not pages or len(set(kept)) != len(kept) or any(not 1 <= p <= doc.total_pages for p in kept):
+        raise HTTPException(status_code=422, detail="Danh sách trang không hợp lệ.")
+
+    content = await _read_upload(file, require_pdf=True)
+    if not content:
+        raise HTTPException(status_code=400, detail="File PDF rỗng.")
+    file_hash = hashlib.sha256(content).hexdigest()
+    if (
+        db.query(PdfDocument.id)
+        .filter(PdfDocument.user_id == current_user.id, PdfDocument.file_hash == file_hash)
+        .first()
+    ):
+        raise HTTPException(status_code=409, detail="Bạn đã có một tài liệu giống hệt bản này.")
+
+    if len(kept) < len(pages):
+        consume_daily_quota(
+            db,
+            current_user.id,
+            "upload",
+            settings.daily_upload_limit,
+            detail=f"Bạn đã đạt giới hạn tải lên {settings.daily_upload_limit} lượt hôm nay. Vui lòng thử lại vào ngày mai.",
+        )
+
+    storage = _get_storage(current_user)
+    key_prefix, file_name = current_user.id[:8], doc.file_name
+    # End the transaction, so marks added while the file is being stored are seen and moved too
+    db.commit()
+    try:
+        new_type, new_ref = await asyncio.to_thread(
+            storage.save_pdf, file_hash=f"{key_prefix}_{file_hash}", file_name=file_name, content=content
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Lỗi lưu file PDF: {exc}") from exc
+
+    try:
+        db.refresh(doc, with_for_update=True)
+        if doc.file_hash != base_hash:
+            raise changed_elsewhere
+        old_type, old_ref = doc.storage_type, doc.storage_ref
+        _move_rows_to_new_pages(db, doc, pages)
+        doc.file_hash = file_hash
+        doc.storage_type = new_type
+        doc.storage_ref = new_ref
+        doc.file_size_bytes = len(content)
+        doc.total_pages = len(pages)
+        doc.has_text_layer = bool(doc.has_text_layer or has_text_layer)
+        db.commit()
+    except Exception:
+        db.rollback()
+        await asyncio.to_thread(
+            storage.delete_pdf, file_hash=f"{key_prefix}_{file_hash}", storage_type=new_type, storage_ref=new_ref
+        )
+        raise
+
+    result = PdfDocumentOut.model_validate(doc)
+    # The old file goes last, so any failure above leaves the document as it was
+    await asyncio.to_thread(
+        storage.delete_pdf, file_hash=f"{key_prefix}_{base_hash}", storage_type=old_type, storage_ref=old_ref
+    )
+    return result
 
 
 @router.delete("/api/v1/documents/{doc_id}")

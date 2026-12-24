@@ -19,6 +19,7 @@ import {
   importPdfsFromGdriveApi,
   syncGdriveRootFolderApi,
 } from '../../shared/api';
+import { NOTEBOOK_ACCEPT } from '../../shared/utils/notebookFiles';
 import { openDrivePdfPicker } from '../../shared/services/googlePicker';
 
 export const LibraryPage: React.FC = () => {
@@ -34,7 +35,7 @@ export const LibraryPage: React.FC = () => {
     isUploadingPdf,
     clearActiveDoc,
     refreshRecentDocs,
-    uploadAndOpenPdf,
+    openFiles,
     loadSamplePdf,
     deleteSavedDocument,
   } = useDocuments();
@@ -48,11 +49,9 @@ export const LibraryPage: React.FC = () => {
   }, [clearActiveDoc, refreshRecentDocs]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const buffer = await file.arrayBuffer();
-    await uploadAndOpenPdf(buffer, file.name);
+    const files = Array.from(e.target.files ?? []);
     e.target.value = '';
+    await openFiles(files);
   };
 
   const handleImportFromGoogleDrive = async () => {
@@ -137,7 +136,8 @@ export const LibraryPage: React.FC = () => {
       <input
         ref={fileInputRef}
         type="file"
-        accept="application/pdf,.pdf"
+        accept={NOTEBOOK_ACCEPT}
+        multiple
         hidden
         onChange={handleFileChange}
       />
@@ -158,7 +158,7 @@ export const LibraryPage: React.FC = () => {
               onClick={() => fileInputRef.current?.click()}
               disabled={isUploadingPdf || isImportingDrive}
             >
-              <FolderOpen size={15} /> Chọn file PDF
+              <FolderOpen size={15} /> Chọn PDF hoặc ảnh
             </button>
             <button
               type="button"

@@ -148,6 +148,13 @@ export function useInkHistory(onError: (message: string) => void) {
     [commit],
   );
 
+  /** Wait until every edit so far is on the server; false if one of them could not be saved. */
+  const flush = useCallback(async () => {
+    const session = sessionRef.current;
+    await session.queue;
+    return !session.failed;
+  }, []);
+
   /** Reverse a change, keeping edits made to the added strokes since then. */
   const revert = useCallback(
     (change: InkChange): InkChange => {
@@ -184,6 +191,7 @@ export function useInkHistory(onError: (message: string) => void) {
     changeStrokes,
     createStroke,
     updateStroke,
+    flush,
     canUndo: undoStack.length > 0,
     canRedo: redoStack.length > 0,
     undo,

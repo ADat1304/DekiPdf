@@ -16,6 +16,7 @@ import {
   deleteAnnotationApi,
   fetchDocumentPdfBuffer,
   fetchDocumentWorkspace,
+  replaceDocumentPages,
   runDocumentOcr,
   runFlaggedExtraction,
   saveAnnotatedPdfToDriveApi,
@@ -27,6 +28,8 @@ import {
   getPagePlainText,
   loadPdfFromBuffer,
 } from '../../services/pdfService';
+import type { NotebookPart, PageMap } from '../../services/notebook';
+import { useAuth } from '../../app/providers/AuthProvider';
 import { isManualDeckDoc, useDocuments } from '../../app/providers/DocumentsProvider';
 import { usePreferences } from '../../app/providers/PreferencesProvider';
 import { useToast } from '../../app/providers/ToastProvider';
@@ -38,6 +41,7 @@ import { PdfPageCanvas } from './components/PdfPageCanvas';
 import { SelectionPopover, type PendingSelection } from './components/SelectionPopover';
 import { AnnotationsSidebar } from './components/AnnotationsSidebar';
 import { ReaderToolDock } from './components/ReaderToolDock';
+import { NotebookModal } from '../library/NotebookModal';
 import { matchesShortcut } from '../../shared/constants/shortcuts';
 
 
@@ -95,7 +99,8 @@ export const ReaderPage: React.FC = () => {
   const inkHistory = useInkHistory(
     useCallback((message: string) => pushToast('error', message), [pushToast]),
   );
-  const { inkStrokes, loadStrokes, changeStrokes } = inkHistory;
+  const { inkStrokes, loadStrokes, changeStrokes, flush: flushInk } = inkHistory;
+  const maxPdfMb = useAuth().backendInfo?.maxPdfMb ?? 0;
   const [inkSelection, setInkSelection] = useState<{ page: number; ids: string[] } | null>(null);
   const [draftCount, setDraftCount] = useState(0);
 
@@ -104,6 +109,10 @@ export const ReaderPage: React.FC = () => {
   const [isRunningOcr, setIsRunningOcr] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [isSavingDrivePdf, setIsSavingDrivePdf] = useState(false);
+  const [isInsertOpen, setIsInsertOpen] = useState(false);
+  const [pageToDrop, setPageToDrop] = useState<number | null>(null);
+  const [isDroppingPage, setIsDroppingPage] = useState(false);
+  const isPageDialogOpen = isInsertOpen || pageToDrop !== null;
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const pageInputFocusedRef = useRef(false);
@@ -158,6 +167,7 @@ export const ReaderPage: React.FC = () => {
     setPendingSelection(null);
     setComposerMode(null);
     setFocusedAnnId(null);
+    setInkSelection(null);
     setIsMobileSheetOpen(false);
     setIsOcrBannerDismissed(false);
 
@@ -276,7 +286,8 @@ export const ReaderPage: React.FC = () => {
         activePdfRef.current = null;
       }
     };
-  }, [docId, consumePendingPdf, initialFocusedPage, navigate, pushToast]);
+    // location.key: opening the same document again (its pages changed) must reload it
+  }, [docId, location.key, consumePendingPdf, initialFocusedPage, navigate, pushToast]);
 
   // Scroll to initial focusedPage once rendered
   useEffect(() => {
@@ -551,6 +562,64 @@ export const ReaderPage: React.FC = () => {
       setIsSavingDrivePdf(false);
     }
   }, [annotations, doc, inkStrokes, isSavingDrivePdf, pushToast]);
+
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  /** Save the document with a new list of pages, then reopen it at goToPage. */
+  const changePages = useCallback(
+    async (pageMap: PageMap, goToPage: number, parts: NotebookPart[] = []) => {
+      if (!doc) return;
+      // Strokes are renumbered on the server, so they must all be there first
+      if (!(await flushInk())) throw new Error('Có nét vẽ chưa lưu được. Hãy kiểm tra mạng rồi thử lại.');
+      const [{ assertFits, rebuildPdf }, rawPdf] = await Promise.all([
+        import('../../services/notebook'),
+        fetchDocumentPdfBuffer(doc.id),
+      ]);
+      const bytes = await rebuildPdf(rawPdf, doc.total_pages, pageMap, parts);
+      assertFits(bytes, maxPdfMb);
+      const loaded = await loadPdfFromBuffer(new Uint8Array(bytes).buffer);
+      void loaded.pdfDoc.destroy().catch(() => { });
+      await replaceDocumentPages(doc, bytes, pageMap, loaded.hasTextLayer);
+      void refreshRecentDocs();
+      if (mountedRef.current) {
+        navigate(`/reader/${doc.id}`, { replace: true, state: { focusedPage: goToPage } });
+      }
+    },
+    [doc, flushInk, maxPdfMb, navigate, refreshRecentDocs],
+  );
+
+  const handleInsertPages = async (parts: NotebookPart[], after: number) => {
+    if (!doc) return;
+    const { insertPageMap } = await import('../../services/notebook');
+    const count = parts.reduce((sum, p) => sum + p.pageCount, 0);
+    await changePages(insertPageMap(doc.total_pages, after, count), after + 1, parts);
+    setIsInsertOpen(false);
+    pushToast('success', `Đã chèn ${count} trang.`);
+  };
+
+  const handleDropPage = async () => {
+    if (!doc || pageToDrop === null || isDroppingPage) return;
+    setIsDroppingPage(true);
+    try {
+      const { dropPageMap } = await import('../../services/notebook');
+      await changePages(
+        dropPageMap(doc.total_pages, pageToDrop),
+        Math.min(pageToDrop, doc.total_pages - 1),
+      );
+      pushToast('success', `Đã bỏ trang ${pageToDrop}.`);
+      setPageToDrop(null);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Không bỏ được trang');
+    } finally {
+      setIsDroppingPage(false);
+    }
+  };
 
   const handleRunOcr = useCallback(async () => {
     if (!doc) return;
@@ -877,7 +946,7 @@ export const ReaderPage: React.FC = () => {
   useEffect(() => {
     const shortcuts = preferences.shortcuts;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || isPageDialogOpen) return;
       const target = e.target as HTMLElement | null;
       const isInput =
         target &&
@@ -987,6 +1056,7 @@ export const ReaderPage: React.FC = () => {
     inkSelection,
     inkStrokes,
     isMobileSheetOpen,
+    isPageDialogOpen,
     jumpToPage,
     preferences.shortcuts,
   ]);
@@ -1028,6 +1098,8 @@ export const ReaderPage: React.FC = () => {
           onDownloadAnnotatedPdf={() => void handleDownloadAnnotatedPdf()}
           onSaveAnnotatedPdfToDrive={() => void handleSaveAnnotatedPdfToDrive()}
           onClearPageInk={handleClearPageInkStrokes}
+          onInsertPages={() => setIsInsertOpen(true)}
+          onDropPage={setPageToDrop}
         />
 
         {!doc.has_text_layer && !isOcrBannerDismissed && (
@@ -1169,6 +1241,60 @@ export const ReaderPage: React.FC = () => {
           />
         )}
       </section>
+
+      {isInsertOpen && (
+        <NotebookModal
+          insertInto={{
+            totalPages: doc.total_pages,
+            currentPage: currentPageNum,
+            sizeBytes: doc.file_size_bytes,
+          }}
+          onSubmit={(parts, { after }) => handleInsertPages(parts, after)}
+          onClose={() => setIsInsertOpen(false)}
+        />
+      )}
+
+      {pageToDrop !== null && (
+        <dialog
+          open
+          className="modal-backdrop"
+          aria-modal="true"
+          aria-labelledby="drop-page-title"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && !isDroppingPage) setPageToDrop(null);
+          }}
+        >
+          <div className="modal-card">
+            <div className="modal-header">
+              <h3 id="drop-page-title">Bỏ trang {pageToDrop}?</h3>
+            </div>
+            <p className="modal-desc">
+              Trang này có {(annotationsByPage.get(pageToDrop) || EMPTY_ANNOTATIONS).length} mục đánh
+              dấu và {(strokesByPage.get(pageToDrop) || EMPTY_STROKES).length} nét vẽ, sẽ bị xóa cùng
+              trang và không hoàn tác được. Flashcard đã tạo từ trang vẫn được giữ.
+            </p>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn-ghost-sm"
+                autoFocus
+                disabled={isDroppingPage}
+                onClick={() => setPageToDrop(null)}
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                className="btn-primary-sm"
+                disabled={isDroppingPage}
+                onClick={() => void handleDropPage()}
+              >
+                {isDroppingPage ? 'Đang bỏ trang...' : 'Bỏ trang'}
+              </button>
+            </div>
+          </div>
+        </dialog>
+      )}
 
       {isMobileSheetOpen && (
         <button
