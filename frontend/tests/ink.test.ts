@@ -97,13 +97,20 @@ test('a lost pointerup does not block finger drawing', () => {
   assert.ok(gate.canDraw('touch'));
 });
 
-test('with finger drawing off, only pen and mouse draw', () => {
+test('after the pen lifts, a palm is ignored for a moment, then fingers draw again', () => {
   const gate = new InputGate();
-  gate.drawWithFinger = false;
-  gate.down(1, 'touch');
+  let time = 1000;
+  gate.now = () => time;
+  gate.down(1, 'pen');
+  gate.up(1);
+  time += 300;
+  gate.down(2, 'touch', true);
   assert.equal(gate.canDraw('touch'), false);
-  assert.ok(gate.canDraw('mouse'));
   assert.ok(gate.canDraw('pen'));
+  gate.up(2);
+  time += 600;
+  gate.down(3, 'touch', true);
+  assert.ok(gate.canDraw('touch'));
 });
 
 const pencil = (points: { x: number; y: number }[], extra = {}) =>

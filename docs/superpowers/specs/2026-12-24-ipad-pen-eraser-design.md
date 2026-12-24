@@ -46,12 +46,17 @@ Chọn phương án 1 vì nét đã được lưu dưới dạng chuỗi điểm
 - Không đổi cấu trúc cơ sở dữ liệu. Chỉ chủ tài liệu mới sửa được nét của mình.
 
 ### 4.3. Bút và ngón tay
-| Tình huống | Bút | Một ngón | Hai ngón |
-|---|---|---|---|
-| Chưa thấy bút | – | Vẽ, tẩy như hiện nay | Zoom, cuộn |
-| Đã nhận ra bút | Vẽ, tẩy | Cuộn trang | Zoom, cuộn |
+Cập nhật theo yêu cầu của người dùng: bỏ công tắc "Vẽ bằng ngón tay", bút và tay dùng được cùng lúc.
 
-- App nhận ra bút từ lần chạm đầu tiên và nhớ trên máy đó. Trong Cài đặt có công tắc "Vẽ bằng ngón tay" để bật lại.
+| Khi đang chọn công cụ vẽ | Tác dụng |
+|---|---|
+| Bút | Chỉ viết, vẽ, tẩy; không bao giờ cuộn trang |
+| Một ngón | Viết, vẽ, tẩy |
+| Hai ngón kéo cùng chiều | Cuộn trang |
+| Hai ngón tách ra hoặc chụm lại | Phóng to, thu nhỏ |
+
+- Mỗi lần đặt hai ngón chỉ làm một việc, cuộn hoặc zoom, cho tới khi nhấc tay.
+- Sau khi nhấc bút 0,8 giây, chạm bằng tay chưa vẽ, để lòng bàn tay không để lại nét giữa các chữ.
 - Khi bút đang chạm màn hình, mọi chạm bằng tay đều bị bỏ qua, kể cả lòng bàn tay.
 - Nếu tay chạm trước rồi bút mới chạm, nét dở do tay tạo ra bị hủy. Khi đang vẽ bằng một ngón mà ngón thứ hai chạm vào, nét dở cũng bị hủy và chuyển sang zoom.
 - Zoom giữ nguyên điểm nằm giữa hai ngón, trong giới hạn zoom hiện có.
