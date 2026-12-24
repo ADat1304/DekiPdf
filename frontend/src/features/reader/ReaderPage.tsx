@@ -12,11 +12,8 @@ import type {
   PdfDocument,
 } from '../../types/erd';
 import {
-  clearPageInkStrokesApi,
   createAnnotationApi,
-  createInkStrokeApi,
   deleteAnnotationApi,
-  deleteInkStrokeApi,
   fetchDocumentPdfBuffer,
   fetchDocumentWorkspace,
   runDocumentOcr,
@@ -24,7 +21,6 @@ import {
   saveAnnotatedPdfToDriveApi,
   updateAnnotationApi,
   updateDocument,
-  updateInkStrokeApi,
 } from '../../shared/api';
 import {
   extractSurroundingContext,
@@ -34,7 +30,9 @@ import {
 import { isManualDeckDoc, useDocuments } from '../../app/providers/DocumentsProvider';
 import { usePreferences } from '../../app/providers/PreferencesProvider';
 import { useToast } from '../../app/providers/ToastProvider';
-import { useInkHistory, type CreateInkPayload } from './hooks/useInkHistory';
+import { useInkHistory } from './hooks/useInkHistory';
+import { useTouchNavigation } from './hooks/useTouchNavigation';
+import { InputGate } from './ink/inputGate';
 import { PdfToolbar } from './components/PdfToolbar';
 import { PdfPageCanvas } from './components/PdfPageCanvas';
 import { SelectionPopover, type PendingSelection } from './components/SelectionPopover';
@@ -45,6 +43,7 @@ import { matchesShortcut } from '../../shared/constants/shortcuts';
 
 const EMPTY_ANNOTATIONS: AnnotationItem[] = [];
 const EMPTY_STROKES: InkStroke[] = [];
+const EMPTY_IDS: string[] = [];
 const RENDER_BUFFER_PAGES = 2;
 const MIN_PDF_SCALE = 0.25;
 const MAX_PDF_SCALE = 2.5;
@@ -78,7 +77,7 @@ export const ReaderPage: React.FC = () => {
     refreshRecentDocs,
     openSaveToFolder,
   } = useDocuments();
-  const { preferences, aiSettings } = usePreferences();
+  const { preferences, notePenDetected, aiSettings } = usePreferences();
   const { pushToast } = useToast();
 
   const initialFocusedPage =
@@ -93,7 +92,11 @@ export const ReaderPage: React.FC = () => {
   });
 
   const [annotations, setAnnotations] = useState<AnnotationItem[]>([]);
-  const [inkStrokes, setInkStrokes] = useState<InkStroke[]>([]);
+  const inkHistory = useInkHistory(
+    useCallback((message: string) => pushToast('error', message), [pushToast]),
+  );
+  const { inkStrokes, loadStrokes, changeStrokes } = inkHistory;
+  const [inkSelection, setInkSelection] = useState<{ page: number; ids: string[] } | null>(null);
   const [draftCount, setDraftCount] = useState(0);
 
   const [isLoading, setIsLoading] = useState(true);
@@ -240,7 +243,7 @@ export const ReaderPage: React.FC = () => {
         setPageTextCache(loadedCache);
         setDoc(effectiveDoc);
         setAnnotations(ws.annotations);
-        setInkStrokes(ws.ink_strokes || []);
+        loadStrokes(effectiveDoc.id, ws.ink_strokes || []);
         setDraftCount(ws.drafts.length);
         const startPage = Math.max(
           1,
@@ -403,59 +406,6 @@ export const ReaderPage: React.FC = () => {
     return () => container.removeEventListener('wheel', handleWheel);
   }, [preferences.ctrlWheelZoom]);
 
-  // Ink CRUD + Undo/Redo history (supports both create & erase)
-  const createInkStroke = useCallback(
-    async (payload: CreateInkPayload): Promise<InkStroke | null> => {
-      if (!doc) return null;
-      try {
-        const created = await createInkStrokeApi(doc.id, payload);
-        setInkStrokes((prev) => [...prev, created]);
-        return created;
-      } catch (err) {
-        pushToast('error', err instanceof Error ? err.message : 'Lỗi lưu nét vẽ');
-        return null;
-      }
-    },
-    [doc, pushToast],
-  );
-
-  const updateInkStroke = useCallback(
-    async (
-      strokeId: string,
-      patch: Partial<Pick<InkStroke, 'text_content' | 'color' | 'stroke_width' | 'points_json'>>,
-    ) => {
-      try {
-        const updated = await updateInkStrokeApi(strokeId, patch);
-        setInkStrokes((prev) => prev.map((s) => (s.id === strokeId ? updated : s)));
-      } catch (err) {
-        pushToast('error', err instanceof Error ? err.message : 'Lỗi cập nhật nét vẽ');
-      }
-    },
-    [pushToast],
-  );
-
-  const deleteInkStroke = useCallback(
-    async (strokeId: string) => {
-      setInkStrokes((prev) => prev.filter((s) => s.id !== strokeId));
-      try {
-        await deleteInkStrokeApi(strokeId);
-      } catch (err) {
-        pushToast('error', err instanceof Error ? err.message : 'Lỗi xóa nét vẽ');
-        if (doc) {
-          const ws = await fetchDocumentWorkspace(doc.id).catch(() => null);
-          if (ws) setInkStrokes(ws.ink_strokes || []);
-        }
-      }
-    },
-    [doc, pushToast],
-  );
-
-  const inkHistory = useInkHistory({
-    docId: doc?.id || '',
-    onCreateStroke: createInkStroke,
-    onDeleteStroke: deleteInkStroke,
-  });
-
   const jumpToPage = useCallback(
     (pageNum: number) => {
       if (!doc) return;
@@ -543,19 +493,14 @@ export const ReaderPage: React.FC = () => {
   );
 
   const handleClearPageInkStrokes = useCallback(
-    async (pageNumber: number) => {
-      if (!doc) return;
-      setInkStrokes((prev) => prev.filter((s) => s.page_number !== pageNumber));
-      try {
-        await clearPageInkStrokesApi(doc.id, pageNumber);
-        pushToast('info', `Đã xóa toàn bộ nét vẽ ở trang ${pageNumber}.`);
-      } catch (err) {
-        pushToast('error', err instanceof Error ? err.message : 'Lỗi xóa nét vẽ của trang');
-        const ws = await fetchDocumentWorkspace(doc.id).catch(() => null);
-        if (ws) setInkStrokes(ws.ink_strokes || []);
-      }
+    (pageNumber: number) => {
+      changeStrokes(
+        inkStrokes.filter((s) => s.page_number === pageNumber),
+        [],
+      );
+      pushToast('info', `Đã xóa toàn bộ nét vẽ ở trang ${pageNumber}.`);
     },
-    [doc, pushToast],
+    [changeStrokes, inkStrokes, pushToast],
   );
 
   const handleDownloadAnnotatedPdf = useCallback(async () => {
@@ -821,6 +766,13 @@ export const ReaderPage: React.FC = () => {
 
   useEffect(() => () => window.clearTimeout(dockDimTimerRef.current), []);
 
+  useEffect(() => setInkSelection(null), [activeTool]);
+
+  const handleSelectInk = useCallback(
+    (page: number, ids: string[]) => setInkSelection(ids.length > 0 ? { page, ids } : null),
+    [],
+  );
+
   const handleSelectTool = useCallback(
     (tool: ActiveDrawTool) => {
       setActiveTool(tool);
@@ -883,6 +835,30 @@ export const ReaderPage: React.FC = () => {
     setScale((prev) => Math.max(MIN_PDF_SCALE, Math.min(MAX_PDF_SCALE, updater(prev))));
   }, []);
 
+  const [inputGate] = useState(() => new InputGate());
+  inputGate.drawWithFinger = preferences.drawWithFinger;
+
+  useEffect(() => {
+    const onUp = (e: PointerEvent) => inputGate.up(e.pointerId);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onUp, true);
+    return () => {
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onUp, true);
+    };
+  }, [inputGate]);
+
+  useTouchNavigation({
+    containerRef: scrollContainerRef,
+    gate: inputGate,
+    ready: Boolean(doc && pdfDoc && !isLoading),
+    isDrawing: ['pencil', 'highlighter', 'rectangle', 'eraser', 'lasso'].includes(activeTool),
+    scale,
+    minScale: MIN_PDF_SCALE,
+    maxScale: MAX_PDF_SCALE,
+    onZoom: (next) => handleManualScaleChange(() => next),
+  });
+
   const handleResetScale = useCallback(() => {
     isAutoFitRef.current = true;
     const width =
@@ -914,16 +890,27 @@ export const ReaderPage: React.FC = () => {
         setIsMobileSheetOpen(false);
         return;
       }
+      if (e.key === 'Escape' && inkSelection && !isInput) {
+        setInkSelection(null);
+        return;
+      }
       if (e.key === 'Escape' && activeTool !== 'select' && !isInput) {
         setActiveTool('select');
         return;
       }
       if (isInput) return;
 
+      if (inkSelection && (e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault();
+        changeStrokes(inkStrokes.filter((s) => inkSelection.ids.includes(s.id)), []);
+        setInkSelection(null);
+        return;
+      }
+
       if (matchesShortcut(e, shortcuts.undo)) {
         if (inkHistory.canUndo) {
           e.preventDefault();
-          void inkHistory.undo();
+          inkHistory.undo();
         }
         return;
       }
@@ -933,7 +920,7 @@ export const ReaderPage: React.FC = () => {
       ) {
         if (inkHistory.canRedo) {
           e.preventDefault();
-          void inkHistory.redo();
+          inkHistory.redo();
         }
         return;
       }
@@ -950,6 +937,9 @@ export const ReaderPage: React.FC = () => {
       } else if (matchesShortcut(e, shortcuts.toolEraser)) {
         e.preventDefault();
         handleSelectTool('eraser');
+      } else if (matchesShortcut(e, shortcuts.toolLasso)) {
+        e.preventDefault();
+        handleSelectTool('lasso');
       } else if (matchesShortcut(e, shortcuts.toolRectangle)) {
         e.preventDefault();
         handleSelectTool('rectangle');
@@ -992,7 +982,10 @@ export const ReaderPage: React.FC = () => {
     handleSelectTool,
     handleManualScaleChange,
     handleOpenPageNote,
+    changeStrokes,
     inkHistory,
+    inkSelection,
+    inkStrokes,
     isMobileSheetOpen,
     jumpToPage,
     preferences.shortcuts,
@@ -1034,7 +1027,7 @@ export const ReaderPage: React.FC = () => {
           isSavingDrivePdf={isSavingDrivePdf}
           onDownloadAnnotatedPdf={() => void handleDownloadAnnotatedPdf()}
           onSaveAnnotatedPdfToDrive={() => void handleSaveAnnotatedPdfToDrive()}
-          onClearPageInk={(p) => void handleClearPageInkStrokes(p)}
+          onClearPageInk={handleClearPageInkStrokes}
         />
 
         {!doc.has_text_layer && !isOcrBannerDismissed && (
@@ -1080,8 +1073,10 @@ export const ReaderPage: React.FC = () => {
 
         <div
           ref={scrollContainerRef}
-          className="pdf-scroll-container"
+          className={`pdf-scroll-container ${preferences.drawWithFinger ? '' : 'finger-scrolls'}`}
           onPointerDownCapture={(e) => {
+            if (e.pointerType === 'pen') notePenDetected();
+            inputGate.down(e.pointerId, e.pointerType, e.isPrimary);
             if (isMobileSheetOpen) {
               e.stopPropagation();
               e.preventDefault();
@@ -1121,9 +1116,12 @@ export const ReaderPage: React.FC = () => {
               onPlaceNoteAt={handlePlaceNoteAt}
               onSelectAnnotation={handleSelectAnnotation}
               onUpdateAnnotation={handleUpdateAnnotation}
-              onCreateInkStroke={inkHistory.createStrokeTracked}
-              onUpdateInkStroke={updateInkStroke}
-              onDeleteInkStroke={inkHistory.deleteStrokeTracked}
+              inputGate={inputGate}
+              onCreateInkStroke={inkHistory.createStroke}
+              onUpdateInkStroke={inkHistory.updateStroke}
+              onChangeInkStrokes={changeStrokes}
+              selectedInkIds={inkSelection?.page === pageNum ? inkSelection.ids : EMPTY_IDS}
+              onSelectInk={handleSelectInk}
             />
           ))}
         </div>
@@ -1143,8 +1141,8 @@ export const ReaderPage: React.FC = () => {
           onChangeDrawColor={setDrawColor}
           onChangeStrokeWidth={setStrokeWidth}
           onChangeTypewriterFontSize={setTypewriterFontSize}
-          onUndo={() => void inkHistory.undo()}
-          onRedo={() => void inkHistory.redo()}
+          onUndo={inkHistory.undo}
+          onRedo={inkHistory.redo}
           onOpenAnnotations={() => setIsMobileSheetOpen(true)}
         />
 

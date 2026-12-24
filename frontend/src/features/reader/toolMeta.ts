@@ -5,6 +5,7 @@ export const TOOL_LABELS: Record<ActiveDrawTool, string> = {
   pencil: 'Bút',
   highlighter: 'Dạ quang',
   eraser: 'Tẩy',
+  lasso: 'Khoanh',
   rectangle: 'Khung',
   typewriter: 'Gõ chữ',
   note: 'Ghim Note',
@@ -15,6 +16,7 @@ export const TOOL_ORDER: ActiveDrawTool[] = [
   'pencil',
   'highlighter',
   'eraser',
+  'lasso',
   'rectangle',
   'typewriter',
   'note',
@@ -23,7 +25,8 @@ export const TOOL_ORDER: ActiveDrawTool[] = [
 export const TOOL_HINTS: Partial<Record<ActiveDrawTool, string>> = {
   note: 'Nhấn vào bất kỳ vị trí nào trên trang PDF để ghim Note mà không cần bôi đen chữ.',
   typewriter: 'Nhấn vào vị trí bất kỳ trên trang PDF để gõ chữ, hoặc nhấn vào chữ đã viết để sửa.',
-  eraser: 'Nhấn hoặc kéo qua nét vẽ, khung chữ nhật hoặc chữ Gõ chữ để xóa.',
+  eraser: 'Kéo qua nét vẽ để tẩy phần chạm vào. Khung và chữ đã gõ được xóa cả khối.',
+  lasso: 'Vẽ một vòng quanh các nét để chọn. Kéo cụm đã chọn để di chuyển, kéo góc để đổi cỡ.',
 };
 
 export const DRAW_COLORS = [

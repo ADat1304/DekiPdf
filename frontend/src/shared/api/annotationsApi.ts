@@ -1,9 +1,7 @@
 import type {
   AnchorJson,
   AnnotationItem,
-  InkPoint,
   InkStroke,
-  InkTool,
   ItemType,
 } from '../../types/erd';
 import { authFetch, parseError } from './client';
@@ -48,25 +46,18 @@ export async function deleteAnnotationApi(annId: string): Promise<void> {
   if (!res.ok) throw new Error(await parseError(res, 'Lỗi xóa mục đánh dấu'));
 }
 
-export async function createInkStrokeApi(
+/** Delete and create strokes in one transaction: both happen or neither does. */
+export async function replaceInkStrokesApi(
   docId: string,
-  payload: {
-    page_number: number;
-    tool: InkTool;
-    color: string;
-    stroke_width: number;
-    opacity: number;
-    points_json: InkPoint[];
-    text_content?: string | null;
-  },
-): Promise<InkStroke> {
-  const res = await authFetch(`/api/v1/documents/${docId}/ink-strokes`, {
+  deleteIds: string[],
+  create: InkStroke[],
+): Promise<void> {
+  const res = await authFetch(`/api/v1/documents/${docId}/ink-strokes/replace`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ delete_ids: deleteIds, create }),
   });
   if (!res.ok) throw new Error(await parseError(res, 'Lỗi lưu nét vẽ'));
-  return (await res.json()) as InkStroke;
 }
 
 export async function updateInkStrokeApi(
@@ -80,16 +71,4 @@ export async function updateInkStrokeApi(
   });
   if (!res.ok) throw new Error(await parseError(res, 'Lỗi cập nhật nét vẽ'));
   return (await res.json()) as InkStroke;
-}
-
-export async function deleteInkStrokeApi(strokeId: string): Promise<void> {
-  const res = await authFetch(`/api/v1/ink-strokes/${strokeId}`, { method: 'DELETE' });
-  if (!res.ok) throw new Error(await parseError(res, 'Lỗi xóa nét vẽ'));
-}
-
-export async function clearPageInkStrokesApi(docId: string, pageNumber: number): Promise<void> {
-  const res = await authFetch(`/api/v1/documents/${docId}/pages/${pageNumber}/ink-strokes`, {
-    method: 'DELETE',
-  });
-  if (!res.ok) throw new Error(await parseError(res, 'Lỗi xóa nét vẽ của trang'));
 }

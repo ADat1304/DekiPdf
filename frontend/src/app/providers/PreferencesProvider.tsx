@@ -17,6 +17,7 @@ export interface ThemeTransitionOrigin {
 
 export interface AppPreferences {
   ctrlWheelZoom: boolean;
+  drawWithFinger: boolean;
   autoOcrOnUpload: boolean;
   flashcardFront: 'en' | 'vi';
   shortcuts: KeyboardShortcutsMap;
@@ -29,6 +30,8 @@ interface PreferencesContextValue {
   preferences: AppPreferences;
   aiSettings: AiRuntimeSettings;
   saveSettings: (nextAi: AiRuntimeSettings, nextPrefs: AppPreferences) => void;
+  /** First pen contact on this device: fingers scroll from now on (Settings can turn it back). */
+  notePenDetected: () => void;
 }
 
 type ViewTransitionLike = {
@@ -58,6 +61,7 @@ function loadInitialPreferences(): AppPreferences {
     const parsedShortcuts = rawShortcuts ? (JSON.parse(rawShortcuts) as Record<string, unknown>) : null;
     return {
       ctrlWheelZoom: ctrl === null ? true : ctrl === 'true',
+      drawWithFinger: localStorage.getItem('dekipdf_draw_with_finger') !== 'false',
       autoOcrOnUpload: ocr === null ? true : ocr === 'true',
       flashcardFront: front === 'vi' ? 'vi' : 'en',
       shortcuts: mergeWithDefaultShortcuts(parsedShortcuts),
@@ -65,6 +69,7 @@ function loadInitialPreferences(): AppPreferences {
   } catch {
     return {
       ctrlWheelZoom: true,
+      drawWithFinger: true,
       autoOcrOnUpload: true,
       flashcardFront: 'en',
       shortcuts: { ...DEFAULT_KEYBOARD_SHORTCUTS },
@@ -179,6 +184,7 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ c
     try {
       sessionStorage.setItem('dekipdf_ai_settings', JSON.stringify(nextAi));
       localStorage.setItem('dekipdf_ctrl_wheel_zoom', String(nextPrefs.ctrlWheelZoom));
+      localStorage.setItem('dekipdf_draw_with_finger', String(nextPrefs.drawWithFinger));
       localStorage.setItem('dekipdf_auto_ocr', String(nextPrefs.autoOcrOnUpload));
       localStorage.setItem('dekipdf_flashcard_front', nextPrefs.flashcardFront);
       localStorage.setItem('dekipdf_shortcuts', JSON.stringify(nextPrefs.shortcuts));
@@ -187,9 +193,20 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
   }, []);
 
+  const notePenDetected = useCallback(() => {
+    try {
+      if (localStorage.getItem('dekipdf_pen_seen')) return;
+      localStorage.setItem('dekipdf_pen_seen', 'true');
+      localStorage.setItem('dekipdf_draw_with_finger', 'false');
+    } catch {
+      return; // without storage, "first contact" cannot be told apart from later ones
+    }
+    setPreferences((prev) => ({ ...prev, drawWithFinger: false }));
+  }, []);
+
   return (
     <PreferencesContext.Provider
-      value={{ theme, setTheme, toggleTheme, preferences, aiSettings, saveSettings }}
+      value={{ theme, setTheme, toggleTheme, preferences, aiSettings, saveSettings, notePenDetected }}
     >
       {children}
     </PreferencesContext.Provider>

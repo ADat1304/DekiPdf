@@ -515,10 +515,62 @@
   cursor: crosshair;
 }
 
+.pdf-ink-layer.tool-lasso {
+  pointer-events: auto;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.pdf-lasso-path,
+.pdf-selection-box {
+  fill: rgba(37, 99, 235, 0.06);
+  stroke: #2563eb;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+
+.pdf-selection-box {
+  cursor: move;
+}
+
+.pdf-selection-handle {
+  fill: #fff;
+  stroke: #2563eb;
+  stroke-width: 2;
+}
+
+.pdf-selection-delete {
+  position: absolute;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  color: var(--danger);
+  box-shadow: var(--shadow-md);
+  cursor: pointer;
+}
+
 .pdf-ink-layer.tool-eraser {
   pointer-events: auto;
   touch-action: none;
-  cursor: cell;
+  cursor: none; /* the eraser circle is the cursor */
+}
+
+/* Pinch zoom is handled in useTouchNavigation, so the browser must not zoom the whole app. */
+.pdf-scroll-container,
+.finger-scrolls .pdf-ink-layer {
+  touch-action: pan-x pan-y !important; /* wins over the per-tool "none" above */
+}
+
+.pdf-eraser-ring {
+  fill: rgba(120, 113, 108, 0.16);
+  stroke: #78716c;
+  stroke-width: 1;
+  pointer-events: none;
 }
 
 .pdf-ink-layer.tool-typewriter {
@@ -531,13 +583,6 @@
   cursor: copy;
 }
 
-.ink-erasable {
-  cursor: pointer;
-}
-
-.ink-erasable:hover {
-  opacity: 0.45;
-}
 
 .pdf-typewriter-layer {
   position: absolute;

@@ -1,0 +1,149 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { erasePoints } from '../src/features/reader/ink/eraseStroke.ts';
+import { InputGate } from '../src/features/reader/ink/inputGate.ts';
+import {
+  clampMove,
+  clampScale,
+  isInLasso,
+  strokeBox,
+  transformStroke,
+} from '../src/features/reader/ink/selection.ts';
+import type { InkStroke } from '../src/types/erd.ts';
+
+const size = { width: 1000, height: 1000 };
+const line = (...xs: number[]) => xs.map((x) => ({ x, y: 0.5 }));
+const at = (x: number, y = 0.5) => ({ x, y });
+const erase = (points: { x: number; y: number }[], x: number, y = 0.5, radius = 100) =>
+  erasePoints(points, at(x, y), at(x, y), radius, size);
+
+test('erasing the middle of two distant points cuts at the circle edge', () => {
+  assert.deepEqual(erase(line(0.1, 0.9), 0.5), [line(0.1, 0.4), line(0.6, 0.9)]);
+});
+
+test('erasing an end keeps the rest', () => {
+  assert.deepEqual(erase(line(0.1, 0.5, 0.9), 0.1), [line(0.2, 0.5, 0.9)]);
+});
+
+test('erasing everything leaves nothing; missing returns null', () => {
+  assert.deepEqual(erase(line(0.45, 0.5, 0.55), 0.5), []);
+  assert.equal(erase(line(0.1, 0.9), 0.5, 0.8), null);
+});
+
+test('a dot is removed only when hit', () => {
+  assert.deepEqual(erase(line(0.5), 0.55), []);
+  assert.equal(erase(line(0.5), 0.8), null);
+});
+
+test('a fast swipe erases the whole swept path', () => {
+  const result = erasePoints(line(0.1, 0.9), at(0.4), at(0.6), 50, size);
+  assert.deepEqual(result, [line(0.1, 0.35), line(0.65, 0.9)]);
+  const crossing = erasePoints(line(0.1, 0.9), at(0.5, 0.1), at(0.5, 0.9), 50, size);
+  assert.deepEqual(crossing, [line(0.1, 0.45), line(0.55, 0.9)]);
+});
+
+test('a stroke crossed twice gives three pieces', () => {
+  const zigzag = [at(0.1, 0.2), at(0.9, 0.2), at(0.9, 0.4), at(0.1, 0.4)];
+  const result = erasePoints(zigzag, at(0.5, 0.1), at(0.5, 0.5), 50, size);
+  assert.equal(result?.length, 3);
+});
+
+test('repeating the same erase changes nothing', () => {
+  const [left, right] = erase(line(0.1, 0.9), 0.5)!;
+  assert.equal(erase(left, 0.5), null);
+  assert.equal(erase(right, 0.5), null);
+});
+
+test('non-square pages use a round eraser', () => {
+  const vertical = [at(0.5, 0.1), at(0.5, 0.9)];
+  const result = erasePoints(vertical, at(0.5), at(0.5), 100, { width: 1000, height: 2000 });
+  assert.deepEqual(result, [[at(0.5, 0.1), at(0.5, 0.45)], [at(0.5, 0.55), at(0.5, 0.9)]]);
+});
+
+test('without a pen one finger draws and a second finger cancels the draft', () => {
+  const gate = new InputGate();
+  let cancelled = 0;
+  gate.down(1, 'touch');
+  assert.ok(gate.canDraw('touch'));
+  gate.begin(1, 'touch', () => { cancelled += 1; });
+  gate.down(2, 'touch');
+  assert.equal(cancelled, 1);
+  assert.equal(gate.canDraw('touch'), false);
+  gate.up(2);
+  gate.up(1);
+  gate.down(3, 'touch');
+  assert.ok(gate.canDraw('touch'));
+});
+
+test('a pen cancels the palm draft and blocks touch while it is down', () => {
+  const gate = new InputGate();
+  let cancelled = 0;
+  gate.down(1, 'touch');
+  gate.begin(1, 'touch', () => { cancelled += 1; });
+  gate.down(2, 'pen');
+  assert.equal(cancelled, 1);
+  assert.ok(gate.canDraw('pen'));
+  gate.begin(2, 'pen', () => { cancelled += 1; });
+  gate.down(3, 'touch');
+  assert.equal(cancelled, 1, 'palm must not cancel the pen');
+  assert.equal(gate.canDraw('touch'), false);
+  assert.ok(gate.penDown);
+});
+
+test('a lost pointerup does not block finger drawing', () => {
+  const gate = new InputGate();
+  gate.down(1, 'touch', true);
+  gate.down(2, 'touch', true);
+  assert.ok(gate.canDraw('touch'));
+});
+
+test('with finger drawing off, only pen and mouse draw', () => {
+  const gate = new InputGate();
+  gate.drawWithFinger = false;
+  gate.down(1, 'touch');
+  assert.equal(gate.canDraw('touch'), false);
+  assert.ok(gate.canDraw('mouse'));
+  assert.ok(gate.canDraw('pen'));
+});
+
+const pencil = (points: { x: number; y: number }[], extra = {}) =>
+  ({ id: 's', tool: 'pencil', stroke_width: 6, points_json: points, ...extra }) as InkStroke;
+const square = [at(0.4, 0.4), at(0.6, 0.4), at(0.6, 0.6), at(0.4, 0.6)];
+
+test('lasso picks a stroke when at least half of it is inside', () => {
+  assert.equal(isInLasso(line(0.45, 0.55), square), true);
+  assert.equal(isInLasso(line(0.45, 0.62), square), true);
+  assert.equal(isInLasso(line(0.1, 0.45), square), false);
+  // Both ends outside but most of the line inside: sparse points must not matter
+  assert.equal(isInLasso(line(0.38, 0.62), square), true);
+});
+
+test('stroke box includes the line width', () => {
+  const box = strokeBox(pencil(line(0.2, 0.4)), { width: 1000, height: 2000 }, 10);
+  assert.deepEqual(box, { x0: 0.195, y0: 0.4975, x1: 0.405, y1: 0.5025 });
+});
+
+test('moving stops at the page edge', () => {
+  const box = { x0: 0.2, y0: 0.2, x1: 0.4, y1: 0.4 };
+  assert.deepEqual(clampMove(box, -0.5, 0.9), { dx: -0.2, dy: 0.6 });
+  assert.deepEqual(clampMove(box, 0.1, -0.1), { dx: 0.1, dy: -0.1 });
+});
+
+test('resizing stops at the page edge and at the minimum', () => {
+  const box = { x0: 0.2, y0: 0.2, x1: 0.4, y1: 0.4 };
+  assert.ok(Math.abs(clampScale(box, at(0.2, 0.2), 10, 0.1) - 4) < 1e-9);
+  assert.ok(Math.abs(clampScale(box, at(0.4, 0.4), 10, 0.1) - 2) < 1e-9);
+  assert.equal(clampScale(box, at(0.2, 0.2), -3, 0.1), 0.1);
+  assert.equal(clampScale(box, at(0.2, 0.2), 1.5, 0.1), 1.5);
+});
+
+test('resizing scales points and width around the fixed corner, within server limits', () => {
+  const grown = transformStroke(pencil(line(0.2, 0.4)), { ox: 0.2, oy: 0.5, k: 2, dx: 0, dy: 0 });
+  assert.deepEqual(grown.points_json, line(0.2, 0.6));
+  assert.equal(grown.stroke_width, 12);
+  const marker = transformStroke(pencil(line(0.2, 0.4), { stroke_width: 60 }), { ox: 0, oy: 0, k: 2, dx: 0.5, dy: 0 });
+  assert.equal(marker.stroke_width, 80);
+  assert.equal(marker.points_json[1].x, 1);
+  const text = transformStroke(pencil(line(0.2), { tool: 'typewriter', stroke_width: 16 }), { ox: 0, oy: 0, k: 0.1, dx: 0, dy: 0 });
+  assert.equal(text.stroke_width, 8);
+});
