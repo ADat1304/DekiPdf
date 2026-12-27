@@ -17,6 +17,7 @@ import {
   fetchDocumentPdfBuffer,
   fetchDocumentWorkspace,
   replaceDocumentPages,
+  replaceInkStrokesApi,
   runDocumentOcr,
   runFlaggedExtraction,
   saveAnnotatedPdfToDriveApi,
@@ -96,10 +97,11 @@ export const ReaderPage: React.FC = () => {
   });
 
   const [annotations, setAnnotations] = useState<AnnotationItem[]>([]);
-  const inkHistory = useInkHistory(
-    useCallback((message: string) => pushToast('error', message), [pushToast]),
-  );
-  const { inkStrokes, loadStrokes, changeStrokes, flush: flushInk } = inkHistory;
+  const inkHistory = useInkHistory({
+    onError: useCallback((message: string) => pushToast('error', message), [pushToast]),
+    saveChange: replaceInkStrokesApi,
+  });
+  const { inkStrokes, addSurface, reset: resetInk, changeStrokes, flush: flushInk } = inkHistory;
   const maxPdfMb = useAuth().backendInfo?.maxPdfMb ?? 0;
   const [inkSelection, setInkSelection] = useState<{ page: number; ids: string[] } | null>(null);
   const [draftCount, setDraftCount] = useState(0);
@@ -253,7 +255,8 @@ export const ReaderPage: React.FC = () => {
         setPageTextCache(loadedCache);
         setDoc(effectiveDoc);
         setAnnotations(ws.annotations);
-        loadStrokes(effectiveDoc.id, ws.ink_strokes || []);
+        resetInk();
+        addSurface(effectiveDoc.id, ws.ink_strokes || []);
         setDraftCount(ws.drafts.length);
         const startPage = Math.max(
           1,

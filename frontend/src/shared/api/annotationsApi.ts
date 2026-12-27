@@ -59,16 +59,3 @@ export async function replaceInkStrokesApi(
   });
   if (!res.ok) throw new Error(await parseError(res, 'Lỗi lưu nét vẽ'));
 }
-
-export async function updateInkStrokeApi(
-  strokeId: string,
-  patch: Partial<Pick<InkStroke, 'color' | 'stroke_width' | 'opacity' | 'points_json' | 'text_content'>>,
-): Promise<InkStroke> {
-  const res = await authFetch(`/api/v1/ink-strokes/${strokeId}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(patch),
-  });
-  if (!res.ok) throw new Error(await parseError(res, 'Lỗi cập nhật nét vẽ'));
-  return (await res.json()) as InkStroke;
-}

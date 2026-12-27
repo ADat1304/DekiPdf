@@ -1,8 +1,9 @@
 import { useCallback, useRef, useState } from 'react';
 import type { InkPoint, InkStroke, InkTool } from '../../../types/erd';
-import { replaceInkStrokesApi, updateInkStrokeApi } from '../../../shared/api';
+import { applyChange, dropSurface, surfaceOf, type InkChange } from '../ink/history';
 
 export interface CreateInkPayload {
+  /** The PDF, or the board for its empty space. */
   document_id: string;
   page_number: number;
   tool: InkTool;
@@ -17,29 +18,16 @@ export type InkStrokePatch = Partial<
   Pick<InkStroke, 'text_content' | 'color' | 'stroke_width' | 'points_json'>
 >;
 
-interface InkChange {
-  removed: InkStroke[];
-  added: InkStroke[];
-}
-
-type InkEdit = (strokes: InkStroke[]) => InkStroke[];
-
-/** One opened document: what is on screen, what the server has, and the saves still in flight. */
-interface InkSession {
-  docId: string;
-  strokes: InkStroke[];
+/** One PDF, or the empty space of the board: what the server has, and whether a save failed. */
+interface InkSurface {
   saved: InkStroke[];
-  queue: Promise<void>;
   failed: boolean;
 }
 
-const newSession = (docId: string, strokes: InkStroke[]): InkSession => ({
-  docId,
-  strokes,
-  saved: strokes,
-  queue: Promise.resolve(),
-  failed: false,
-});
+interface Options {
+  onError: (message: string) => void;
+  saveChange: (surfaceId: string, removedIds: string[], added: InkStroke[]) => Promise<unknown>;
+}
 
 /** UUID v4. crypto.randomUUID is missing on plain-http pages, e.g. an iPad opening a LAN address. */
 export function newStrokeId(): string {
@@ -50,68 +38,76 @@ export function newStrokeId(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-/** The server sends UTC without a suffix. */
-const createdMs = (s: InkStroke) =>
-  Date.parse(/Z|[+-]\d\d:\d\d$/.test(s.created_at) ? s.created_at : `${s.created_at}Z`);
-
-const applyChange =
-  ({ removed, added }: InkChange): InkEdit =>
-    (strokes) => {
-      const removedIds = new Set(removed.map((s) => s.id));
-      return [...strokes.filter((s) => !removedIds.has(s.id)), ...added].sort(
-        (a, b) => createdMs(a) - createdMs(b),
-      );
-    };
-
-/** Owns the ink of the open document: shows edits at once, saves them in order, and undoes them. */
-export function useInkHistory(onError: (message: string) => void) {
+/** Owns the ink of every open surface: shows edits at once, saves them in order, and undoes them. */
+export function useInkHistory({ onError, saveChange }: Options) {
   const [inkStrokes, setInkStrokes] = useState<InkStroke[]>([]);
   const [undoStack, setUndoStack] = useState<InkChange[]>([]);
   const [redoStack, setRedoStack] = useState<InkChange[]>([]);
-  const sessionRef = useRef<InkSession>(newSession('', []));
+  const strokesRef = useRef<InkStroke[]>([]);
+  const surfacesRef = useRef(new Map<string, InkSurface>());
+  const queueRef = useRef<Promise<void>>(Promise.resolve());
 
-  const loadStrokes = useCallback((docId: string, strokes: InkStroke[]) => {
-    sessionRef.current = newSession(docId, strokes);
+  const show = useCallback((strokes: InkStroke[]) => {
+    strokesRef.current = strokes;
     setInkStrokes(strokes);
-    setUndoStack([]);
-    setRedoStack([]);
   }, []);
 
-  const commit = useCallback(
-    (edit: InkEdit, save: (docId: string) => Promise<unknown>) => {
-      const session = sessionRef.current;
-      session.strokes = edit(session.strokes);
-      setInkStrokes(session.strokes);
+  const removeSurface = useCallback(
+    (id: string) => {
+      surfacesRef.current.delete(id);
+      show(strokesRef.current.filter((s) => s.document_id !== id));
+      setUndoStack((prev) => dropSurface(prev, id));
+      setRedoStack((prev) => dropSurface(prev, id));
+    },
+    [show],
+  );
 
-      session.queue = session.queue.then(async () => {
+  /** Show the saved strokes of a surface, in place of any it had. */
+  const addSurface = useCallback(
+    (id: string, strokes: InkStroke[]) => {
+      removeSurface(id);
+      surfacesRef.current.set(id, { saved: strokes, failed: false });
+      show([...strokesRef.current, ...strokes]);
+    },
+    [removeSurface, show],
+  );
+
+  const reset = useCallback(() => {
+    surfacesRef.current = new Map();
+    show([]);
+    setUndoStack([]);
+    setRedoStack([]);
+  }, [show]);
+
+  const applyInkChange = useCallback(
+    (change: InkChange) => {
+      const id = surfaceOf(change);
+      const surface = id && surfacesRef.current.get(id);
+      if (!id || !surface) return;
+      const edit = applyChange(change);
+      show(edit(strokesRef.current));
+
+      queueRef.current = queueRef.current.then(async () => {
         // Later edits build on the failed one, so they are dropped with it.
-        if (session.failed) return;
+        if (surface.failed) return;
         try {
-          await save(session.docId);
-          session.saved = edit(session.saved);
+          await saveChange(id, change.removed.map((s) => s.id), change.added);
+          surface.saved = edit(surface.saved);
         } catch (err) {
-          session.failed = true;
+          surface.failed = true;
           onError(
             `Chưa lưu được nét vẽ, đã trở về lần lưu gần nhất. ${err instanceof Error ? err.message : ''}`.trim(),
           );
-          if (sessionRef.current === session) loadStrokes(session.docId, session.saved);
+          if (surfacesRef.current.get(id) === surface) addSurface(id, surface.saved);
         }
       });
     },
-    [loadStrokes, onError],
-  );
-
-  const applyInkChange = useCallback(
-    (change: InkChange) =>
-      commit(applyChange(change), (docId) =>
-        replaceInkStrokesApi(docId, change.removed.map((s) => s.id), change.added),
-      ),
-    [commit],
+    [addSurface, onError, saveChange, show],
   );
 
   const changeStrokes = useCallback(
     (removed: InkStroke[], added: InkStroke[]) => {
-      const current = new Set(sessionRef.current.strokes.map((s) => s.id));
+      const current = new Set(strokesRef.current.map((s) => s.id));
       const change = { removed: removed.filter((s) => current.has(s.id)), added };
       if (change.removed.length === 0 && added.length === 0) return;
       applyInkChange(change);
@@ -140,25 +136,23 @@ export function useInkHistory(onError: (message: string) => void) {
 
   const updateStroke = useCallback(
     async (strokeId: string, patch: InkStrokePatch) => {
-      commit(
-        (strokes) => strokes.map((s) => (s.id === strokeId ? { ...s, ...patch } : s)),
-        () => updateInkStrokeApi(strokeId, patch),
-      );
+      const stroke = strokesRef.current.find((s) => s.id === strokeId);
+      if (stroke) applyInkChange({ removed: [stroke], added: [{ ...stroke, ...patch }] });
     },
-    [commit],
+    [applyInkChange],
   );
 
   /** Wait until every edit so far is on the server; false if one of them could not be saved. */
   const flush = useCallback(async () => {
-    const session = sessionRef.current;
-    await session.queue;
-    return !session.failed;
+    const surfaces = [...surfacesRef.current.values()];
+    await queueRef.current;
+    return surfaces.every((surface) => !surface.failed);
   }, []);
 
   /** Reverse a change, keeping edits made to the added strokes since then. */
   const revert = useCallback(
     (change: InkChange): InkChange => {
-      const current = new Map(sessionRef.current.strokes.map((s) => [s.id, s]));
+      const current = new Map(strokesRef.current.map((s) => [s.id, s]));
       const inverse = {
         removed: change.added.map((s) => current.get(s.id) ?? s),
         added: change.removed,
@@ -187,7 +181,9 @@ export function useInkHistory(onError: (message: string) => void) {
 
   return {
     inkStrokes,
-    loadStrokes,
+    addSurface,
+    removeSurface,
+    reset,
     changeStrokes,
     createStroke,
     updateStroke,
