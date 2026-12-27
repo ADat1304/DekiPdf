@@ -19,6 +19,7 @@ import {
   importPdfsFromGdriveApi,
   syncGdriveRootFolderApi,
 } from '../../shared/api';
+import { BoardList, openedAt } from './BoardList';
 import { NOTEBOOK_ACCEPT } from '../../shared/utils/notebookFiles';
 import { openDrivePdfPicker } from '../../shared/services/googlePicker';
 
@@ -193,6 +194,8 @@ export const LibraryPage: React.FC = () => {
         </div>
       </div>
 
+      <BoardList />
+
       <div className="recent-docs-card">
         <h3>Tài liệu đã lưu ({recentDocs.length})</h3>
         <p className="recent-hint">
@@ -229,7 +232,7 @@ export const LibraryPage: React.FC = () => {
                   <div className="recent-doc-meta">
                     {d.total_pages} trang · {(d.file_size_bytes / 1024).toFixed(0)} KB ·{' '}
                     {d.annotation_count} đánh dấu ({d.flagged_count} cờ) · {d.draft_count} thẻ ·
-                    Mở: {new Date(d.last_opened_at).toLocaleString('vi-VN')}
+                    Mở: {openedAt(d.last_opened_at)}
                   </div>
                 </div>
                 <div className="recent-doc-actions">

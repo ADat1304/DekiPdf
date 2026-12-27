@@ -28,9 +28,10 @@
 ### 1.3. Đọc PDF, Đánh dấu & Ghi chú / Vẽ tay (Reader)
 | Mã | Chức năng | Mô tả chi tiết | Route UI / API chính | Trạng thái |
 | :--- | :--- | :--- | :--- | :--- |
-| **PDF-01** | Trình đọc PDF nhiều trang mượt mà | Render PDF bằng `pdfjs-dist` (worker local), phóng to/thu nhỏ, Ctrl + Cuộn chuột, nhảy trang nhanh. | `/reader/:docId` · `GET /api/v1/documents/{doc_id}/file` | Đã hoàn thành |
+| **PDF-01** | Trang ghi chú khổ lớn chứa nhiều PDF | Đặt tối đa 10 PDF cạnh nhau trên một trang, mỗi PDF là một khối các trang xếp dọc, kéo thanh tên để dời. Zoom 10–250% (Ctrl + con lăn, chụm hai ngón), “Vừa màn hình”, nhảy trang nhanh. Link mở PDF cũ vẫn dùng được. | `/board/:boardId` · `/reader/:docId` (chuyển sang trang có PDF đó) · `/api/v1/boards` | Đã hoàn thành |
 | **PDF-02** | Bôi đen Highlight, Ghi chú & Cắm cờ | Bôi đen chữ lấy luôn câu ngữ cảnh (`context_text`), thêm ghi chú giải nghĩa, bật/tắt cờ (`is_flagged`) để đánh dấu mục cần đưa sang AI chuẩn hóa flashcard. | `/reader/:docId` · `POST /documents/{id}/annotations`, `PATCH/DELETE /annotations/{id}` | Đã hoàn thành |
 | **PDF-03** | Bộ công cụ vẽ tay & Typewriter (Ink) | Vẽ bút chì, bút highlight tự do, hình khối, gõ chữ trực tiếp (Typewriter), chọn màu tùy chỉnh, Undo/Redo, xóa nét từng trang và **xuất file PDF kèm nét vẽ**. | `/reader/:docId` · `POST /documents/{id}/ink-strokes`, `PATCH/DELETE /ink-strokes/{id}` | Đã hoàn thành |
+| **PDF-04** | Viết ở khoảng trống quanh PDF | Bút, dạ quang, khung, gõ chữ, tẩy và khoanh vùng dùng được ngoài PDF, chung một lịch sử Hoàn tác. Quản lý các trang ghi chú (tạo, mở, đổi tên, xóa) trong Thư viện. | `/board/:boardId` · `/library` | Đã hoàn thành |
 
 ### 1.4. Trích xuất AI, Review & Xuất Flashcard
 | Mã | Chức năng | Mô tả chi tiết | Route UI / API chính | Trạng thái |

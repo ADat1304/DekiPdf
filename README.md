@@ -8,7 +8,7 @@
 ## Tính năng chính
 
 - **Thư viện PDF:** upload, nhận diện file trùng, tự OCR cho PDF scan ảnh, nhập file từ Google Drive cá nhân.
-- **Trình đọc:** highlight, ghi chú, cắm cờ, vẽ tay và gõ chữ lên PDF, xuất PDF kèm nét vẽ.
+- **Trang ghi chú:** một trang lớn, zoom 10–250%, đặt tối đa 10 PDF cạnh nhau và viết ở khoảng trống xung quanh. Trên PDF: highlight, ghi chú, cắm cờ, vẽ tay, gõ chữ và xuất PDF kèm nét vẽ.
 - **AI tạo flashcard:** gửi các mục đã cắm cờ sang Gemini hoặc OpenAI để chuẩn hóa thành cặp từ và nghĩa. Có bộ heuristic dự phòng khi không có API key.
 - **Review và xuất thẻ:** sửa thẻ, xuất ra Quizlet, Anki, CSV, Excel.
 - **Học flashcard:** đánh giá Quên / Khó / Tốt / Dễ theo SM-2, phát âm UK/US kèm IPA, thư mục từ vựng, nhập/xuất Excel.
