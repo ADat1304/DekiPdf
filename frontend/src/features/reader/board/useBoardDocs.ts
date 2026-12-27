@@ -51,19 +51,27 @@ export function useBoardDocs(onInkLoaded: (docId: string, strokes: InkStroke[]) 
     );
   }, [setDocs]);
 
-  /** Load or load again; settles when done, also when it failed (see `status`). */
+  /**
+   * Load or load again; settles when done, also when it failed (see `status`).
+   * `keepInk` swaps only the PDF: its pages stay in use and what was drawn meanwhile is kept.
+   */
   const reload = useCallback(
-    (docId: string): Promise<void> => {
+    (docId: string, keepInk = false): Promise<void> => {
       const entry = live.current.get(docId);
       if (!entry) return Promise.resolve();
       entry.run += 1;
       const { run } = entry;
       const isCurrent = () => live.current.get(docId) === entry && entry.run === run;
-      patchDoc(docId, { status: 'loading', error: undefined });
+      if (!keepInk) patchDoc(docId, { status: 'loading', error: undefined });
 
       queue.current = queue.current.then(async () => {
         if (!isCurrent()) return;
         let loaded = consumePendingPdf(docId);
+        if (loaded && run > 1) {
+          // Left over from an upload; the file has changed since
+          void loaded.pdfDoc.destroy().catch(() => {});
+          loaded = null;
+        }
         try {
           const ws = await fetchDocumentWorkspace(docId);
           loaded ??= { docId, ...(await loadPdfFromBuffer(await fetchDocumentPdfBuffer(docId))) };
@@ -78,15 +86,14 @@ export function useBoardDocs(onInkLoaded: (docId: string, strokes: InkStroke[]) 
           }
           void entry.pdf?.destroy().catch(() => {});
           entry.pdf = loaded.pdfDoc;
-          onInkLoaded(docId, ws.ink_strokes ?? []);
+          if (!keepInk) onInkLoaded(docId, ws.ink_strokes ?? []);
           patchDoc(docId, {
             status: 'ready',
             doc: { ...ws.document, total_pages },
             pdf: loaded.pdfDoc,
             pageSizes,
             textCache: loaded.pageTextCache,
-            annotations: ws.annotations,
-            draftCount: ws.drafts.length,
+            ...(keepInk ? {} : { annotations: ws.annotations, draftCount: ws.drafts.length }),
           });
         } catch (err) {
           void loaded?.pdfDoc.destroy().catch(() => {});

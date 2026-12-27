@@ -91,6 +91,7 @@ def list_boards(
             title=b.title,
             document_count=counts.get(b.id, 0),
             has_ink=b.id in with_ink,
+            is_auto=b.is_auto,
             last_opened_at=b.last_opened_at,
         )
         for b in boards
@@ -125,7 +126,7 @@ def open_board_for_document(
         .first()
     )
     if board is None:
-        board = Board(user_id=current_user.id, title=doc.title.strip() or "Trang ghi chú")
+        board = Board(user_id=current_user.id, title=doc.title.strip() or "Trang ghi chú", is_auto=True)
         db.add(board)
         db.flush()
         db.add(BoardItem(board_id=board.id, document_id=doc.id, **FIRST_BLOCK))
@@ -153,6 +154,7 @@ def rename_board(
 ) -> BoardOut:
     board = _get_owned_board(db, board_id, current_user.id)
     board.title = payload.title
+    board.is_auto = False
     db.commit()
     return _board_out(db, board)
 

@@ -70,3 +70,13 @@ test('fit all shows blocks and ink, within the zoom limits', () => {
   assert.equal(fitAll([long], [], { width: 1000, height: 800 }).scale, 0.1);
   assert.equal(fitAll([], [], { width: 1000, height: 800 }).scale, 1);
 });
+
+test('when two PDFs show equally much, the one being read stays the main one', () => {
+  const pages = [{ width: 600, height: 800 }, { width: 600, height: 800 }];
+  const left = layoutBlock('left', { x: 0, y: 0 }, pages);
+  const right = layoutBlock('right', { x: 700, y: 0 }, pages);
+  const view = { x: 0, y: 800, width: 1400, height: 900 };
+  assert.deepEqual(mainPage([left, right], view, 'right'), { docId: 'right', page: 2 });
+  assert.deepEqual(mainPage([left, right], view, 'left'), { docId: 'left', page: 2 });
+  assert.equal(mainPage([left, right], { x: 0, y: 800, width: 900, height: 900 }, 'right')?.docId, 'left');
+});

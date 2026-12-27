@@ -250,26 +250,36 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
   /** Where to scroll once the new scale is laid out. */
   const nextScrollRef = useRef<{ left: number; top: number } | null>(null);
 
-  const updateView = useCallback((followScroll: boolean) => {
+  /** What is on screen, and `margin` px around it, in PDF points. */
+  const viewBox = useCallback((margin: number): Box => {
     const container = containerRef.current;
-    if (!container) return;
     const s = scaleRef.current;
-    const box = (margin: number): Box => ({
+    if (!container) return { x: 0, y: 0, width: 0, height: 0 };
+    return {
       x: (container.scrollLeft - margin) / s,
       y: (container.scrollTop - margin) / s,
       width: (container.clientWidth + margin * 2) / s,
       height: (container.clientHeight + margin * 2) / s,
-    });
-    const keys = visiblePages(blocksRef.current, box(RENDER_MARGIN)).map((p) => pageKey(p.docId, p.page));
+    };
+  }, []);
+
+  /** Set by a jump to a page: that page stays the current one until the user scrolls. */
+  const jumpedRef = useRef(false);
+
+  const updateView = useCallback((followScroll: boolean) => {
+    if (!containerRef.current) return;
+    const keys = visiblePages(blocksRef.current, viewBox(RENDER_MARGIN)).map((p) =>
+      pageKey(p.docId, p.page),
+    );
     setRenderedPages((prev) =>
       prev.size === keys.length && keys.every((k) => prev.has(k)) ? prev : new Set(keys),
     );
-    if (!followScroll) return;
-    const main = mainPage(blocksRef.current, box(0));
-    if (main) {
-      setActive((prev) => (prev?.docId === main.docId && prev.page === main.page ? prev : main));
-    }
-  }, []);
+    if (!followScroll || jumpedRef.current) return;
+    setActive((prev) => {
+      const main = mainPage(blocksRef.current, viewBox(0), prev?.docId);
+      return !main || (prev?.docId === main.docId && prev.page === main.page) ? prev : main;
+    });
+  }, [viewBox]);
 
   const setView = useCallback((nextScale: number, left: number, top: number) => {
     const container = containerRef.current;
@@ -342,7 +352,8 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
       const box = block?.pages[page - 1] ?? block?.box;
       if (!container || !block || !box) return;
       const left = (block.box.x + block.box.width / 2) * nextScale - container.clientWidth / 2;
-      const top = box.y * nextScale - 12 - (page === 1 ? HEADER_PX : 0);
+      const top = box.y * nextScale - 12 - HEADER_PX;
+      jumpedRef.current = true;
       setActive({ docId, page });
       if (nextScale === scaleRef.current) {
         container.scrollTo({ left, top, behavior: smooth ? 'smooth' : 'auto' });
@@ -457,10 +468,12 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
 
   const handleActivate = useCallback((docId: string, page: number | null) => {
     setActive((prev) => {
-      const next = page ?? (prev?.docId === docId ? prev.page : 1);
+      const block = blocksRef.current.filter((b) => b.docId === docId);
+      const next =
+        page ?? (prev?.docId === docId ? prev.page : (mainPage(block, viewBox(0))?.page ?? 1));
       return prev?.docId === docId && prev.page === next ? prev : { docId, page: next };
     });
-  }, []);
+  }, [viewBox]);
 
   // --- Annotations -----------------------------------------------------------------------------
 
@@ -643,9 +656,7 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
             pushToast('info', 'Tài liệu này đã có text layer hoặc chưa chạy được OCR.');
             return;
           }
-          // Loading brings the ink from the server, so all of it must be there first
-          await flushInk();
-          await reloadDoc(docId);
+          await reloadDoc(docId, true);
           void refreshRecentDocs();
           pushToast('success', 'OCR hoàn tất! Bây giờ bạn có thể bôi đen chữ trực tiếp trên trang PDF.');
         }),
@@ -656,7 +667,7 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
         changeStrokes(strokesByPage.get(pageKey(docId, page)) ?? [], []);
         pushToast('info', `Đã xóa toàn bộ nét vẽ ở trang ${page}.`);
       },
-      onRetry: () => void reloadDoc(docId),
+      onRetry: () => void flushInk().then(() => reloadDoc(docId)),
       onMove: (x, y) => {
         if (x === item.x && y === item.y) return;
         positions.move(docId, { x: item.x, y: item.y }, { x, y });
@@ -687,6 +698,9 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
     void loaded.pdfDoc.destroy().catch(() => {});
     await replaceDocumentPages(doc, bytes, pageMap, loaded.hasTextLayer);
     void refreshRecentDocs();
+    // The strokes on screen, their undo steps and the selection still have the old page numbers
+    removeSurface(docId);
+    setInkSelection(null);
     void reloadDoc(docId);
     setGoTo({ docId, page: goToPage, fit: false });
   };
@@ -1095,7 +1109,10 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
         <div
           ref={containerRef}
           className="pdf-scroll-container board-scroll"
+          onWheel={() => (jumpedRef.current = false)}
           onPointerDownCapture={(e) => {
+            // The title bar and its menu act on the page jumped to
+            if (!(e.target as Element).closest('.pdf-block-header')) jumpedRef.current = false;
             inputGate.down(e.pointerId, e.pointerType, e.isPrimary);
             if (isMobileSheetOpen) {
               e.stopPropagation();

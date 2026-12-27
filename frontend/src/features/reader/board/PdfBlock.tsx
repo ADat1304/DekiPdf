@@ -157,129 +157,134 @@ export const PdfBlock: React.FC<PdfBlockProps> = ({
       }}
     >
       <div
-        className="pdf-block-header"
+        className="pdf-block-track"
         style={{
           left: box.x * scale,
           top: contentTop * scale - HEADER_PX,
           width: box.width * scale,
-          height: HEADER_PX,
+          height: (box.y + box.height - contentTop) * scale + HEADER_PX,
         }}
       >
-        <button
-          type="button"
-          className={`pdf-block-title ${drag ? 'is-dragging' : ''}`}
-          title={`${title} · Kéo để dời`}
-          aria-label={`${title}. Dùng phím mũi tên để dời khối.`}
-          onPointerDown={(e) => {
-            if (e.button !== 0) return;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            dragStartRef.current = { x: e.clientX, y: e.clientY };
-          }}
-          onPointerMove={handleDragMove}
-          onPointerUp={handleDragEnd}
-          onPointerCancel={handleDragEnd}
-          onKeyDown={(e) => {
-            const step = ARROWS[e.key];
-            if (!step) return;
-            e.preventDefault();
-            moveBy(...step);
-          }}
-        >
-          {title}
-        </button>
-        {(busy || (status === 'loading' && pages.length > 0)) && (
-          <LoadingSpinner size={14} label={busy} />
-        )}
-        {status === 'ready' && doc && !doc.has_text_layer && !busy && (
+        <div className="pdf-block-header" style={{ height: HEADER_PX }}>
           <button
             type="button"
-            className="pdf-block-ocr"
-            title="File là ảnh scan, chưa bôi đen chữ được. Chạy OCR để nhận diện chữ."
-            onClick={actions.onOcr}
+            className={`pdf-block-title ${drag ? 'is-dragging' : ''}`}
+            title={`${title} · Kéo để dời`}
+            aria-label={`${title}. Dùng phím mũi tên để dời khối.`}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              dragStartRef.current = { x: e.clientX, y: e.clientY };
+            }}
+            onPointerMove={handleDragMove}
+            onPointerUp={handleDragEnd}
+            onPointerCancel={handleDragEnd}
+            onKeyDown={(e) => {
+              const step = ARROWS[e.key];
+              if (!step) return;
+              e.preventDefault();
+              moveBy(...step);
+            }}
           >
-            <ScanText size={13} /> OCR
+            {title}
           </button>
-        )}
-        <div className="toolbar-more" ref={menuRef}>
-          <button
-            type="button"
-            className="pdf-block-menu-btn"
-            aria-haspopup="menu"
-            aria-expanded={isMenuOpen}
-            aria-label={`Thao tác với ${title}`}
-            title="Thêm thao tác"
-            onClick={() => setIsMenuOpen((v) => !v)}
-          >
-            <MoreHorizontal size={16} />
-          </button>
-          {isMenuOpen && (
-            <div className="toolbar-more-menu" role="menu">
-              {status === 'ready' && doc && (
-                <>
-                  <button type="button" role="menuitem" onClick={runAndClose(actions.onSaveToFolder)}>
-                    <FolderPlus size={15} /> Lưu bộ thẻ
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={Boolean(busy)}
-                    onClick={runAndClose(actions.onExport)}
-                  >
-                    <Download size={15} /> Tải PDF đã vẽ
-                  </button>
-                  {actions.onSaveToDrive && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      disabled={Boolean(busy)}
-                      onClick={runAndClose(actions.onSaveToDrive)}
-                    >
-                      <CloudUpload size={15} /> Lưu PDF lên Drive
-                    </button>
-                  )}
-                  {!doc.has_text_layer && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      disabled={Boolean(busy)}
-                      onClick={runAndClose(actions.onOcr)}
-                    >
-                      <ScanText size={15} /> Chạy OCR nhận diện chữ
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={Boolean(busy)}
-                    onClick={runAndClose(actions.onInsertPages)}
-                  >
-                    <FilePlus2 size={15} /> Chèn PDF hoặc ảnh
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="is-danger"
-                    disabled={Boolean(busy) || doc.total_pages <= 1}
-                    onClick={runAndClose(() => actions.onDropPage(currentPage))}
-                  >
-                    <FileMinus2 size={15} /> Bỏ trang {currentPage}
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="is-danger"
-                    disabled={strokeCount === 0}
-                    onClick={runAndClose(() => actions.onClearPageInk(currentPage))}
-                  >
-                    <Trash2 size={15} /> Xóa nét vẽ trang {currentPage} ({strokeCount})
-                  </button>
-                </>
-              )}
-              <button type="button" role="menuitem" onClick={runAndClose(actions.onRemove)}>
-                <MinusCircle size={15} /> Gỡ khỏi trang
-              </button>
-            </div>
+          {(busy || (status === 'loading' && pages.length > 0)) && (
+            <LoadingSpinner size={14} label={busy} />
           )}
+          {status === 'ready' && doc && !doc.has_text_layer && !busy && (
+            <button
+              type="button"
+              className="pdf-block-ocr"
+              title="File là ảnh scan, chưa bôi đen chữ được. Chạy OCR để nhận diện chữ."
+              onClick={actions.onOcr}
+            >
+              <ScanText size={13} /> OCR
+            </button>
+          )}
+          <div className="toolbar-more" ref={menuRef}>
+            <button
+              type="button"
+              className="pdf-block-menu-btn"
+              aria-haspopup="menu"
+              aria-expanded={isMenuOpen}
+              aria-label={`Thao tác với ${title}`}
+              title="Thêm thao tác"
+              onClick={() => {
+                onActivate(docId, null);
+                setIsMenuOpen((v) => !v);
+              }}
+            >
+              <MoreHorizontal size={16} />
+            </button>
+            {isMenuOpen && (
+              <div className="toolbar-more-menu" role="menu">
+                {status === 'ready' && doc && (
+                  <>
+                    <button type="button" role="menuitem" onClick={runAndClose(actions.onSaveToFolder)}>
+                      <FolderPlus size={15} /> Lưu bộ thẻ
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={Boolean(busy)}
+                      onClick={runAndClose(actions.onExport)}
+                    >
+                      <Download size={15} /> Tải PDF đã vẽ
+                    </button>
+                    {actions.onSaveToDrive && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={Boolean(busy)}
+                        onClick={runAndClose(actions.onSaveToDrive)}
+                      >
+                        <CloudUpload size={15} /> Lưu PDF lên Drive
+                      </button>
+                    )}
+                    {!doc.has_text_layer && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={Boolean(busy)}
+                        onClick={runAndClose(actions.onOcr)}
+                      >
+                        <ScanText size={15} /> Chạy OCR nhận diện chữ
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={Boolean(busy)}
+                      onClick={runAndClose(actions.onInsertPages)}
+                    >
+                      <FilePlus2 size={15} /> Chèn PDF hoặc ảnh
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="is-danger"
+                      disabled={Boolean(busy) || doc.total_pages <= 1}
+                      onClick={runAndClose(() => actions.onDropPage(currentPage))}
+                    >
+                      <FileMinus2 size={15} /> Bỏ trang {currentPage}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="is-danger"
+                      disabled={strokeCount === 0}
+                      onClick={runAndClose(() => actions.onClearPageInk(currentPage))}
+                    >
+                      <Trash2 size={15} /> Xóa nét vẽ trang {currentPage} ({strokeCount})
+                    </button>
+                  </>
+                )}
+                <button type="button" role="menuitem" onClick={runAndClose(actions.onRemove)}>
+                  <MinusCircle size={15} /> Gỡ khỏi trang
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

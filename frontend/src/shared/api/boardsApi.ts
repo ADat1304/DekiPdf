@@ -20,6 +20,8 @@ export interface BoardSummary {
   title: string;
   document_count: number;
   has_ink: boolean;
+  /** Made by opening a PDF, not by the user. */
+  is_auto: boolean;
   last_opened_at: string;
 }
 

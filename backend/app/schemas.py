@@ -320,6 +320,7 @@ class BoardSummaryOut(BaseModel):
     title: str
     document_count: int
     has_ink: bool
+    is_auto: bool
     last_opened_at: datetime
 
 

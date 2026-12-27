@@ -167,3 +167,17 @@ def test_rename_board():
     board = _board(c)
     assert _ok(c.patch(f"/api/v1/boards/{board['id']}", json={"title": " Tuần 3 "}))["title"] == "Tuần 3"
     assert c.patch(f"/api/v1/boards/{board['id']}", json={"title": "  "}).status_code == 422
+
+
+def test_only_boards_the_app_made_itself_are_marked_auto():
+    c = _client()
+    doc = _upload(c)
+    auto, mine = _open(c, doc), _board(c, "Tuần 3")
+    _ok(_place(c, mine, doc))
+
+    def marks():
+        return {b["id"]: b["is_auto"] for b in _ok(c.get("/api/v1/boards"))}
+
+    assert marks() == {auto["id"]: True, mine["id"]: False}
+    _ok(c.patch(f"/api/v1/boards/{auto['id']}", json={"title": "Đặt tên riêng"}))
+    assert marks()[auto["id"]] is False

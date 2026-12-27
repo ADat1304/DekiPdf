@@ -169,6 +169,8 @@
 
 .pdf-canvas {
   display: block;
+  width: 100%; /* its own size is in device pixels, and it stretches while zooming */
+  height: 100%;
 }
 
 .pdf-overlay-layer {

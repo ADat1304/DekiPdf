@@ -121,11 +121,12 @@ export function visiblePages(blocks: BlockLayout[], view: Box): PageRef[] {
     .map(({ docId, page }) => ({ docId, page }));
 }
 
-/** The page taking up most of the view. */
-export function mainPage(blocks: BlockLayout[], view: Box): PageRef | null {
-  let best: { ref: PageRef; area: number } | null = null;
+/** The page taking up most of the view; side by side PDFs often tie, and then `current` wins. */
+export function mainPage(blocks: BlockLayout[], view: Box, current?: string): PageRef | null {
+  let best: { ref: PageRef; score: number } | null = null;
   for (const { docId, page, area } of pagesInView(blocks, view)) {
-    if (!best || area > best.area) best = { ref: { docId, page }, area };
+    const score = docId === current ? area * 1.02 : area;
+    if (!best || score > best.score) best = { ref: { docId, page }, score };
   }
   return best && best.ref;
 }

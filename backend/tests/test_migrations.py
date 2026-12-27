@@ -22,7 +22,7 @@ def test_fresh_db_is_created_and_stamped(monkeypatch, tmp_path):
     database.init_db_with_retry(max_attempts=1)  # second boot is a no-op
     assert "users" in inspect(eng).get_table_names()
     assert "notification_logs" in inspect(eng).get_table_names()
-    assert _version(eng) == "0005_boards"
+    assert _version(eng) == "0006_board_is_auto"
 
 
 def test_pre_alembic_db_gets_legacy_columns_and_stamped(monkeypatch, tmp_path):
@@ -35,7 +35,7 @@ def test_pre_alembic_db_gets_legacy_columns_and_stamped(monkeypatch, tmp_path):
 
     assert "srs_stage" in {col["name"] for col in inspect(eng).get_columns("vocab_files")}
     assert "timezone" in {c["name"] for c in inspect(eng).get_columns("users")}
-    assert _version(eng) == "0005_boards"
+    assert _version(eng) == "0006_board_is_auto"
 
 
 def test_baseline_db_upgrades_to_notifications(monkeypatch, tmp_path):
@@ -58,4 +58,4 @@ def test_baseline_db_upgrades_to_notifications(monkeypatch, tmp_path):
     assert "notification_logs" in inspect(eng).get_table_names()
     assert "owns_drive_file" in {c["name"] for c in inspect(eng).get_columns("pdf_documents")}
     assert "notify_enabled" in {c["name"] for c in inspect(eng).get_columns("users")}
-    assert _version(eng) == "0005_boards"
+    assert _version(eng) == "0006_board_is_auto"

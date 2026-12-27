@@ -34,7 +34,7 @@ export const BoardList: React.FC = () => {
     listBoards()
       .then((all) => {
         // A board made just to read one PDF opens through that PDF; it would only repeat the list below
-        if (!cancelled) setBoards(all.filter((b) => b.document_count !== 1 || b.has_ink));
+        if (!cancelled) setBoards(all.filter((b) => !b.is_auto || b.document_count > 1 || b.has_ink));
       })
       .catch((err) => {
         if (!cancelled) showError(err);

@@ -8,7 +8,7 @@
 /* Paper in both themes: the default pen is black */
 .board-surface {
   position: relative;
-  overflow: hidden;
+  overflow: clip; /* not hidden: that would stop the title bars from sticking */
   background-color: #f4f2ec;
   user-select: none;
   -webkit-user-select: none;
@@ -53,9 +53,18 @@
   display: none;
 }
 
-.pdf-block-header {
+/* As tall as the PDF, so its title bar stays in view while any of its pages is */
+.pdf-block-track {
   position: absolute;
+  z-index: 20;
   min-width: 72px;
+  pointer-events: none;
+}
+
+.pdf-block-header {
+  position: sticky;
+  top: 0;
+  pointer-events: auto;
   display: flex;
   align-items: center;
   gap: 6px;
