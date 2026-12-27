@@ -6,7 +6,6 @@ from urllib.parse import quote
 from fastapi import Depends, File, Form, HTTPException, Response, UploadFile
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import case, func
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -47,6 +46,7 @@ from app.deps import (
     _get_storage,
     get_current_user,
     _get_owned_doc,
+    _replace_strokes,
 )
 
 router = APIRouter()
@@ -676,31 +676,9 @@ def replace_ink_strokes(
     """Delete and create strokes in one transaction (erase, undo and redo)."""
     _get_owned_doc(db, doc_id, current_user.id)
 
-    delete_ids = set(payload.delete_ids)
-    if delete_ids:
-        deleted = (
-            db.query(PdfInkStroke)
-            .filter(PdfInkStroke.document_id == doc_id, PdfInkStroke.id.in_(delete_ids))
-            .delete(synchronize_session=False)
-        )
-        if deleted != len(delete_ids):
-            db.rollback()
-            raise HTTPException(status_code=404, detail="Không tìm thấy nét vẽ.")
-
-    strokes = [
-        PdfInkStroke(
-            **item.model_dump(exclude={"created_at"}),
-            document_id=doc_id,
-            created_at=item.created_at or utcnow(),
-        )
-        for item in payload.create
-    ]
-    db.add_all(strokes)
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Nét vẽ này đã tồn tại.") from exc
+    strokes = _replace_strokes(
+        db, PdfInkStroke, {"document_id": doc_id}, payload.delete_ids, [s.model_dump() for s in payload.create]
+    )
     return [InkStrokeOut.model_validate(s) for s in strokes]
 
 

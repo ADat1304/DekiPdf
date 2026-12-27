@@ -3,11 +3,13 @@ import logging
 
 from fastapi import Depends, Header, HTTPException, Request, UploadFile
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_db
 from app.models import (
+    Board,
     FlashcardDraft,
     PdfDocument,
     User,
@@ -120,6 +122,13 @@ def _get_owned_doc(db: Session, doc_id: str, user_id: str) -> PdfDocument:
     return doc
 
 
+def _get_owned_board(db: Session, board_id: str, user_id: str) -> Board:
+    board = db.query(Board).filter(Board.id == board_id, Board.user_id == user_id).first()
+    if not board:
+        raise HTTPException(status_code=404, detail="Không tìm thấy trang ghi chú.")
+    return board
+
+
 def _get_owned_folder(db: Session, folder_id: str, user_id: str) -> VocabFolder:
     folder = db.query(VocabFolder).filter(VocabFolder.id == folder_id, VocabFolder.user_id == user_id).first()
     if not folder:
@@ -149,6 +158,25 @@ def _get_owned_draft(db: Session, draft_id: str, user_id: str) -> FlashcardDraft
     if not draft:
         raise HTTPException(status_code=404, detail="Không tìm thấy thẻ flashcard.")
     return draft
+
+
+def _replace_strokes(db: Session, model: type, owner: dict[str, str], delete_ids: list[str], rows: list[dict]) -> list:
+    """Delete and create the strokes of one document or board in one transaction."""
+    ids = set(delete_ids)
+    if ids:
+        deleted = db.query(model).filter_by(**owner).filter(model.id.in_(ids)).delete(synchronize_session=False)
+        if deleted != len(ids):
+            db.rollback()
+            raise HTTPException(status_code=404, detail="Không tìm thấy nét vẽ.")
+
+    strokes = [model(**{**row, "created_at": row["created_at"] or utcnow()}, **owner) for row in rows]
+    db.add_all(strokes)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Nét vẽ này đã tồn tại.") from exc
+    return strokes
 
 
 def _get_or_create_manual_deck_doc(db: Session, user_id: str) -> PdfDocument:

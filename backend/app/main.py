@@ -9,7 +9,7 @@ from app.database import engine, init_db_with_retry
 from app.services.ocr_service import is_ocr_available
 from app.services.notification_service import reminder_loop, should_start_reminder_loop
 from app.deps import logger, settings
-from app.routers import auth, gdrive, documents, flashcards, study, dashboard, vocab, notifications
+from app.routers import auth, boards, gdrive, documents, flashcards, study, dashboard, vocab, notifications
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -66,6 +66,7 @@ def health_check() -> dict[str, object]:
 
 
 app.include_router(documents.router)
+app.include_router(boards.router)
 app.include_router(flashcards.router)
 app.include_router(study.router)
 app.include_router(dashboard.router)

@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
-from typing import Any, Literal
-from pydantic import BaseModel, ConfigDict, Field, NaiveDatetime, field_validator
+from typing import Annotated, Any, Literal
+from pydantic import BaseModel, ConfigDict, Field, NaiveDatetime, StringConstraints, field_validator
 
 ItemType = Literal["highlight", "note"]
 InkTool = Literal["pencil", "highlighter", "rectangle", "typewriter"]
@@ -276,6 +276,51 @@ class DocumentWorkspaceOut(BaseModel):
     drafts: list[FlashcardDraftOut]
     latest_batch: ExtractionBatchOut | None = None
     ink_strokes: list[InkStrokeOut] = Field(default_factory=list)
+
+
+BoardTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+BoardCoordinate = Annotated[float, Field(ge=0, le=1_000_000, allow_inf_nan=False)]
+
+
+class BoardTitleIn(BaseModel):
+    title: BoardTitle
+
+
+class BoardOpenIn(BaseModel):
+    document_id: str
+
+
+class BoardItemMoveIn(BaseModel):
+    x: BoardCoordinate
+    y: BoardCoordinate
+
+
+class BoardItemCreateIn(BoardItemMoveIn):
+    document_id: str
+
+
+class BoardItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    document_id: str
+    x: float
+    y: float
+
+
+class BoardOut(BaseModel):
+    id: str
+    title: str
+    items: list[BoardItemOut]
+    ink_strokes: list[InkStrokeOut]
+
+
+class BoardSummaryOut(BaseModel):
+    id: str
+    title: str
+    document_count: int
+    has_ink: bool
+    last_opened_at: datetime
 
 
 class ExportPresetOut(BaseModel):

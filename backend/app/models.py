@@ -7,6 +7,7 @@ from sqlalchemy import (
     Column,
     Date,
     DateTime,
+    Double,
     Enum as SqlEnum,
     Float,
     ForeignKey,
@@ -209,6 +210,50 @@ class PdfInkStroke(Base):
     created_at = Column(DateTime, nullable=False, default=utcnow)
 
     document = relationship("PdfDocument", back_populates="ink_strokes")
+
+
+class Board(Base):
+    """A large note page holding several PDFs side by side."""
+
+    __tablename__ = "boards"
+    __table_args__ = (Index("ix_board_user_opened", "user_id", "last_opened_at"),)
+
+    id = Column(String(36), primary_key=True, default=new_uuid)
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    title = Column(String(255), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+    last_opened_at = Column(DateTime, nullable=False, default=utcnow)
+
+
+class BoardItem(Base):
+    """Where a PDF sits on a board, in PDF points from the top left corner."""
+
+    __tablename__ = "board_items"
+    __table_args__ = (UniqueConstraint("board_id", "document_id", name="uq_board_item_document"),)
+
+    id = Column(String(36), primary_key=True, default=new_uuid)
+    board_id = Column(String(36), ForeignKey("boards.id", ondelete="CASCADE"), nullable=False)
+    document_id = Column(
+        String(36), ForeignKey("pdf_documents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    x = Column(Double, nullable=False)
+    y = Column(Double, nullable=False)
+
+
+class BoardInkStroke(Base):
+    """Ink on the empty space of a board; points are fractions of 1,000,000 PDF points."""
+
+    __tablename__ = "board_ink_strokes"
+
+    id = Column(String(36), primary_key=True, default=new_uuid)
+    board_id = Column(String(36), ForeignKey("boards.id", ondelete="CASCADE"), nullable=False, index=True)
+    tool = Column(String(20), nullable=False, default="pencil")
+    color = Column(String(20), nullable=False, default="#1c1917")
+    stroke_width = Column(Float, nullable=False, default=2.5)
+    opacity = Column(Float, nullable=False, default=1.0)
+    points_json = Column(JSON, nullable=False)
+    text_content = Column(Text, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
 
 
 class ExtractionBatch(Base):
