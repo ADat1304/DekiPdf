@@ -72,13 +72,6 @@ export function useInkHistory({ onError, saveChange }: Options) {
     [removeSurface, show],
   );
 
-  const reset = useCallback(() => {
-    surfacesRef.current = new Map();
-    show([]);
-    setUndoStack([]);
-    setRedoStack([]);
-  }, [show]);
-
   const applyInkChange = useCallback(
     (change: InkChange) => {
       const id = surfaceOf(change);
@@ -183,7 +176,6 @@ export function useInkHistory({ onError, saveChange }: Options) {
     inkStrokes,
     addSurface,
     removeSurface,
-    reset,
     changeStrokes,
     createStroke,
     updateStroke,

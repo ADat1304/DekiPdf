@@ -56,7 +56,7 @@ export const AppShell: React.FC = () => {
 
   const isStudyLearnMode =
     isStudyLearnPath(location.pathname) || location.pathname === '/dashboard/synthesis';
-  const isReaderRoute = location.pathname.startsWith('/reader');
+  const isReaderRoute = /^\/(reader|board)\//.test(location.pathname);
   const hasSelectedPdf = Boolean(activeDoc && !isManualDeckDoc(activeDoc));
   const totalSavedFlashcards = recentDocs.reduce((sum, d) => sum + d.draft_count, 0);
 
@@ -65,7 +65,7 @@ export const AppShell: React.FC = () => {
     const p = location.pathname;
     if (p === '/dashboard' || p === '/library' || p === '/study' || p === '/settings') return null;
     if (p.startsWith('/study/')) return '/study';
-    if (matchPath('/reader/:docId', p)) return '/library';
+    if (isReaderRoute) return '/library';
     const reviewMatch = matchPath('/review/:docId', p);
     if (reviewMatch?.params.docId) {
       return isManualDeckDoc(activeDoc) ? '/library' : `/reader/${reviewMatch.params.docId}`;

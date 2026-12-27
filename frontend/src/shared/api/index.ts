@@ -7,3 +7,4 @@ export * from './studyApi';
 export * from './vocabApi';
 export * from './dashboardApi';
 export * from './notificationsApi';
+export * from './boardsApi';

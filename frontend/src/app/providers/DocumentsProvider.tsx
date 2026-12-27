@@ -81,7 +81,7 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [notebookFiles, setNotebookFiles] = useState<File[] | null>(null);
   const [saveToFolderTarget, setSaveToFolderTarget] = useState<SaveToFolderTarget | null>(null);
 
-  // Handoff cache so freshly uploaded PDF doesn't get downloaded twice on ReaderPage mount
+  // Handoff cache so freshly uploaded PDF doesn't get downloaded twice when its board opens
   const pendingPdfRef = useRef<PendingLoadedPdf | null>(null);
 
   const destroyPendingPdf = useCallback(() => {

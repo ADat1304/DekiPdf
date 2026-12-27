@@ -43,6 +43,20 @@ export async function loadPdfFromBuffer(buffer: ArrayBuffer): Promise<LoadedPdfI
   };
 }
 
+/** Size of every page at scale 1, as shown (page rotation applied). */
+export async function loadPageSizes(pdf: PDFDocumentProxy): Promise<{ width: number; height: number }[]> {
+  const sizes: { width: number; height: number }[] = [];
+  for (let first = 1; first <= pdf.numPages; first += 20) {
+    const count = Math.min(20, pdf.numPages - first + 1);
+    const pages = await Promise.all(Array.from({ length: count }, (_, i) => pdf.getPage(first + i)));
+    for (const page of pages) {
+      const { width, height } = page.getViewport({ scale: 1 });
+      sizes.push({ width, height });
+    }
+  }
+  return sizes;
+}
+
 export async function getPagePlainText(
   pdfDoc: PDFDocumentProxy,
   pageNumber: number,

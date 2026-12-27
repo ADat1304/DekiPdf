@@ -11,7 +11,8 @@ interface Options {
   scale: number;
   minScale: number;
   maxScale: number;
-  onZoom: (scale: number) => void;
+  /** Zoom to `scale` with the content scrolled to `left`, `top`. */
+  onZoom: (scale: number, left: number, top: number) => void;
 }
 
 interface Pinch {
@@ -25,11 +26,6 @@ interface Pinch {
   scrollLeft: number;
   scrollTop: number;
   scale: number;
-  page: HTMLElement;
-  pageWidth: number;
-  /** Where the fingers started, as a fraction of the page: this point stays between them. */
-  fx: number;
-  fy: number;
 }
 
 const DECIDE_PX = 10;
@@ -52,16 +48,10 @@ export function useTouchNavigation(options: Options): void {
     let pinch: Pinch | null = null;
     let zoom = 1;
     let mid = { x: 0, y: 0 };
-    let settleFrame = 0;
 
     const clearPreview = () => {
       container.style.transform = '';
       container.style.transformOrigin = '';
-    };
-
-    const stopSettling = () => {
-      cancelAnimationFrame(settleFrame);
-      clearPreview();
     };
 
     const measure = (e: TouchEvent) => {
@@ -76,10 +66,6 @@ export function useTouchNavigation(options: Options): void {
     const startPinch = (e: TouchEvent) => {
       const { distance, x, y } = measure(e);
       const box = container.getBoundingClientRect();
-      const pages = [...container.querySelectorAll<HTMLElement>('.pdf-page-wrapper')];
-      const page = pages.find((p) => p.getBoundingClientRect().bottom >= y) ?? pages[pages.length - 1];
-      if (!page) return;
-      const rect = page.getBoundingClientRect();
       pinch = {
         mode: 'undecided',
         distance,
@@ -90,17 +76,13 @@ export function useTouchNavigation(options: Options): void {
         scrollLeft: container.scrollLeft,
         scrollTop: container.scrollTop,
         scale: latest.current.scale,
-        page,
-        pageWidth: rect.width,
-        fx: (x - rect.left) / rect.width,
-        fy: (y - rect.top) / rect.height,
       };
       zoom = 1;
       mid = { x, y };
     };
 
     const onTouchStart = (e: TouchEvent) => {
-      stopSettling();
+      clearPreview();
       const pen = gate.penDown || [...e.changedTouches].some(isStylus);
       if (pen) {
         const onInk = (e.target as Element | null)?.closest?.('.pdf-ink-input, .pdf-ink-view');
@@ -134,7 +116,7 @@ export function useTouchNavigation(options: Options): void {
         zoom =
           Math.max(minScale, Math.min(maxScale, (pinch.scale * now.distance) / pinch.distance)) /
           pinch.scale;
-        // Pages re-render once at the end; meanwhile the whole view is scaled as a preview.
+        // The page is laid out again once at the end; meanwhile the whole view is scaled as a preview.
         const localX = pinch.x - pinch.left - (container.scrollLeft - pinch.scrollLeft);
         const localY = pinch.y - pinch.top - (container.scrollTop - pinch.scrollTop);
         container.style.transformOrigin = '0 0';
@@ -151,35 +133,13 @@ export function useTouchNavigation(options: Options): void {
       pinch = null;
       if (done.mode !== 'zoom') return;
 
-      const place = () => {
-        const rect = done.page.getBoundingClientRect();
-        container.scrollLeft += rect.left + done.fx * rect.width - target.x;
-        container.scrollTop += rect.top + done.fy * rect.height - target.y;
-      };
-
-      const nextScale = +(done.scale * zoom).toFixed(2);
-      if (nextScale === done.scale) {
-        clearPreview();
-        place();
-        return;
-      }
-      latest.current.onZoom(nextScale);
-
-      // Pages get their new size a moment later: keep the preview until then, and hold the
-      // point under the fingers while the pages above it settle.
-      const expected = (done.pageWidth * nextScale) / done.scale;
-      const started = performance.now();
-      let resizedAt = 0;
-      const settle = () => {
-        const now = performance.now();
-        if (!resizedAt && (Math.abs(done.page.offsetWidth - expected) < 3 || now - started > 600)) {
-          resizedAt = now;
-          clearPreview();
-        }
-        if (resizedAt) place();
-        if (!resizedAt || now - resizedAt < 250) settleFrame = requestAnimationFrame(settle);
-      };
-      settleFrame = requestAnimationFrame(settle);
+      clearPreview();
+      // The point first touched ends up between the fingers
+      latest.current.onZoom(
+        done.scale * zoom,
+        (done.scrollLeft + done.x - done.left) * zoom - (target.x - done.left),
+        (done.scrollTop + done.y - done.top) * zoom - (target.y - done.top),
+      );
     };
 
     container.addEventListener('touchstart', onTouchStart, { passive: false });
@@ -187,7 +147,7 @@ export function useTouchNavigation(options: Options): void {
     container.addEventListener('touchend', onTouchEnd);
     container.addEventListener('touchcancel', onTouchEnd);
     return () => {
-      stopSettling();
+      clearPreview();
       container.removeEventListener('touchstart', onTouchStart);
       container.removeEventListener('touchmove', onTouchMove);
       container.removeEventListener('touchend', onTouchEnd);

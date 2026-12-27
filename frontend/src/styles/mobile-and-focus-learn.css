@@ -7,8 +7,6 @@
 .mobile-drawer-close-btn,
 .mobile-drawer-backdrop,
 .mobile-reader-header-left,
-.br01-warning-short,
-.br01-ocr-label-short,
 .reader-sheet-backdrop,
 .mobile-sheet-grabber {
   display: none;
@@ -401,7 +399,6 @@
     flex-shrink: 0;
   }
 
-  .toolbar-fit-btn,
   .toolbar-action-label {
     display: none;
   }
@@ -447,48 +444,6 @@
     min-height: 30px;
     padding: 0;
     justify-content: center;
-  }
-
-  .br01-warning-banner {
-    padding: 6px 10px;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: 8px;
-    font-size: 12px;
-  }
-
-  .br01-warning-full,
-  .br01-ocr-label-full {
-    display: none;
-  }
-
-  .br01-warning-short,
-  .br01-ocr-label-short {
-    display: inline;
-  }
-
-  .br01-warning-text {
-    flex: 1;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .br01-warning-actions {
-    width: auto;
-    gap: 4px;
-  }
-
-  .br01-ocr-btn {
-    padding: 4px 8px;
-    font-size: 11.5px;
-    white-space: nowrap;
-  }
-
-  .br01-warning-close-btn {
-    position: static;
-    width: 26px;
-    height: 26px;
   }
 
   .pdf-scroll-container {

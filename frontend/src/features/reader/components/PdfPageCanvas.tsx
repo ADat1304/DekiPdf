@@ -2,18 +2,22 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { TextLayer, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist';
 import type { AnnotationItem, InkPoint, InkStroke, NormalizedRect } from '../../../types/erd';
 import { computeSelectionRects } from '../../../services/pdfService';
+import type { Box } from '../board/layout';
 import { InkLayer, type InkTools } from './InkLayer';
 
 interface PdfPageCanvasProps extends InkTools {
   docId: string;
   pdfDoc: PDFDocumentProxy;
   pageNumber: number;
-  shouldRender: boolean;
-  estimatedBaseDims: { width: number; height: number };
+  /** Place of the page in its block, in PDF points. */
+  box: Box;
+  /** `scale`, but only after a zoom has come to rest: until then the drawn page is stretched. */
+  renderScale: number;
   pageAnnotations: AnnotationItem[];
   pageStrokes: InkStroke[];
   highlightedAnnotationId: string | null;
   onTextSelected: (payload: {
+    docId: string;
     pageNumber: number;
     selectedText: string;
     rects: NormalizedRect[];
@@ -21,7 +25,8 @@ interface PdfPageCanvasProps extends InkTools {
   }) => void;
   onSelectAnnotation: (id: string) => void;
   onUpdateAnnotation: (id: string, patch: Partial<AnnotationItem>) => Promise<void>;
-  onPlaceNoteAt?: (payload: {
+  onPlaceNoteAt: (payload: {
+    docId: string;
     pageNumber: number;
     point: InkPoint;
     anchorRect: DOMRect;
@@ -39,8 +44,8 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
   docId,
   pdfDoc,
   pageNumber,
-  shouldRender,
-  estimatedBaseDims,
+  box,
+  renderScale,
   pageAnnotations,
   pageStrokes,
   highlightedAnnotationId,
@@ -55,10 +60,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textLayerRef = useRef<HTMLDivElement | null>(null);
 
-  const [pageDims, setPageDims] = useState<{ width: number; height: number }>(() => ({
-    width: Math.round(estimatedBaseDims.width * scale),
-    height: Math.round(estimatedBaseDims.height * scale),
-  }));
+  const pageDims = { width: box.width * scale, height: box.height * scale };
 
   const [openNoteId, setOpenNoteId] = useState<string | null>(null);
   const [noteEdit, setNoteEdit] = useState<{ field: 'title' | 'content'; value: string } | null>(null);
@@ -99,84 +101,65 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
   }, [openNoteId]);
 
   useEffect(() => {
-    if (!shouldRender) {
-      setPageDims({
-        width: Math.round(estimatedBaseDims.width * scale),
-        height: Math.round(estimatedBaseDims.height * scale),
-      });
-      return;
-    }
-
-    let cancelled = false;
     let renderTask: RenderTask | null = null;
-    let textLayer: TextLayer | null = null;
+    let cancelled = false;
 
     async function renderPage() {
       const page = await pdfDoc.getPage(pageNumber);
-      if (cancelled) return;
-
-      const viewport = page.getViewport({ scale });
       const canvas = canvasRef.current;
-      const textDiv = textLayerRef.current;
-      const wrapper = wrapperRef.current;
-      if (!canvas || !textDiv || !wrapper) return;
+      const ctx = canvas?.getContext('2d');
+      if (cancelled || !canvas || !ctx) return;
 
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const viewport = page.getViewport({ scale: renderScale });
       canvas.width = Math.floor(viewport.width * dpr);
       canvas.height = Math.floor(viewport.height * dpr);
-      canvas.style.width = `${viewport.width}px`;
-      canvas.style.height = `${viewport.height}px`;
-
-      wrapper.style.width = `${viewport.width}px`;
-      wrapper.style.height = `${viewport.height}px`;
-      wrapper.style.setProperty('--scale-factor', String(scale));
-      setPageDims({ width: viewport.width, height: viewport.height });
-
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
       renderTask = page.render({ canvasContext: ctx, viewport });
-      try {
-        await renderTask.promise;
-      } catch (err: unknown) {
-        if (err instanceof Error && err.name === 'RenderingCancelledException') {
-          return;
-        }
-        throw err;
-      }
-      if (cancelled) return;
-
-      textDiv.innerHTML = '';
-      textDiv.style.width = `${viewport.width}px`;
-      textDiv.style.height = `${viewport.height}px`;
-
-      const textContent = await page.getTextContent();
-      if (cancelled) return;
-
-      textLayer = new TextLayer({
-        textContentSource: textContent,
-        container: textDiv,
-        viewport,
-      });
-      await textLayer.render();
+      await renderTask.promise;
     }
 
     renderPage().catch((err) => {
-      if (!cancelled) {
-        console.error(`Failed to render page ${pageNumber}:`, err);
-      }
+      if (!cancelled) console.error(`Failed to render page ${pageNumber}:`, err);
     });
 
     return () => {
       cancelled = true;
       renderTask?.cancel();
+    };
+  }, [pdfDoc, pageNumber, renderScale]);
+
+  // The text layer follows --scale-factor, so it is built once whatever the zoom
+  useEffect(() => {
+    let textLayer: TextLayer | null = null;
+    let cancelled = false;
+
+    async function renderText() {
+      const page = await pdfDoc.getPage(pageNumber);
+      const textContent = await page.getTextContent();
+      const container = textLayerRef.current;
+      if (cancelled || !container) return;
+      container.innerHTML = '';
+      textLayer = new TextLayer({
+        textContentSource: textContent,
+        container,
+        viewport: page.getViewport({ scale: 1 }),
+      });
+      await textLayer.render();
+    }
+
+    renderText().catch((err) => {
+      if (!cancelled) console.error(`Failed to read the text of page ${pageNumber}:`, err);
+    });
+
+    return () => {
+      cancelled = true;
       textLayer?.cancel();
     };
-  }, [pdfDoc, pageNumber, scale, shouldRender, estimatedBaseDims.width, estimatedBaseDims.height]);
+  }, [pdfDoc, pageNumber]);
 
   const handleMouseUp = () => {
-    if (activeTool !== 'select' || !shouldRender) return;
+    if (activeTool !== 'select') return;
     const wrapper = wrapperRef.current;
     if (!wrapper) return;
     const selection = window.getSelection();
@@ -191,6 +174,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
     const rects = computeSelectionRects(range, wrapper);
     const anchorRect = range.getBoundingClientRect();
     onTextSelected({
+      docId,
       pageNumber,
       selectedText,
       rects,
@@ -198,27 +182,19 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
     });
   };
 
-  if (!shouldRender) {
-    return (
-      <div
-        id={`pdf-page-${pageNumber}`}
-        data-page-number={pageNumber}
-        ref={wrapperRef}
-        className="pdf-page-wrapper"
-        style={{ width: `${pageDims.width}px`, height: `${pageDims.height}px` }}
-      >
-        <div className="pdf-page-badge">Trang {pageNumber}</div>
-      </div>
-    );
-  }
-
   return (
     <div
-      id={`pdf-page-${pageNumber}`}
       data-page-number={pageNumber}
       ref={wrapperRef}
       className={`pdf-page-wrapper ${activeTool !== 'select' ? 'is-drawing-mode' : ''}`}
-      style={{ width: `${pageDims.width}px`, height: `${pageDims.height}px` }}
+      style={
+        {
+          left: box.x * scale,
+          top: box.y * scale,
+          ...pageDims,
+          '--scale-factor': scale,
+        } as React.CSSProperties
+      }
       onMouseUp={handleMouseUp}
     >
       <canvas ref={canvasRef} className="pdf-canvas" />
@@ -269,7 +245,8 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
         strokes={pageStrokes}
         onPlaceNote={(pt, clientX, clientY) => {
           const clamp = (n: number) => +Math.max(0.02, Math.min(0.96, n)).toFixed(4);
-          onPlaceNoteAt?.({
+          onPlaceNoteAt({
+            docId,
             pageNumber,
             point: { x: clamp(pt.x), y: clamp(pt.y) },
             anchorRect: new DOMRect(clientX, clientY, 1, 1),

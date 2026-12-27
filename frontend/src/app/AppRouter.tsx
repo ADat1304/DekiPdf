@@ -3,13 +3,14 @@ import { Navigate, Route, Routes } from 'react-router';
 import { useAuth } from './providers/AuthProvider';
 import { AppShell } from './AppShell';
 import { AuthPage } from '../features/auth/AuthPage';
+import { OpenReader } from '../features/reader/board/OpenReader';
 import { LibraryPage } from '../features/library/LibraryPage';
 import { SettingsPage } from '../features/settings/SettingsPage';
 import { LoadingSpinner } from '../shared/components/ApiLoadingIndicator';
 
 const DashboardPage = lazy(() => import('../features/dashboard/DashboardPage'));
 const DailySynthesisPage = lazy(() => import('../features/dashboard/DailySynthesisPage'));
-const ReaderPage = lazy(() => import('../features/reader/ReaderPage'));
+const BoardPage = lazy(() => import('../features/reader/board/BoardPage'));
 const ReviewPage = lazy(() => import('../features/review/ReviewPage'));
 const StudyRoutes = lazy(() => import('../features/study/StudyRoutes'));
 
@@ -51,7 +52,8 @@ export const AppRouter: React.FC = () => {
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/dashboard/synthesis" element={<DailySynthesisPage />} />
           <Route path="/library" element={<LibraryPage />} />
-          <Route path="/reader/:docId" element={<ReaderPage />} />
+          <Route path="/reader/:docId" element={<OpenReader />} />
+          <Route path="/board/:boardId" element={<BoardPage />} />
           <Route path="/review/:docId" element={<ReviewPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/study/*" element={<StudyRoutes />} />

@@ -606,6 +606,11 @@ export const InkLayer: React.FC<InkLayerProps> = ({
     });
   }, [digits, maxX, onChangeInkStrokes, onCreateInkStroke, onUpdateInkStroke, pageNumber, refWidth, surfaceId, unit.width]);
 
+  // A page is taken away when it scrolls far out of view; what was typed on it must not be lost
+  const commitRef = useRef(commitTypewriterDraft);
+  commitRef.current = commitTypewriterDraft;
+  useEffect(() => () => void commitRef.current(), []);
+
   const isTypewriterOpen = Boolean(typewriterDraft);
 
   // Focus blinking cursor immediately when opening inline typewriter
