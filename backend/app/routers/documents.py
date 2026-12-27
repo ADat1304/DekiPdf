@@ -42,6 +42,7 @@ from app.services.rate_limit_service import (
 from fastapi import APIRouter
 from app.deps import (
     settings,
+    _check_user_storage,
     _read_upload,
     _get_storage,
     get_current_user,
@@ -138,6 +139,8 @@ async def upload_document(
     file_name = Path(file.filename or "document.pdf").name
     title = Path(file_name).stem or "Untitled PDF"
 
+    _check_user_storage(db, current_user.id, len(content))
+
     consume_daily_quota(
         db,
         current_user.id,
@@ -166,14 +169,14 @@ async def upload_document(
     storage = _get_storage(current_user)
     storage_key = f"{current_user.id[:8]}_{file_hash}"
     try:
-        storage_type, storage_ref = storage.save_pdf(
+        storage_type, storage_ref = await asyncio.to_thread(
+            storage.save_pdf,
             file_hash=storage_key,
             file_name=file_name,
             content=final_content,
         )
     except Exception as exc:
-        mode_label = "gdrive" if storage.is_gdrive_enabled else "local"
-        raise HTTPException(status_code=502, detail=f"Lỗi lưu file PDF ({mode_label}): {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"Lỗi lưu file PDF: {exc}") from exc
 
     doc = PdfDocument(
         user_id=current_user.id,
@@ -222,7 +225,8 @@ async def ocr_existing_document(
 
     storage = _get_storage(current_user)
     try:
-        raw_bytes = storage.load_pdf(
+        raw_bytes = await asyncio.to_thread(
+            storage.load_pdf,
             file_hash=doc.file_hash,
             storage_type=doc.storage_type,
             storage_ref=doc.storage_ref,
@@ -238,8 +242,10 @@ async def ocr_existing_document(
     if ocr_applied:
         old_type = doc.storage_type
         old_ref = doc.storage_ref
+        owned_old = doc.owns_drive_file
         try:
-            new_type, new_ref = storage.save_pdf(
+            new_type, new_ref = await asyncio.to_thread(
+                storage.save_pdf,
                 file_hash=doc.file_hash,
                 file_name=doc.file_name,
                 content=ocr_bytes,
@@ -247,19 +253,23 @@ async def ocr_existing_document(
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"Lỗi lưu PDF sau khi OCR: {exc}") from exc
 
-        if old_type == "gdrive" and old_ref != new_ref:
-            storage.delete_pdf(
-                file_hash="__skip_cache_delete__",
-                storage_type=old_type,
-                storage_ref=old_ref,
-            )
-
         doc.storage_type = new_type
         doc.storage_ref = new_ref
+        doc.owns_drive_file = True
         doc.file_size_bytes = len(ocr_bytes)
         doc.has_text_layer = True
         db.commit()
         db.refresh(doc)
+
+        # The old file goes last, so a failed commit never leaves the document without its file
+        if old_type != "local" and old_ref != new_ref:
+            await asyncio.to_thread(
+                storage.delete_pdf,
+                file_hash="__skip_cache_delete__",
+                storage_type=old_type,
+                storage_ref=old_ref,
+                owns_drive_file=owned_old,
+            )
 
     return DocumentOcrOut(
         document=PdfDocumentOut.model_validate(doc),
@@ -466,6 +476,7 @@ async def replace_document_pages(
         .first()
     ):
         raise HTTPException(status_code=409, detail="Bạn đã có một tài liệu giống hệt bản này.")
+    _check_user_storage(db, current_user.id, len(content), replaced=doc)
 
     if len(kept) < len(pages):
         consume_daily_quota(
@@ -491,11 +502,12 @@ async def replace_document_pages(
         db.refresh(doc, with_for_update=True)
         if doc.file_hash != base_hash:
             raise changed_elsewhere
-        old_type, old_ref = doc.storage_type, doc.storage_ref
+        old_type, old_ref, owned_old = doc.storage_type, doc.storage_ref, doc.owns_drive_file
         _move_rows_to_new_pages(db, doc, pages)
         doc.file_hash = file_hash
         doc.storage_type = new_type
         doc.storage_ref = new_ref
+        doc.owns_drive_file = True
         doc.file_size_bytes = len(content)
         doc.total_pages = len(pages)
         doc.has_text_layer = bool(doc.has_text_layer or has_text_layer)
@@ -503,14 +515,22 @@ async def replace_document_pages(
     except Exception:
         db.rollback()
         await asyncio.to_thread(
-            storage.delete_pdf, file_hash=f"{key_prefix}_{file_hash}", storage_type=new_type, storage_ref=new_ref
+            storage.delete_pdf,
+            file_hash=f"{key_prefix}_{file_hash}",
+            storage_type=new_type,
+            storage_ref=new_ref,
+            owns_drive_file=True,
         )
         raise
 
     result = PdfDocumentOut.model_validate(doc)
     # The old file goes last, so any failure above leaves the document as it was
     await asyncio.to_thread(
-        storage.delete_pdf, file_hash=f"{key_prefix}_{base_hash}", storage_type=old_type, storage_ref=old_ref
+        storage.delete_pdf,
+        file_hash=f"{key_prefix}_{base_hash}",
+        storage_type=old_type,
+        storage_ref=old_ref,
+        owns_drive_file=owned_old,
     )
     return result
 
@@ -528,6 +548,7 @@ def delete_document(
         file_hash=f"{current_user.id[:8]}_{doc.file_hash}",
         storage_type=doc.storage_type,
         storage_ref=doc.storage_ref,
+        owns_drive_file=doc.owns_drive_file,
     )
     db.delete(doc)
     db.commit()

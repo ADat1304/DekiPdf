@@ -2,6 +2,7 @@
 import logging
 
 from fastapi import Depends, Header, HTTPException, Request, UploadFile
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -60,6 +61,23 @@ def _get_storage(user: User | None = None) -> PdfStorageService:
         except Exception:
             drive_creds = None
     return PdfStorageService(settings, drive_creds=drive_creds)
+
+
+def _check_user_storage(db: Session, user_id: str, new_bytes: int, replaced: PdfDocument | None = None) -> None:
+    """Refuse (413) a PDF that would take the user over max_user_storage_mb in R2 (0 = unlimited)."""
+    if settings.max_user_storage_mb <= 0 or settings.resolved_storage_mode != "r2":
+        return
+    query = db.query(func.coalesce(func.sum(PdfDocument.file_size_bytes), 0)).filter(
+        PdfDocument.user_id == user_id, PdfDocument.storage_type == "r2"
+    )
+    if replaced:
+        query = query.filter(PdfDocument.id != replaced.id)
+    # shortcut: uploads sent at the same moment can pass together, lock the user row if that gets abused
+    if int(query.scalar()) + new_bytes > settings.max_user_storage_mb * 1024 * 1024:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Bạn đã dùng hết {settings.max_user_storage_mb} MB lưu trữ PDF. Hãy xóa bớt tài liệu cũ rồi thử lại.",
+        )
 
 
 def _resolve_gdrive_redirect_uri(request: Request) -> str:

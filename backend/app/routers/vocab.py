@@ -1,7 +1,11 @@
 from datetime import date as date_type
+import io
 from urllib.parse import quote
+import zipfile
+import zlib
 
 from fastapi import Depends, File, HTTPException, Response, UploadFile
+from pydantic import ValidationError
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -17,6 +21,9 @@ from app.models import (
     utcnow,
 )
 from app.schemas import (
+    DeckZip,
+    DeckZipCard,
+    DeckZipProgress,
     DocumentStudyDeckOut,
     ExportDraftIn,
     FlashcardDraftOut,
@@ -47,6 +54,8 @@ from app.deps import (
 )
 
 router = APIRouter()
+
+MAX_DECK_JSON_BYTES = 5 * 1024 * 1024
 
 
 # --- Vocab Folders & Files (MySQL + Google Drive JSON Sync) ---
@@ -662,4 +671,102 @@ async def import_excel_cards_to_vocab_file(
         drive_warning=drive_warning,
         imported_count=imported,
         skipped_count=skipped,
+    )
+
+
+@router.get("/api/v1/vocab/files/{file_id}/export-zip")
+def export_vocab_file_zip(
+    file_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> Response:
+    vf = _get_owned_vocab_file(db, file_id, current_user.id)
+    rows = (
+        db.query(FlashcardDraft, CardStudyProgress)
+        .join(VocabFileCard, VocabFileCard.card_id == FlashcardDraft.id)
+        .outerjoin(CardStudyProgress, CardStudyProgress.card_id == FlashcardDraft.id)
+        .filter(VocabFileCard.vocab_file_id == file_id, FlashcardDraft.review_status != "superseded")
+        .order_by(VocabFileCard.sort_order.asc(), FlashcardDraft.created_at.asc())
+        .all()
+    )
+    deck = DeckZip(
+        name=vf.name,
+        cards=[
+            DeckZipCard(
+                term=card.term,
+                definition=card.definition,
+                progress=DeckZipProgress.model_validate(prog) if prog else None,
+            )
+            for card, prog in rows
+        ],
+    )
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("deck.json", deck.model_dump_json(indent=2))
+
+    filename = safe_filename(vf.name, "zip")
+    return Response(
+        content=buffer.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f"attachment; filename=\"deck.zip\"; filename*=UTF-8''{quote(filename)}"},
+    )
+
+
+def _parse_deck_zip(raw_bytes: bytes) -> DeckZip:
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+            if zf.getinfo("deck.json").file_size > MAX_DECK_JSON_BYTES:
+                raise HTTPException(status_code=400, detail="Bộ thẻ trong file .zip quá lớn (tối đa 5 MB).")
+            return DeckZip.model_validate_json(zf.read("deck.json"))
+    # RuntimeError: password-protected zip; NotImplementedError: unknown compression
+    except (zipfile.BadZipFile, KeyError, ValidationError, RuntimeError, NotImplementedError, zlib.error, EOFError) as exc:
+        raise HTTPException(
+            status_code=400, detail="File .zip này không phải bộ thẻ xuất từ DekiPdf, hoặc đã bị hỏng."
+        ) from exc
+
+
+@router.post("/api/v1/vocab/folders/{folder_id}/import-zip", response_model=VocabFileActionOut)
+async def import_vocab_file_zip(
+    folder_id: str,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> VocabFileActionOut:
+    """Always create a new deck, so an import can never change an existing one."""
+    _get_owned_folder(db, folder_id, current_user.id)
+    deck = _parse_deck_zip(await _read_upload(file))
+
+    doc_id = _get_or_create_manual_deck_doc(db, current_user.id).id
+    max_doc_order = (
+        db.query(func.max(FlashcardDraft.sort_order)).filter(FlashcardDraft.document_id == doc_id).scalar() or 0
+    )
+    now = utcnow()
+    vf = VocabFile(folder_id=folder_id, name=deck.name, created_at=now, updated_at=now)
+    drafts = [
+        FlashcardDraft(
+            document_id=doc_id,
+            term=card.term,
+            definition=card.definition,
+            source_type="manual",
+            review_status="edited",
+            sort_order=max_doc_order + idx,
+            created_at=now,
+            updated_at=now,
+            study_progress=CardStudyProgress(**card.progress.model_dump()) if card.progress else None,
+        )
+        for idx, card in enumerate(deck.cards, start=1)
+    ]
+    db.add(vf)
+    db.add_all(drafts)
+    db.flush()
+    db.add_all(
+        VocabFileCard(vocab_file_id=vf.id, card_id=draft.id, sort_order=idx, added_at=now)
+        for idx, draft in enumerate(drafts, start=1)
+    )
+    db.commit()
+    drive_warning = _sync_vocab_file_to_storage(db, vf)
+    return VocabFileActionOut(
+        file=_build_vocab_file_out(db, vf),
+        drive_warning=drive_warning,
+        imported_count=len(drafts),
     )

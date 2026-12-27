@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { matchPath, useLocation, useNavigate } from 'react-router';
 import {
   BookOpen,
@@ -12,6 +12,7 @@ import {
   Layers,
   Plus,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import type { DocumentSummary, VocabFile, VocabFolder, VocabFolderWithProgress } from '../../../types/erd';
@@ -20,6 +21,7 @@ import {
   createVocabFolderApi,
   deleteVocabFileApi,
   deleteVocabFolderApi,
+  importVocabFileZipApi,
 } from '../../../shared/api';
 import { useToast } from '../../../app/providers/ToastProvider';
 
@@ -53,6 +55,10 @@ export const StudySidebar: React.FC<StudySidebarProps> = ({
   const [addingFileInFolderId, setAddingFileInFolderId] = useState<string | null>(null);
   const [newFileName, setNewFileName] = useState('');
   const [newFileImportDocId, setNewFileImportDocId] = useState('');
+
+  const zipInputRef = useRef<HTMLInputElement | null>(null);
+  const zipFolderIdRef = useRef('');
+  const [isImportingZip, setIsImportingZip] = useState(false);
 
   const fileMatch = matchPath('/study/file/:fileId', location.pathname);
   const activeFileId = fileMatch?.params.fileId ?? null;
@@ -124,6 +130,24 @@ export const StudySidebar: React.FC<StudySidebarProps> = ({
     }
   };
 
+  const handleImportZip = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsImportingZip(true);
+    try {
+      const res = await importVocabFileZipApi(zipFolderIdRef.current, file);
+      await onRefreshFolders();
+      go(`/study/file/${res.file.id}`);
+      pushToast('success', `Đã nhập bộ thẻ "${res.file.name}" (${res.imported_count} thẻ).`);
+      if (res.drive_warning) pushToast('info', res.drive_warning);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Lỗi nhập bộ thẻ từ file .zip');
+    } finally {
+      setIsImportingZip(false);
+    }
+  };
+
   const handleDeleteFile = async (file: VocabFile, e: React.MouseEvent) => {
     e.stopPropagation();
     try {
@@ -181,6 +205,13 @@ export const StudySidebar: React.FC<StudySidebarProps> = ({
           </button>
         </div>
 
+        <input
+          ref={zipInputRef}
+          type="file"
+          accept=".zip,application/zip"
+          hidden
+          onChange={(e) => void handleImportZip(e)}
+        />
         <div className="explorer-section-label">THƯ MỤC ({folders.length})</div>
         {folders.length === 0 ? (
           <div className="explorer-empty">
@@ -228,6 +259,19 @@ export const StudySidebar: React.FC<StudySidebarProps> = ({
                       }}
                     >
                       <Plus size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="tiny-icon-btn"
+                      aria-label={`Nhập bộ thẻ .zip vào ${folder.name}`}
+                      title="Nhập bộ thẻ từ file .zip vào thư mục này"
+                      disabled={isImportingZip}
+                      onClick={() => {
+                        zipFolderIdRef.current = folder.id;
+                        zipInputRef.current?.click();
+                      }}
+                    >
+                      <Upload size={13} />
                     </button>
                     <button
                       type="button"

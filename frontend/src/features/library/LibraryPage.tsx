@@ -215,6 +215,10 @@ export const LibraryPage: React.FC = () => {
                         <>
                           <Cloud size={11} /> Google Drive
                         </>
+                      ) : d.storage_type === 'r2' ? (
+                        <>
+                          <Cloud size={11} /> R2
+                        </>
                       ) : (
                         <>
                           <HardDrive size={11} /> Local

@@ -32,6 +32,12 @@ class Settings(BaseSettings):
     storage_mode: str = "auto"
     local_storage_dir: str = str(BACKEND_DIR / "storage")
 
+    # Cloudflare R2 (S3-compatible) for PDF files
+    r2_endpoint_url: str = ""
+    r2_bucket: str = ""
+    r2_access_key_id: str = ""
+    r2_secret_access_key: str = ""
+
     google_client_id: str = ""
     google_client_secret: str = ""
     google_refresh_token: str = ""
@@ -51,6 +57,7 @@ class Settings(BaseSettings):
 
     # Rate Limiting & Daily Quotas (0 = unlimited)
     max_pdf_upload_mb: int = 25
+    max_user_storage_mb: int = 200  # PDFs in R2, per user
 
     onesignal_app_id: str = ""
     onesignal_rest_api_key: str = ""
@@ -105,12 +112,19 @@ class Settings(BaseSettings):
         )
 
     @property
+    def has_r2_credentials(self) -> bool:
+        return all(
+            v.strip()
+            for v in (self.r2_endpoint_url, self.r2_bucket, self.r2_access_key_id, self.r2_secret_access_key)
+        )
+
+    @property
     def resolved_storage_mode(self) -> str:
         mode = self.storage_mode.lower().strip()
-        if mode == "gdrive":
-            return "gdrive"
-        if mode == "local":
-            return "local"
+        if mode in ("r2", "gdrive", "local"):
+            return mode
+        if self.has_r2_credentials:
+            return "r2"
         return "gdrive" if self.has_gdrive_credentials else "local"
 
 

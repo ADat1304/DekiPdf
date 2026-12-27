@@ -613,7 +613,8 @@ textarea:focus-visible,
   border-radius: 999px;
 }
 
-.storage-badge.gdrive {
+.storage-badge.gdrive,
+.storage-badge.r2 {
   background: var(--info-bg);
   color: var(--info-text);
 }

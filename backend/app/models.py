@@ -122,8 +122,10 @@ class PdfDocument(Base):
     file_size_bytes = Column(BigInteger, nullable=False)
     total_pages = Column(Integer, nullable=False, default=1)
     has_text_layer = Column(Boolean, nullable=False, default=True)
-    storage_type = Column(SqlEnum("local", "gdrive", name="storage_type_enum"), nullable=False, default="local")
+    storage_type = Column(SqlEnum("local", "gdrive", "r2", name="storage_type_enum"), nullable=False, default="local")
     storage_ref = Column(String(512), nullable=False)
+    # False: storage_ref is the user's own Drive file (imported), which the app must never remove
+    owns_drive_file = Column(Boolean, nullable=False, default=True, server_default="1")
     last_export_preset_id = Column(
         String(36),
         ForeignKey("export_presets.id", ondelete="SET NULL"),

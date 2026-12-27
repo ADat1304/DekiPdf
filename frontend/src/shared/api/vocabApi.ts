@@ -119,7 +119,7 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-function safeExcelStem(name: string, fallback: string): string {
+function safeFileStem(name: string, fallback: string): string {
   return (
     name
       .replace(/[^\p{L}\p{N}\s-]/gu, '')
@@ -134,7 +134,7 @@ export async function downloadVocabExcelTemplateApi(deckName?: string): Promise<
   const res = await authFetch(`/api/v1/vocab/excel-template${query}`);
   if (!res.ok) throw new Error(await parseError(res, 'Lỗi tải file Excel mẫu'));
   const filename = cleanName
-    ? `${safeExcelStem(cleanName, 'dekipdf-vocab')}-template.xlsx`
+    ? `${safeFileStem(cleanName, 'dekipdf-vocab')}-template.xlsx`
     : 'dekipdf-vocab-template.xlsx';
   triggerBlobDownload(await res.blob(), filename);
 }
@@ -148,7 +148,7 @@ export async function exportVocabFileExcelApi(
 ): Promise<void> {
   const res = await authFetch(`/api/v1/vocab/files/${fileId}/export-excel?mode=${mode}`);
   if (!res.ok) throw new Error(await parseError(res, 'Lỗi xuất file Excel'));
-  const stem = safeExcelStem(fileName, 'dekipdf-flashcards');
+  const stem = safeFileStem(fileName, 'dekipdf-flashcards');
   const filename = mode === 'template' ? `${stem}-template.xlsx` : `${stem}.xlsx`;
   triggerBlobDownload(await res.blob(), filename);
 }
@@ -175,4 +175,24 @@ export async function importExcelToVocabFileApi(
     imported_count: number;
     skipped_count: number;
   };
+}
+
+export async function exportVocabFileZipApi(fileId: string, fileName: string): Promise<void> {
+  const res = await authFetch(`/api/v1/vocab/files/${fileId}/export-zip`);
+  if (!res.ok) throw new Error(await parseError(res, 'Lỗi xuất bộ thẻ'));
+  triggerBlobDownload(await res.blob(), `${safeFileStem(fileName, 'dekipdf-deck')}.zip`);
+}
+
+export async function importVocabFileZipApi(
+  folderId: string,
+  file: File,
+): Promise<{ file: VocabFile; drive_warning: string | null; imported_count: number }> {
+  const form = new FormData();
+  form.append('file', file);
+  const res = await authFetch(`/api/v1/vocab/folders/${folderId}/import-zip`, {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Lỗi nhập bộ thẻ từ file .zip'));
+  return (await res.json()) as { file: VocabFile; drive_warning: string | null; imported_count: number };
 }

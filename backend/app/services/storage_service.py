@@ -1,5 +1,7 @@
 from dataclasses import dataclass
+from functools import lru_cache
 import json
+import logging
 from pathlib import Path
 from typing import Literal
 import uuid
@@ -7,6 +9,8 @@ import uuid
 import httpx
 
 from app.config import Settings
+
+logger = logging.getLogger("dekipdf")
 
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke"
@@ -25,8 +29,30 @@ class DriveCredentials:
     root_folder_id: str = ""
 
 
+@lru_cache
+def _r2_client(endpoint_url: str, access_key_id: str, secret_access_key: str):
+    # Imported here so installs without R2 do not pay its memory
+    from boto3.session import Session
+    from botocore.config import Config
+
+    return Session().client(
+        "s3",
+        endpoint_url=endpoint_url,
+        aws_access_key_id=access_key_id,
+        aws_secret_access_key=secret_access_key,
+        region_name="auto",
+        config=Config(
+            connect_timeout=10,
+            read_timeout=60,
+            s3={"addressing_style": "path"},
+            request_checksum_calculation="when_required",
+            response_checksum_validation="when_required",
+        ),
+    )
+
+
 class PdfStorageService:
-    """Stores PDF files in Google Drive (with local cache) or local disk fallback."""
+    """Stores PDF files in Cloudflare R2, Google Drive (with local cache) or on local disk."""
 
     def __init__(self, settings: Settings, drive_creds: DriveCredentials | None = None):
         self.settings = settings
@@ -43,7 +69,8 @@ class PdfStorageService:
     def is_gdrive_enabled(self) -> bool:
         if self.drive_creds and self.drive_creds.refresh_token.strip():
             return self.settings.has_gdrive_oauth_client
-        return self.settings.resolved_storage_mode == "gdrive" and self.settings.has_gdrive_credentials
+        # In R2 mode the server Drive still holds older PDFs and the deck JSON copies
+        return self.settings.resolved_storage_mode != "local" and self.settings.has_gdrive_credentials
 
     @property
     def _effective_refresh_token(self) -> str:
@@ -92,14 +119,33 @@ class PdfStorageService:
             raise RuntimeError("Không lấy được access_token từ Google OAuth2.")
         return str(token)
 
+    def _r2(self):
+        if not self.settings.has_r2_credentials:
+            raise RuntimeError(
+                "Thiếu cấu hình R2 (R2_ENDPOINT_URL / R2_BUCKET / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY)."
+            )
+        # The Cloudflare dashboard shows the endpoint with the bucket name appended
+        endpoint = self.settings.r2_endpoint_url.strip().rstrip("/").removesuffix(f"/{self.settings.r2_bucket.strip()}")
+        return _r2_client(
+            endpoint, self.settings.r2_access_key_id.strip(), self.settings.r2_secret_access_key.strip()
+        )
+
     def save_pdf(
         self,
         *,
         file_hash: str,
         file_name: str,
         content: bytes,
-    ) -> tuple[Literal["local", "gdrive"], str]:
+    ) -> tuple[Literal["local", "gdrive", "r2"], str]:
         """Store PDF binary and return (storage_type, storage_ref)."""
+        if self.settings.resolved_storage_mode == "r2":
+            # A fresh key per save: two users with the same PDF must never share, or delete, one object
+            key = f"{uuid.uuid4().hex}.pdf"
+            self._r2().put_object(
+                Bucket=self.settings.r2_bucket.strip(), Key=key, Body=content, ContentType="application/pdf"
+            )
+            return ("r2", key)
+
         if self.is_gdrive_enabled:
             token = self._get_drive_access_token()
             metadata: dict[str, object] = {"name": f"{file_hash[:12]}_{file_name}"}
@@ -145,7 +191,15 @@ class PdfStorageService:
         storage_type: str,
         storage_ref: str,
     ) -> bytes:
-        """Load PDF bytes from local cache/disk or download from Google Drive."""
+        """Load PDF bytes from R2, local cache/disk or Google Drive."""
+        if storage_type == "r2":
+            client = self._r2()
+            try:
+                obj = client.get_object(Bucket=self.settings.r2_bucket.strip(), Key=storage_ref)
+            except client.exceptions.NoSuchKey as exc:
+                raise FileNotFoundError("Không tìm thấy file PDF trên R2.") from exc
+            return obj["Body"].read()
+
         if storage_type == "gdrive":
             cache_file = self.cache_dir / f"{file_hash}.pdf"
             if cache_file.exists():
@@ -171,29 +225,43 @@ class PdfStorageService:
             raise FileNotFoundError(f"Không tìm thấy file PDF tại {storage_ref}")
         return path.read_bytes()
 
+    def _trash_drive_file(self, file_id: str | None) -> None:
+        """Move a Drive file or folder to the trash, where the user can still get it back."""
+        if not (file_id and self.is_gdrive_enabled):
+            return
+        try:
+            httpx.patch(
+                f"{GOOGLE_DRIVE_FILES_URL}/{file_id}",
+                headers={"Authorization": f"Bearer {self._get_drive_access_token()}"},
+                json={"trashed": True},
+                timeout=20.0,
+            )
+        except Exception:
+            pass
+
     def delete_pdf(
         self,
         *,
         file_hash: str,
         storage_type: str,
         storage_ref: str,
+        owns_drive_file: bool,
     ) -> None:
-        """Remove PDF binary from Google Drive / cache / local disk."""
+        """Remove PDF binary from cache / local disk, and trash its Drive file if the app made it."""
+        if storage_type == "r2":
+            try:
+                self._r2().delete_object(Bucket=self.settings.r2_bucket.strip(), Key=storage_ref)
+            except Exception:
+                logger.warning("Could not delete %s from R2", storage_ref, exc_info=True)
+            return
+
         cache_file = self.cache_dir / f"{file_hash}.pdf"
         if cache_file.exists():
             cache_file.unlink(missing_ok=True)
 
         if storage_type == "gdrive":
-            if self.is_gdrive_enabled:
-                try:
-                    token = self._get_drive_access_token()
-                    httpx.delete(
-                        f"{GOOGLE_DRIVE_FILES_URL}/{storage_ref}",
-                        headers={"Authorization": f"Bearer {token}"},
-                        timeout=20.0,
-                    )
-                except Exception:
-                    pass
+            if owns_drive_file:
+                self._trash_drive_file(storage_ref)
             return
 
         path = Path(storage_ref)
@@ -303,28 +371,10 @@ class PdfStorageService:
         local_json = self.vocab_dir / f"{vocab_file_id}.json"
         if local_json.exists():
             local_json.unlink(missing_ok=True)
-        if drive_file_id and self.is_gdrive_enabled:
-            try:
-                token = self._get_drive_access_token()
-                httpx.delete(
-                    f"{GOOGLE_DRIVE_FILES_URL}/{drive_file_id}",
-                    headers={"Authorization": f"Bearer {token}"},
-                    timeout=20.0,
-                )
-            except Exception:
-                pass
+        self._trash_drive_file(drive_file_id)
 
     def delete_drive_folder(self, drive_folder_id: str | None) -> None:
-        if drive_folder_id and self.is_gdrive_enabled:
-            try:
-                token = self._get_drive_access_token()
-                httpx.delete(
-                    f"{GOOGLE_DRIVE_FILES_URL}/{drive_folder_id}",
-                    headers={"Authorization": f"Bearer {token}"},
-                    timeout=20.0,
-                )
-            except Exception:
-                pass
+        self._trash_drive_file(drive_folder_id)
 
     # --- Per-User Google Drive OAuth2 Helpers ---
 

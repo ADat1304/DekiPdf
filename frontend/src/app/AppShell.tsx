@@ -132,7 +132,7 @@ export const AppShell: React.FC = () => {
               <div className="brand-title">DekiPdf</div>
               <div className="brand-sub">
                 {backendInfo
-                  ? `DB: ${backendInfo.db.toUpperCase()} · Storage: ${backendInfo.storage === 'gdrive' ? 'Google Drive' : 'Local'}`
+                  ? `DB: ${backendInfo.db.toUpperCase()} · Storage: ${backendInfo.storage === 'r2' ? 'Cloudflare R2' : backendInfo.storage === 'gdrive' ? 'Google Drive' : 'Local'}`
                   : 'PDF English Flashcard Studio'}
               </div>
             </div>

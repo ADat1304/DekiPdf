@@ -326,7 +326,10 @@ def _delete_demo_user(db: Session, user: User) -> None:
     for doc in db.query(PdfDocument).filter_by(user_id=user.id):
         if doc.storage_ref != "manual":
             storage.delete_pdf(
-                file_hash=f"{user.id[:8]}_{doc.file_hash}", storage_type=doc.storage_type, storage_ref=doc.storage_ref
+                file_hash=f"{user.id[:8]}_{doc.file_hash}",
+                storage_type=doc.storage_type,
+                storage_ref=doc.storage_ref,
+                owns_drive_file=doc.owns_drive_file,
             )
     for folder in db.query(VocabFolder).filter_by(user_id=user.id):
         for deck in folder.files:

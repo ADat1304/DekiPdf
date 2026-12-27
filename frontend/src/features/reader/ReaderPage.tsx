@@ -680,7 +680,7 @@ export const ReaderPage: React.FC = () => {
       } else {
         const extra =
           response.skipped_edited_count > 0
-            ? ` (giữ nguyên ${response.skipped_edited_count} thẻ đã tự sửa)`
+            ? ` (giữ nguyên ${response.skipped_edited_count} thẻ đã sửa hoặc đang học)`
             : '';
         pushToast(
           'success',

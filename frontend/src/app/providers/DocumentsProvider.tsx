@@ -186,7 +186,12 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
         await refreshRecentDocs();
 
-        const storageLabel = savedDoc.storage_type === 'gdrive' ? 'Google Drive' : 'Server Disk';
+        const storageLabel =
+          savedDoc.storage_type === 'r2'
+            ? 'Cloudflare R2'
+            : savedDoc.storage_type === 'gdrive'
+              ? 'Google Drive'
+              : 'Server Disk';
         if (ocr_applied) {
           pushToast(
             'success',

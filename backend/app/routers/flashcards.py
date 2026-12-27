@@ -6,10 +6,12 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import (
     AnnotationItem,
+    CardStudyProgress,
     ExportPreset,
     ExtractionBatch,
     FlashcardDraft,
     User,
+    VocabFileCard,
     utcnow,
 )
 from app.schemas import (
@@ -97,16 +99,25 @@ async def extract_flagged(
                     .all()
                 )
                 max_order = max((d.sort_order for d in active_drafts), default=0)
-                edited_ann_ids = {
+                # Replacing a card in a deck or already studied would empty the deck and lose its schedule
+                in_use_ids = {
+                    card_id
+                    for column in (VocabFileCard.card_id, CardStudyProgress.card_id)
+                    for (card_id,) in db.query(column)
+                    .join(FlashcardDraft, FlashcardDraft.id == column)
+                    .filter(FlashcardDraft.document_id == doc.id)
+                }
+                kept_ann_ids = {
                     d.annotation_id
                     for d in active_drafts
-                    if d.review_status == "edited" and d.annotation_id
+                    if d.annotation_id
+                    and (d.id in in_use_ids or (payload.preserve_edited and d.review_status == "edited"))
                 }
 
                 for old in active_drafts:
                     if not old.annotation_id or old.annotation_id not in scanned_ids:
                         continue
-                    if payload.preserve_edited and old.review_status == "edited":
+                    if old.annotation_id in kept_ann_ids:
                         continue
                     old.review_status = "superseded"
                     old.updated_at = now
@@ -114,7 +125,7 @@ async def extract_flagged(
                 added_count = 0
                 skipped_edited = 0
                 for item in result.drafts:
-                    if payload.preserve_edited and item.annotation_id in edited_ann_ids:
+                    if item.annotation_id in kept_ann_ids:
                         skipped_edited += 1
                         continue
                     max_order += 1

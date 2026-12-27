@@ -43,6 +43,7 @@ from app.services.storage_service import (
 from fastapi import APIRouter
 from app.deps import (
     settings,
+    _check_user_storage,
     _get_storage,
     _resolve_gdrive_redirect_uri,
     _resolve_safe_frontend_origin,
@@ -263,6 +264,8 @@ def _import_vocab_deck_from_drive_bytes(
     folder_name = fallback_folder_name.strip() or "Google Drive"
     deck_name = Path(file_name).stem or "Bộ thẻ từ Drive"
     parsed_cards: list[tuple[str, str, str, int | None]] = []
+    # Only a file the app wrote may be linked: a linked file is overwritten on sync and trashed on delete
+    is_app_file = False
 
     if mime_type == "application/json" or lower_name.endswith(".json"):
         try:
@@ -271,6 +274,7 @@ def _import_vocab_deck_from_drive_bytes(
             return False, 0
         if not isinstance(data, dict) or not isinstance(data.get("cards"), list):
             return False, 0
+        is_app_file = bool(data.get("vocab_file_id"))
         if data.get("folder_name"):
             folder_name = str(data["folder_name"]).strip() or folder_name
         if data.get("file_name"):
@@ -350,16 +354,17 @@ def _import_vocab_deck_from_drive_bytes(
         vf = VocabFile(
             folder_id=folder.id,
             name=deck_name,
-            drive_file_id=drive_file_id,
-            last_synced_at=now,
+            drive_file_id=drive_file_id if is_app_file else None,
+            last_synced_at=now if is_app_file else None,
             created_at=now,
             updated_at=now,
         )
         db.add(vf)
         db.flush()
     else:
-        vf.drive_file_id = drive_file_id
-        vf.last_synced_at = now
+        if is_app_file:
+            vf.drive_file_id = drive_file_id
+            vf.last_synced_at = now
         vf.updated_at = now
 
     existing_rows = (
@@ -554,15 +559,27 @@ async def import_pdfs_from_gdrive(
                 # Non-fatal: still import original PDF if OCR fails
                 pass
 
-        # Cache locally for instant reading; keep storage_ref linked to the user's Google Drive file
-        cache_key = f"{current_user.id[:8]}_{file_hash}"
-        cache_path = storage.cache_dir / f"{cache_key}.pdf"
-        try:
-            cache_path.write_bytes(final_content)
-        except Exception:
-            pass
-
         clean_name = Path(file_name).name or "document.pdf"
+        cache_key = f"{current_user.id[:8]}_{file_hash}"
+        in_r2 = settings.resolved_storage_mode == "r2"
+        if in_r2:
+            try:
+                _check_user_storage(db, current_user.id, len(final_content))
+                storage_type, storage_ref = await asyncio.to_thread(
+                    storage.save_pdf, file_hash=cache_key, file_name=clean_name, content=final_content
+                )
+            except Exception as exc:
+                skipped_count += 1
+                warnings.append(f"Bỏ qua '{file_name}': {exc.detail if isinstance(exc, HTTPException) else exc}")
+                continue
+        else:
+            # Cache locally for instant reading; keep storage_ref linked to the user's Google Drive file
+            storage_type, storage_ref = "gdrive", drive_file_id
+            try:
+                (storage.cache_dir / f"{cache_key}.pdf").write_bytes(final_content)
+            except Exception:
+                pass
+
         title = Path(clean_name).stem or "Untitled PDF"
         doc = PdfDocument(
             user_id=current_user.id,
@@ -572,8 +589,9 @@ async def import_pdfs_from_gdrive(
             file_size_bytes=len(final_content),
             total_pages=max(1, _count_pdf_pages(final_content)),
             has_text_layer=has_text_layer,
-            storage_type="gdrive",
-            storage_ref=drive_file_id,
+            storage_type=storage_type,
+            storage_ref=storage_ref,
+            owns_drive_file=in_r2,
             last_export_preset_id="preset-quizlet-tab",
             created_at=now,
             last_opened_at=now,

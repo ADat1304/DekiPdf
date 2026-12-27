@@ -20,6 +20,7 @@ import {
 import type { StudyFilter, VocabFile, VocabFolder } from '../../../types/erd';
 import {
   exportVocabFileExcelApi,
+  exportVocabFileZipApi,
   fetchDashboardToday,
   getLocalDateIso,
   importExcelToVocabFileApi,
@@ -97,6 +98,7 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
   const [isSyncingDrive, setIsSyncingDrive] = useState(false);
   const [isImportingExcel, setIsImportingExcel] = useState(false);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
+  const [isExportingZip, setIsExportingZip] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const excelInputRef = useRef<HTMLInputElement | null>(null);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
@@ -273,6 +275,19 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
     }
   };
 
+  const handleExportZip = async () => {
+    if (!activeVocabFileInfo) return;
+    setIsExportingZip(true);
+    try {
+      await exportVocabFileZipApi(activeVocabFileInfo.file.id, activeVocabFileInfo.file.name);
+      pushToast('success', `Đã xuất bộ thẻ "${activeVocabFileInfo.file.name}" kèm tiến độ học.`);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Lỗi xuất bộ thẻ');
+    } finally {
+      setIsExportingZip(false);
+    }
+  };
+
   const handleImportExcelChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -444,6 +459,16 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
                   hidden
                   onChange={(e) => void handleImportExcelChange(e)}
                 />
+                <button
+                  type="button"
+                  className="btn-secondary-sm"
+                  disabled={isExportingZip}
+                  onClick={() => void handleExportZip()}
+                  title="Tải bộ thẻ này về máy kèm tiến độ học. Nhập lại bằng nút .zip cạnh tên thư mục"
+                >
+                  <Download size={14} />
+                  {isExportingZip ? 'Đang xuất...' : 'Xuất .zip'}
+                </button>
                 <div ref={exportMenuRef} className="excel-export-menu">
                   <button
                     type="button"

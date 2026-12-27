@@ -689,11 +689,13 @@ export const SettingsPage: React.FC = () => {
                   <div className="system-stat-item">
                     <span>Lưu trữ PDF &amp; Thư mục</span>
                     <strong>
-                      {gdriveStatus?.connected
-                        ? 'Google Drive cá nhân'
-                        : backendInfo?.storage === 'gdrive'
-                          ? 'Google Drive (Server)'
-                          : 'Local Server'}
+                      {backendInfo?.storage === 'r2'
+                        ? 'Cloudflare R2'
+                        : gdriveStatus?.connected
+                          ? 'Google Drive cá nhân'
+                          : backendInfo?.storage === 'gdrive'
+                            ? 'Google Drive (Server)'
+                            : 'Local Server'}
                     </strong>
                   </div>
                   <div className="system-stat-item">

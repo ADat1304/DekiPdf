@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 from typing import Any, Literal
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, NaiveDatetime, field_validator
 
 ItemType = Literal["highlight", "note"]
 InkTool = Literal["pencil", "highlighter", "rectangle", "typewriter"]
@@ -9,7 +9,7 @@ ExportFormat = Literal["xlsx", "txt", "csv"]
 EscapeStrategy = Literal["quote", "replace", "warn_only"]
 BatchStatus = Literal["pending", "completed", "partial", "failed"]
 ReviewStatus = Literal["draft", "edited", "superseded"]
-StorageType = Literal["local", "gdrive"]
+StorageType = Literal["local", "gdrive", "r2"]
 
 
 class FlaggedAnnotationIn(BaseModel):
@@ -456,6 +456,33 @@ class VocabFileActionOut(BaseModel):
     drive_warning: str | None = None
     imported_count: int = 0
     skipped_count: int = 0
+
+
+class DeckZipProgress(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    mastery_level: Literal["new", "learning", "mastered"] = "new"
+    ease_factor: float = Field(default=2.5, ge=1, le=10)
+    interval_days: int = Field(default=0, ge=0, le=3_000_000)
+    repetitions: int = Field(default=0, ge=0, le=1_000_000)
+    lapses: int = Field(default=0, ge=0, le=1_000_000)
+    last_reviewed_at: NaiveDatetime | None = None
+    next_review_at: NaiveDatetime | None = None
+
+
+class DeckZipCard(BaseModel):
+    term: str
+    definition: str
+    progress: DeckZipProgress | None = None
+
+
+class DeckZip(BaseModel):
+    """deck.json inside an exported deck .zip."""
+
+    format: Literal["dekipdf-deck"] = "dekipdf-deck"
+    version: Literal[1] = 1
+    name: str = Field(..., min_length=1, max_length=150)
+    cards: list[DeckZipCard]
 
 
 class VocabFileCardCreateIn(BaseModel):

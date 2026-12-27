@@ -101,7 +101,9 @@ Danh sách đầy đủ, kèm giải thích, có trong `backend/.env.example` v�
 | `AUTH_SECRET_KEY` | Khóa ký JWT, tối thiểu 32 ký tự ngẫu nhiên |
 | `CORS_ORIGINS` | Các domain frontend được phép gọi API, cách nhau bằng dấu phẩy, không có `/` ở cuối |
 | `AI_PROVIDER`, `GEMINI_API_KEY`, `OPENAI_API_KEY` | AI dùng để tạo flashcard |
-| `STORAGE_MODE` | `auto`, `gdrive` hoặc `local` |
+| `STORAGE_MODE` | `auto`, `r2`, `gdrive` hoặc `local`. `auto` ưu tiên R2 nếu đã điền đủ biến `R2_*` |
+| `R2_ENDPOINT_URL`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Nơi lưu file PDF trên Cloudflare R2 |
+| `MAX_USER_STORAGE_MB` | Tổng dung lượng PDF mỗi người dùng trên R2, mặc định 200, `0` là không giới hạn |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI`, `GOOGLE_PICKER_API_KEY` | Kết nối Google Drive cho từng người dùng |
 | `ONESIGNAL_APP_ID`, `ONESIGNAL_REST_API_KEY` | Thông báo nhắc học. Để trống thì tắt tính năng |
 | `FRONTEND_BASE_URL` | Domain frontend, dùng làm link khi bấm vào thông báo |
@@ -142,19 +144,30 @@ cd backend
 | Frontend | Vercel (Hobby) |
 | Backend | Render Web Service (Docker, gói Free) |
 | Database | TiDB Cloud Starter (tương thích MySQL) |
-| File PDF | Google Drive (ổ đĩa của Render bị xóa sau mỗi lần deploy) |
+| File PDF | Cloudflare R2 (ổ đĩa của Render bị xóa sau mỗi lần deploy) |
 | Giữ backend luôn chạy | UptimeRobot gọi `/api/v1/health` mỗi 5 phút |
 
 ### Backend trên Render
 
 1. New → **Web Service** → chọn repo, branch `main`.
 2. Language **Docker**, Root Directory `backend`, Health Check Path `/api/v1/health`.
-3. Đặt biến môi trường: `APP_ENV=production`, `DATABASE_URL`, `AUTH_SECRET_KEY`, `CORS_ORIGINS`, `FRONTEND_BASE_URL`, `STORAGE_MODE=gdrive`, các biến Google, AI và OneSignal.
+3. Đặt biến môi trường: `APP_ENV=production`, `DATABASE_URL`, `AUTH_SECRET_KEY`, `CORS_ORIGINS`, `FRONTEND_BASE_URL`, `STORAGE_MODE=r2`, các biến `R2_*`, Google, AI và OneSignal.
 4. `DATABASE_URL` cho TiDB phải bật SSL:
    ```
    mysql+pymysql://USER:PASSWORD@HOST:4000/dekipdf?charset=utf8mb4&ssl_ca=/etc/ssl/certs/ca-certificates.crt&ssl_verify_cert=true&ssl_verify_identity=true
    ```
    Thiếu `DATABASE_URL`, app sẽ dùng SQLite trong container, và dữ liệu mất sau mỗi lần deploy.
+
+### Chuyển PDF cũ từ Google Drive sang R2
+
+1. Cloudflare → R2: tạo bucket (để private) và API token quyền **Object Read & Write** cho bucket đó.
+2. Sao lưu database, đặt các biến `R2_*` và `STORAGE_MODE=r2` trên Render rồi deploy. PDF mới vào R2, PDF cũ vẫn đọc từ Drive.
+3. Trên máy của bạn, đặt trong `backend/.env` cùng `DATABASE_URL`, `AUTH_SECRET_KEY`, các biến `R2_*` và Google như trên Render, rồi chạy:
+   ```powershell
+   cd backend
+   .\.venv\Scripts\python.exe -m app.migrate_to_r2
+   ```
+   Lệnh này chỉ đọc file trên Drive, không xóa. Chạy lại được nhiều lần; file nào lỗi sẽ được in ra.
 
 ### Frontend trên Vercel
 
