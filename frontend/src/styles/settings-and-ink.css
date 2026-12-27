@@ -493,29 +493,46 @@
   -webkit-user-select: none;
 }
 
-.pdf-ink-layer {
+.pdf-ink-input {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  top: 0;
+  left: 0;
   z-index: 4;
   pointer-events: none;
 }
 
-.pdf-ink-layer.tool-pencil,
-.pdf-ink-layer.tool-highlighter {
+/* Ink on show; only the selection and text boxes in it take pointers. */
+.pdf-ink-view {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.pdf-ink-layer {
+  display: block;
+}
+
+.pdf-selection {
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.pdf-ink-input.tool-pencil,
+.pdf-ink-input.tool-highlighter {
   pointer-events: auto;
   touch-action: none;
   cursor: crosshair;
 }
 
-.pdf-ink-layer.tool-rectangle {
+.pdf-ink-input.tool-rectangle {
   pointer-events: auto;
   touch-action: none;
   cursor: crosshair;
 }
 
-.pdf-ink-layer.tool-lasso {
+.pdf-ink-input.tool-lasso {
   pointer-events: auto;
   touch-action: none;
   cursor: crosshair;
@@ -542,6 +559,7 @@
 .pdf-selection-delete {
   position: absolute;
   z-index: 6;
+  pointer-events: auto;
   display: grid;
   place-items: center;
   width: 40px;
@@ -554,7 +572,7 @@
   cursor: pointer;
 }
 
-.pdf-ink-layer.tool-eraser {
+.pdf-ink-input.tool-eraser {
   pointer-events: auto;
   touch-action: none;
   cursor: none; /* the eraser circle is the cursor */
@@ -572,12 +590,12 @@
   pointer-events: none;
 }
 
-.pdf-ink-layer.tool-typewriter {
+.pdf-ink-input.tool-typewriter {
   pointer-events: auto;
   cursor: text;
 }
 
-.pdf-ink-layer.tool-note {
+.pdf-ink-input.tool-note {
   pointer-events: auto;
   cursor: copy;
 }

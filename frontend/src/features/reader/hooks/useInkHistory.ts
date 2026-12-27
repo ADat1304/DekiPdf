@@ -3,6 +3,7 @@ import type { InkPoint, InkStroke, InkTool } from '../../../types/erd';
 import { replaceInkStrokesApi, updateInkStrokeApi } from '../../../shared/api';
 
 export interface CreateInkPayload {
+  document_id: string;
   page_number: number;
   tool: InkTool;
   color: string;
@@ -129,7 +130,6 @@ export function useInkHistory(onError: (message: string) => void) {
             ...payload,
             text_content: payload.text_content ?? null,
             id: newStrokeId(),
-            document_id: sessionRef.current.docId,
             created_at: new Date().toISOString(),
           },
         ],

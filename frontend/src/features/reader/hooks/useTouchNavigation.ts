@@ -103,7 +103,7 @@ export function useTouchNavigation(options: Options): void {
       stopSettling();
       const pen = gate.penDown || [...e.changedTouches].some(isStylus);
       if (pen) {
-        const onInk = (e.target as Element | null)?.closest?.('.pdf-ink-layer');
+        const onInk = (e.target as Element | null)?.closest?.('.pdf-ink-input, .pdf-ink-view');
         if (latest.current.isDrawing && onInk && e.cancelable) e.preventDefault();
         return;
       }

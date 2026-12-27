@@ -154,3 +154,22 @@ test('resizing scales points and width around the fixed corner, within server li
   const text = transformStroke(pencil(line(0.2), { tool: 'typewriter', stroke_width: 16 }), { ox: 0, oy: 0, k: 0.1, dx: 0, dy: 0 });
   assert.equal(text.stroke_width, 8);
 });
+
+test('ink on a board keeps its precision, where 1 is a million points', () => {
+  const tiny = [at(0.0000012, 0.0000034), at(0.0000512, 0.0000034)];
+  const moved = transformStroke(pencil(tiny), { ox: 0, oy: 0, k: 1, dx: 0.0000003, dy: 0 }, 7);
+  assert.deepEqual(moved.points_json, [at(0.0000015, 0.0000034), at(0.0000515, 0.0000034)]);
+  const box = { x0: 0.00001, y0: 0.00001, x1: 0.00002, y1: 0.00002 };
+  assert.deepEqual(clampMove(box, 0.0000012, 0, 7), { dx: 0.0000012, dy: 0 });
+  assert.deepEqual(strokeBox(pencil(tiny), { width: 1e6, height: 1e6 }, 0, 7), {
+    x0: 0.0000012, y0: 0.0000034, x1: 0.0000512, y1: 0.0000034,
+  });
+  const pieces = erasePoints(tiny, at(0.0000262, 0.0000034), at(0.0000262, 0.0000034), 5, { width: 1e6, height: 1e6 }, 7);
+  assert.deepEqual(pieces?.map((p) => p.map((q) => q.x)), [[0.0000012, 0.0000212], [0.0000312, 0.0000512]]);
+});
+
+test('a lasso around part of a long board line needs small steps', () => {
+  const path = [at(0, 0.0001), at(0.001, 0.0001)];
+  const around = [at(0.0004, 0), at(0.0006, 0), at(0.0006, 0.0002), at(0.0004, 0.0002)];
+  assert.equal(isInLasso(path, around, 0.00001), false);
+});

@@ -838,7 +838,7 @@ export const ReaderPage: React.FC = () => {
   useEffect(() => setInkSelection(null), [activeTool]);
 
   const handleSelectInk = useCallback(
-    (page: number, ids: string[]) => setInkSelection(ids.length > 0 ? { page, ids } : null),
+    (_surfaceId: string, page: number, ids: string[]) => setInkSelection(ids.length > 0 ? { page, ids } : null),
     [],
   );
 
@@ -1170,6 +1170,7 @@ export const ReaderPage: React.FC = () => {
           {pageNumbers.map((pageNum) => (
             <PdfPageCanvas
               key={pageNum}
+              docId={docId!}
               pdfDoc={pdfDoc}
               pageNumber={pageNum}
               scale={scale}

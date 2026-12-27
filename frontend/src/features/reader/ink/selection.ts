@@ -1,6 +1,6 @@
 import type { InkPoint, InkStroke } from '../../../types/erd';
 
-/** All values are normalized 0..1 of the page. */
+/** All values are normalized 0..1 of the page or board. `digits` is how many decimals to keep. */
 export interface InkBox {
   x0: number;
   y0: number;
@@ -21,7 +21,7 @@ const MAX_STROKE_WIDTH = 80; // server limit
 const MIN_STROKE_WIDTH = 0.3;
 const MIN_FONT_SIZE = 8;
 
-const round = (n: number) => +n.toFixed(4);
+const round = (n: number, digits: number) => +n.toFixed(digits);
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
 
 /** The closed outline of a rectangle stroke, whose points are two opposite corners. */
@@ -43,8 +43,8 @@ function isInside(p: InkPoint, polygon: InkPoint[]): boolean {
   return inside;
 }
 
-/** True when at least half of the path, by length, is inside the lasso. */
-export function isInLasso(path: InkPoint[], lasso: InkPoint[]): boolean {
+/** True when at least half of the path, by length, is inside the lasso; checked every `step`. */
+export function isInLasso(path: InkPoint[], lasso: InkPoint[], step = 0.01): boolean {
   if (path.length === 1) return isInside(path[0], lasso);
   let total = 0;
   let inside = 0;
@@ -52,7 +52,7 @@ export function isInLasso(path: InkPoint[], lasso: InkPoint[]): boolean {
     const a = path[i - 1];
     const b = path[i];
     const length = Math.hypot(b.x - a.x, b.y - a.y);
-    const steps = Math.max(1, Math.ceil(length / 0.01));
+    const steps = Math.max(1, Math.ceil(length / step));
     for (let s = 0; s < steps; s += 1) {
       const t = (s + 0.5) / steps;
       if (isInside({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }, lasso)) {
@@ -69,16 +69,17 @@ export function strokeBox(
   stroke: InkStroke,
   size: { width: number; height: number },
   lineWidthPx: number,
+  digits = 4,
 ): InkBox {
   const xs = stroke.points_json.map((p) => p.x);
   const ys = stroke.points_json.map((p) => p.y);
   const padX = lineWidthPx / 2 / size.width;
   const padY = lineWidthPx / 2 / size.height;
   return {
-    x0: clamp(round(Math.min(...xs) - padX), 0, 1),
-    y0: clamp(round(Math.min(...ys) - padY), 0, 1),
-    x1: clamp(round(Math.max(...xs) + padX), 0, 1),
-    y1: clamp(round(Math.max(...ys) + padY), 0, 1),
+    x0: clamp(round(Math.min(...xs) - padX, digits), 0, 1),
+    y0: clamp(round(Math.min(...ys) - padY, digits), 0, 1),
+    x1: clamp(round(Math.max(...xs) + padX, digits), 0, 1),
+    y1: clamp(round(Math.max(...ys) + padY, digits), 0, 1),
   };
 }
 
@@ -92,8 +93,11 @@ export function unionBox(boxes: InkBox[]): InkBox | null {
   };
 }
 
-export function clampMove(box: InkBox, dx: number, dy: number): { dx: number; dy: number } {
-  return { dx: round(clamp(dx, -box.x0, 1 - box.x1)), dy: round(clamp(dy, -box.y0, 1 - box.y1)) };
+export function clampMove(box: InkBox, dx: number, dy: number, digits = 4): { dx: number; dy: number } {
+  return {
+    dx: round(clamp(dx, -box.x0, 1 - box.x1), digits),
+    dy: round(clamp(dy, -box.y0, 1 - box.y1), digits),
+  };
 }
 
 /** Limit a scale around `anchor` (a corner of the box) so the box stays on the page. */
@@ -116,7 +120,7 @@ export function transformBox(box: InkBox, t: InkTransform): InkBox {
   };
 }
 
-export function transformStroke(stroke: InkStroke, t: InkTransform): InkStroke {
+export function transformStroke(stroke: InkStroke, t: InkTransform, digits = 4): InkStroke {
   const minWidth = stroke.tool === 'typewriter' ? MIN_FONT_SIZE : MIN_STROKE_WIDTH;
   return {
     ...stroke,
@@ -125,8 +129,8 @@ export function transformStroke(stroke: InkStroke, t: InkTransform): InkStroke {
         ? stroke.stroke_width
         : +clamp(stroke.stroke_width * t.k, minWidth, MAX_STROKE_WIDTH).toFixed(2),
     points_json: stroke.points_json.map((p) => ({
-      x: clamp(round(t.ox + (p.x - t.ox) * t.k + t.dx), 0, 1),
-      y: clamp(round(t.oy + (p.y - t.oy) * t.k + t.dy), 0, 1),
+      x: clamp(round(t.ox + (p.x - t.ox) * t.k + t.dx, digits), 0, 1),
+      y: clamp(round(t.oy + (p.y - t.oy) * t.k + t.dy, digits), 0, 1),
     })),
   };
 }

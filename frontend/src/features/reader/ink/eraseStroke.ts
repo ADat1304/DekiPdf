@@ -75,6 +75,7 @@ export function erasePoints(
   to: InkPoint,
   radius: number,
   size: Size,
+  digits = 4,
 ): InkPoint[][] | null {
   const toPx = (p: InkPoint) => ({ x: p.x * size.width, y: p.y * size.height });
   const a = toPx(from);
@@ -105,8 +106,8 @@ export function erasePoints(
       continue;
     }
     const pointAt = (t: number): InkPoint => ({
-      x: +(points[i - 1].x + (points[i].x - points[i - 1].x) * t).toFixed(4),
-      y: +(points[i - 1].y + (points[i].y - points[i - 1].y) * t).toFixed(4),
+      x: +(points[i - 1].x + (points[i].x - points[i - 1].x) * t).toFixed(digits),
+      y: +(points[i - 1].y + (points[i].y - points[i - 1].y) * t).toFixed(digits),
     });
     const [start, end] = range;
     removed += (end - start) * length;
