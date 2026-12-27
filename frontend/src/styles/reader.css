@@ -218,6 +218,12 @@
   opacity: 1;
 }
 
+/* The real letters are on the canvas below: selected text must stay see-through in both themes. */
+.pdf-text-layer ::selection {
+  background: rgba(37, 99, 235, 0.28);
+  color: transparent;
+}
+
 .pdf-page-badge {
   position: absolute;
   right: 10px;
