@@ -8,6 +8,8 @@ export const BOARD_UNIT = 1_000_000;
 export const MIN_SCALE = 0.1;
 export const MAX_SCALE = 2.5;
 export const MAX_RENDERED_PAGES = 40;
+/** Same limit as MAX_BOARD_DOCS on the server. */
+export const MAX_BOARD_DOCS = 10;
 
 const FIRST_BLOCK = { x: 400, y: 200 };
 const SURFACE_MARGIN = 2000;

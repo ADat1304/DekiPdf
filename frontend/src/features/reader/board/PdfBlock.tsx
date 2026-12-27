@@ -5,6 +5,7 @@ import {
   FileMinus2,
   FilePlus2,
   FolderPlus,
+  MinusCircle,
   MoreHorizontal,
   RotateCw,
   ScanText,
@@ -35,7 +36,18 @@ export interface BlockActions {
   onDropPage: (page: number) => void;
   onClearPageInk: (page: number) => void;
   onRetry: () => void;
+  onMove: (x: number, y: number) => void;
+  onRemove: () => void;
 }
+
+/** PDF points per press of an arrow key. */
+const KEY_STEP = 20;
+const ARROWS: Record<string, [number, number]> = {
+  ArrowLeft: [-KEY_STEP, 0],
+  ArrowRight: [KEY_STEP, 0],
+  ArrowUp: [0, -KEY_STEP],
+  ArrowDown: [0, KEY_STEP],
+};
 
 interface PdfBlockProps {
   item: BoardDoc;
@@ -104,6 +116,28 @@ export const PdfBlock: React.FC<PdfBlockProps> = ({
     };
   }, [isMenuOpen]);
 
+  /** How far the block is being dragged, in px; it is placed there on release. */
+  const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const moveBy = (dx: number, dy: number) =>
+    actions.onMove(Math.max(0, Math.round(item.x + dx)), Math.max(0, Math.round(item.y + dy)));
+
+  const handleDragMove = (e: React.PointerEvent) => {
+    const start = dragStartRef.current;
+    if (!start) return;
+    const x = e.clientX - start.x;
+    const y = e.clientY - start.y;
+    if (!drag && Math.hypot(x, y) < 4) return;
+    setDrag({ x: Math.max(-item.x * scale, x), y: Math.max(-item.y * scale, y) });
+  };
+
+  const handleDragEnd = (e: React.PointerEvent) => {
+    dragStartRef.current = null;
+    if (drag && e.type === 'pointerup') moveBy(drag.x / scale, drag.y / scale);
+    setDrag(null);
+  };
+
   const runAndClose = (action: () => void) => () => {
     setIsMenuOpen(false);
     action();
@@ -115,7 +149,8 @@ export const PdfBlock: React.FC<PdfBlockProps> = ({
 
   return (
     <div
-      className={`pdf-block ${isActive ? 'is-active' : ''} ${isMenuOpen ? 'is-menu-open' : ''}`}
+      className={`pdf-block ${isActive ? 'is-active' : ''} ${isMenuOpen || drag ? 'is-on-top' : ''}`}
+      style={drag ? { transform: `translate(${drag.x}px, ${drag.y}px)` } : undefined}
       onPointerDownCapture={(e) => {
         const page = (e.target as Element).closest<HTMLElement>('[data-page-number]');
         onActivate(docId, page ? Number(page.dataset.pageNumber) : null);
@@ -130,9 +165,28 @@ export const PdfBlock: React.FC<PdfBlockProps> = ({
           height: HEADER_PX,
         }}
       >
-        <span className="pdf-block-title" title={title}>
+        <button
+          type="button"
+          className={`pdf-block-title ${drag ? 'is-dragging' : ''}`}
+          title={`${title} · Kéo để dời`}
+          aria-label={`${title}. Dùng phím mũi tên để dời khối.`}
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            dragStartRef.current = { x: e.clientX, y: e.clientY };
+          }}
+          onPointerMove={handleDragMove}
+          onPointerUp={handleDragEnd}
+          onPointerCancel={handleDragEnd}
+          onKeyDown={(e) => {
+            const step = ARROWS[e.key];
+            if (!step) return;
+            e.preventDefault();
+            moveBy(...step);
+          }}
+        >
           {title}
-        </span>
+        </button>
         {(busy || (status === 'loading' && pages.length > 0)) && (
           <LoadingSpinner size={14} label={busy} />
         )}
@@ -221,6 +275,9 @@ export const PdfBlock: React.FC<PdfBlockProps> = ({
                   </button>
                 </>
               )}
+              <button type="button" role="menuitem" onClick={runAndClose(actions.onRemove)}>
+                <MinusCircle size={15} /> Gỡ khỏi trang
+              </button>
             </div>
           )}
         </div>

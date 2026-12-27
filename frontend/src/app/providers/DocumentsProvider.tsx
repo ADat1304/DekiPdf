@@ -54,6 +54,8 @@ interface DocumentsContextValue {
   createNotebook: (parts: NotebookPart[], name: string) => Promise<void>;
   closeNotebook: () => void;
   loadSamplePdf: () => Promise<void>;
+  /** Save a PDF in the library without opening it; throws when that fails. */
+  uploadPdf: (buffer: ArrayBuffer, fileName: string) => Promise<PdfDocument>;
   deleteSavedDocument: (docSummary: DocumentSummary) => Promise<void>;
   consumePendingPdf: (docId: string) => PendingLoadedPdf | null;
   clearActiveDoc: () => void;
@@ -148,8 +150,8 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     destroyPendingPdf();
   }, [destroyPendingPdf]);
 
-  const uploadAndOpenPdf = useCallback(
-    async (buffer: ArrayBuffer, fileName: string): Promise<boolean> => {
+  const uploadPdf = useCallback(
+    async (buffer: ArrayBuffer, fileName: string): Promise<PdfDocument> => {
       setIsUploadingPdf(true);
       try {
         const { loadPdfFromBuffer } = await import('../../services/pdfService');
@@ -181,10 +183,7 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           pdfDoc: loaded.pdfDoc,
           pageTextCache: loaded.pageTextCache,
         };
-        setActiveDoc(savedDoc);
-        navigate(`/reader/${savedDoc.id}`, { state: { focusedPage: 1 } });
-
-        await refreshRecentDocs();
+        void refreshRecentDocs();
 
         const storageLabel =
           savedDoc.storage_type === 'r2'
@@ -205,6 +204,20 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             `Đã lưu "${savedDoc.title}" (${savedDoc.total_pages} trang) lên ${storageLabel}.`,
           );
         }
+        return savedDoc;
+      } finally {
+        setIsUploadingPdf(false);
+      }
+    },
+    [backendInfo?.ocr, destroyPendingPdf, preferences.autoOcrOnUpload, pushToast, refreshRecentDocs],
+  );
+
+  const uploadAndOpenPdf = useCallback(
+    async (buffer: ArrayBuffer, fileName: string): Promise<boolean> => {
+      try {
+        const savedDoc = await uploadPdf(buffer, fileName);
+        setActiveDoc(savedDoc);
+        navigate(`/reader/${savedDoc.id}`, { state: { focusedPage: 1 } });
         return true;
       } catch (err) {
         console.error(err);
@@ -213,11 +226,9 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           `Không thể mở/lưu file PDF: ${err instanceof Error ? err.message : 'Lỗi không xác định'}`,
         );
         return false;
-      } finally {
-        setIsUploadingPdf(false);
       }
     },
-    [backendInfo?.ocr, destroyPendingPdf, navigate, preferences.autoOcrOnUpload, pushToast, refreshRecentDocs],
+    [navigate, pushToast, uploadPdf],
   );
 
   const openFiles = useCallback(
@@ -300,6 +311,7 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         createNotebook,
         closeNotebook,
         loadSamplePdf,
+        uploadPdf,
         deleteSavedDocument,
         consumePendingPdf,
         clearActiveDoc,

@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Maximize, Pencil, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FilePlus2, Maximize, Pencil, ZoomIn, ZoomOut } from 'lucide-react';
 import { MAX_SCALE, MIN_SCALE } from '../board/layout';
 
 interface PdfToolbarProps {
   title: string;
   onRename: (title: string) => void;
+  onAddPdf: () => void;
   scale: number;
   onZoomBy: (factor: number) => void;
   onResetScale: () => void;
@@ -19,6 +20,7 @@ export const ZOOM_STEP = 1.2;
 export const PdfToolbar: React.FC<PdfToolbarProps> = ({
   title,
   onRename,
+  onAddPdf,
   scale,
   onZoomBy,
   onResetScale,
@@ -75,6 +77,9 @@ export const PdfToolbar: React.FC<PdfToolbarProps> = ({
             }}
           />
         )}
+        <button type="button" className="btn-primary-sm board-add-btn" title="Thêm PDF vào trang này" aria-label="Thêm PDF" onClick={onAddPdf}>
+          <FilePlus2 size={14} /> <span className="toolbar-action-label">Thêm PDF</span>
+        </button>
       </div>
 
       <div className="toolbar-group toolbar-group-zoom">

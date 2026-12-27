@@ -46,6 +46,7 @@ export function useInkHistory({ onError, saveChange }: Options) {
   const strokesRef = useRef<InkStroke[]>([]);
   const surfacesRef = useRef(new Map<string, InkSurface>());
   const queueRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingRef = useRef(0);
 
   const show = useCallback((strokes: InkStroke[]) => {
     strokesRef.current = strokes;
@@ -80,6 +81,7 @@ export function useInkHistory({ onError, saveChange }: Options) {
       const edit = applyChange(change);
       show(edit(strokesRef.current));
 
+      pendingRef.current += 1;
       queueRef.current = queueRef.current.then(async () => {
         // Later edits build on the failed one, so they are dropped with it.
         if (surface.failed) return;
@@ -93,6 +95,8 @@ export function useInkHistory({ onError, saveChange }: Options) {
           );
           if (surfacesRef.current.get(id) === surface) addSurface(id, surface.saved);
         }
+      }).finally(() => {
+        pendingRef.current -= 1;
       });
     },
     [addSurface, onError, saveChange, show],
@@ -180,6 +184,8 @@ export function useInkHistory({ onError, saveChange }: Options) {
     createStroke,
     updateStroke,
     flush,
+    /** Some edits are not on the server yet. */
+    isSaving: useCallback(() => pendingRef.current > 0, []),
     canUndo: undoStack.length > 0,
     canRedo: redoStack.length > 0,
     undo,

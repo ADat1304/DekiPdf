@@ -10,12 +10,15 @@ import type {
   NormalizedRect,
 } from '../../../types/erd';
 import {
+  addBoardItem,
   createAnnotationApi,
   deleteAnnotationApi,
   fetchBoard,
   fetchDocumentPdfBuffer,
   fetchDocumentWorkspace,
   fetchGdriveStatus,
+  moveBoardItem,
+  removeBoardItem,
   renameBoard,
   replaceBoardInk,
   replaceDocumentPages,
@@ -53,6 +56,7 @@ import {
   fitAll,
   layoutBlock,
   mainPage,
+  nextBlockPosition,
   surfaceSize,
   visiblePages,
   type Box,
@@ -60,10 +64,14 @@ import {
   type Size,
 } from './layout';
 import { HEADER_PX, pageKey, PdfBlock, type BlockActions } from './PdfBlock';
+import { AddPdfModal } from './AddPdfModal';
+import { PositionSaver } from './positionSaver';
 import { useBoardDocs, type BoardDoc } from './useBoardDocs';
 
 /** Pages this close to the screen, in px, are drawn already. */
 const RENDER_MARGIN = 400;
+/** Room the tool dock takes at the bottom of the view. */
+const DOCK_PX = 90;
 const READING_SCALE = 1.25;
 const DRAWING_TOOLS: ActiveDrawTool[] = ['pencil', 'highlighter', 'rectangle', 'eraser', 'lasso'];
 const EMPTY_IDS: string[] = [];
@@ -115,8 +123,16 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
       [boardId],
     ),
   });
-  const { inkStrokes, addSurface, changeStrokes, flush: flushInk } = inkHistory;
-  const { docs, add: addDoc, reload: reloadDoc, patchDoc } = useBoardDocs(addSurface);
+  const {
+    inkStrokes,
+    addSurface,
+    removeSurface,
+    changeStrokes,
+    flush: flushInk,
+    isSaving: isSavingInk,
+  } = inkHistory;
+  const { docs, docsRef, add: addDoc, remove: removeDoc, reload: reloadDoc, patchDoc } =
+    useBoardDocs(addSurface);
 
   const [title, setTitle] = useState<string | null>(null);
   const [isDriveConnected, setIsDriveConnected] = useState(false);
@@ -127,10 +143,11 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
   const [busy, setBusy] = useState<Record<string, string | undefined>>({});
   const [inkSelection, setInkSelection] = useState<{ surfaceId: string; page: number; ids: string[] } | null>(null);
   const [isScanning, setIsScanning] = useState(false);
+  const [isAddOpen, setIsAddOpen] = useState(false);
   const [insertInto, setInsertInto] = useState<string | null>(null);
   const [pageToDrop, setPageToDrop] = useState<PageRef | null>(null);
   const [isDroppingPage, setIsDroppingPage] = useState(false);
-  const isDialogOpen = insertInto !== null || pageToDrop !== null;
+  const isDialogOpen = isAddOpen || insertInto !== null || pageToDrop !== null;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [viewport, setViewport] = useState<Size>({ width: 0, height: 0 });
@@ -322,7 +339,7 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
     (docId: string, page: number, nextScale = scaleRef.current, smooth = false) => {
       const container = containerRef.current;
       const block = blocksRef.current.find((b) => b.docId === docId);
-      const box = block?.pages[page - 1];
+      const box = block?.pages[page - 1] ?? block?.box;
       if (!container || !block || !box) return;
       const left = (block.box.x + block.box.width / 2) * nextScale - container.clientWidth / 2;
       const top = box.y * nextScale - 12 - (page === 1 ? HEADER_PX : 0);
@@ -359,7 +376,7 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
     if (!container) return;
     const fit = fitAll(blocksRef.current, boardInk, {
       width: container.clientWidth,
-      height: container.clientHeight,
+      height: container.clientHeight - HEADER_PX - DOCK_PX,
     });
     setView(fit.scale, fit.x * fit.scale, fit.y * fit.scale - HEADER_PX);
   }, [boardInk, setView]);
@@ -525,6 +542,54 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
     [activeDocId, patchDoc, pushToast],
   );
 
+  // --- PDFs on the board: add, move, take off ----------------------------------------------------
+
+  const [positions] = useState(
+    () =>
+      new PositionSaver(
+        (docId, at) => {
+          const item = docsRef.current.find((d) => d.docId === docId);
+          return item ? moveBoardItem(boardId, item.itemId, at.x, at.y) : Promise.resolve();
+        },
+        (docId, savedAt, err) => {
+          patchDoc(docId, savedAt);
+          pushToast('error', err instanceof Error ? err.message : 'Chưa lưu được vị trí mới');
+        },
+      ),
+  );
+
+  // Closing the tab now would lose what is still on its way to the server
+  useEffect(() => {
+    const onLeave = (e: BeforeUnloadEvent) => {
+      if (isSavingInk() || positions.isSaving) e.preventDefault();
+    };
+    window.addEventListener('beforeunload', onLeave);
+    return () => window.removeEventListener('beforeunload', onLeave);
+  }, [isSavingInk, positions]);
+
+  const addToBoard = async (docId: string) => {
+    if (!docsRef.current.some((d) => d.docId === docId)) {
+      const at = nextBlockPosition(docsRef.current.map((d) => layoutBlock(d.docId, d, d.pageSizes)));
+      await addDoc(await addBoardItem(boardId, docId, at.x, at.y));
+    }
+    setGoTo({ docId, page: 1, fit: false });
+  };
+
+  const removeFromBoard = async (item: BoardDoc) => {
+    try {
+      // Its last strokes belong to the PDF and must be saved before it goes
+      await flushInk();
+      await removeBoardItem(boardId, item.itemId);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Lỗi gỡ PDF khỏi trang');
+      return;
+    }
+    positions.forget(item.docId);
+    removeSurface(item.docId);
+    removeDoc(item.docId);
+    pushToast('info', 'Đã gỡ khỏi trang. File vẫn còn trong Thư viện.');
+  };
+
   // --- Actions on one PDF ----------------------------------------------------------------------
 
   /** Run a slow action on one PDF, showing `label` in its title bar. */
@@ -592,6 +657,12 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
         pushToast('info', `Đã xóa toàn bộ nét vẽ ở trang ${page}.`);
       },
       onRetry: () => void reloadDoc(docId),
+      onMove: (x, y) => {
+        if (x === item.x && y === item.y) return;
+        positions.move(docId, { x: item.x, y: item.y }, { x, y });
+        patchDoc(docId, { x, y });
+      },
+      onRemove: () => void removeFromBoard(item),
     };
   };
 
@@ -1008,6 +1079,7 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
         <PdfToolbar
           title={title}
           onRename={(next) => void handleRename(next)}
+          onAddPdf={() => setIsAddOpen(true)}
           scale={scale}
           onZoomBy={zoomBy}
           onResetScale={() => handleFitWidth(READING_SCALE)}
@@ -1132,6 +1204,18 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
           />
         )}
       </section>
+
+      {isAddOpen && (
+        <AddPdfModal
+          onBoard={new Set(docs.map((d) => d.docId))}
+          onAdd={addToBoard}
+          onShow={(docId) => {
+            setIsAddOpen(false);
+            setGoTo({ docId, page: 1, fit: false });
+          }}
+          onClose={() => setIsAddOpen(false)}
+        />
+      )}
 
       {insertTarget?.doc && (
         <NotebookModal

@@ -32,7 +32,13 @@ type Patch = Partial<BoardDoc> | ((doc: BoardDoc) => Partial<BoardDoc>);
 /** Holds the PDFs of a board, loads them one after another and frees them when they leave. */
 export function useBoardDocs(onInkLoaded: (docId: string, strokes: InkStroke[]) => void) {
   const { consumePendingPdf, refreshRecentDocs } = useDocuments();
-  const [docs, setDocs] = useState<BoardDoc[]>([]);
+  const [docs, setShownDocs] = useState<BoardDoc[]>([]);
+  // Up to date before the next render, for code that places several PDFs in a row
+  const docsRef = useRef<BoardDoc[]>([]);
+  const setDocs = useCallback((edit: (prev: BoardDoc[]) => BoardDoc[]) => {
+    docsRef.current = edit(docsRef.current);
+    setShownDocs(docsRef.current);
+  }, []);
   // `run` goes up with every load, so a load that was overtaken or removed throws its result away
   const live = useRef(new Map<string, { run: number; pdf?: PDFDocumentProxy }>());
   const queue = useRef<Promise<void>>(Promise.resolve());
@@ -43,7 +49,7 @@ export function useBoardDocs(onInkLoaded: (docId: string, strokes: InkStroke[]) 
         d.docId === docId ? { ...d, ...(typeof patch === 'function' ? patch(d) : patch) } : d,
       ),
     );
-  }, []);
+  }, [setDocs]);
 
   /** Load or load again; settles when done, also when it failed (see `status`). */
   const reload = useCallback(
@@ -117,14 +123,14 @@ export function useBoardDocs(onInkLoaded: (docId: string, strokes: InkStroke[]) 
       ]);
       return reload(item.document_id);
     },
-    [reload],
+    [reload, setDocs],
   );
 
   const remove = useCallback((docId: string) => {
     void live.current.get(docId)?.pdf?.destroy().catch(() => {});
     live.current.delete(docId);
     setDocs((prev) => prev.filter((d) => d.docId !== docId));
-  }, []);
+  }, [setDocs]);
 
   useEffect(() => {
     const entries = live.current;
@@ -134,5 +140,5 @@ export function useBoardDocs(onInkLoaded: (docId: string, strokes: InkStroke[]) 
     };
   }, []);
 
-  return { docs, add, remove, reload, patchDoc };
+  return { docs, docsRef, add, remove, reload, patchDoc };
 }
