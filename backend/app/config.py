@@ -59,7 +59,6 @@ class Settings(BaseSettings):
     frontend_base_url: str = "http://localhost:5173"
     auth_rate_limit_per_minute: int = 15
     daily_upload_limit: int = 20
-    daily_ocr_limit: int = 10
     daily_ai_extract_limit: int = 30
     daily_translate_limit: int = 120
 
@@ -132,6 +131,11 @@ def validate_production_settings(settings: Settings) -> list[str]:
     if settings.default_owner_password == DEV_OWNER_PASSWORD_DEFAULT:
         warnings.append(
             "DEFAULT_OWNER_PASSWORD is still set to the development default; override it in production."
+        )
+
+    if settings.resolved_storage_mode == "local":
+        warnings.append(
+            "STORAGE_MODE resolves to local disk: PDFs are lost on redeploy unless that disk is persistent. Set the R2_* variables."
         )
 
     return warnings

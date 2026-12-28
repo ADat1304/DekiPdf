@@ -6,7 +6,6 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import validate_production_settings
 from app.database import engine, init_db_with_retry
-from app.services.ocr_service import is_ocr_available
 from app.services.notification_service import reminder_loop, should_start_reminder_loop
 from app.deps import logger, settings
 from app.routers import auth, boards, documents, flashcards, study, dashboard, vocab, notifications
@@ -59,7 +58,6 @@ def health_check() -> dict[str, object]:
         "default_provider": configured_provider,
         "db_dialect": engine.dialect.name,
         "storage_mode": settings.resolved_storage_mode,
-        "ocr_available": is_ocr_available(),
         "max_pdf_upload_mb": settings.max_pdf_upload_mb,
     }
 

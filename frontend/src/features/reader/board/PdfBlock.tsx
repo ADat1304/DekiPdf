@@ -7,7 +7,6 @@ import {
   MinusCircle,
   MoreHorizontal,
   RotateCw,
-  ScanText,
   Trash2,
 } from 'lucide-react';
 import type { AnnotationItem, InkStroke } from '../../../types/erd';
@@ -28,7 +27,6 @@ export const pageKey = (docId: string, page: number) => `${docId}:${page}`;
 
 export interface BlockActions {
   onExport: () => void;
-  onOcr: () => void;
   onSaveToFolder: () => void;
   onInsertPages: () => void;
   onDropPage: (page: number) => void;
@@ -189,16 +187,6 @@ export const PdfBlock: React.FC<PdfBlockProps> = ({
           {(busy || (status === 'loading' && pages.length > 0)) && (
             <LoadingSpinner size={14} label={busy} />
           )}
-          {status === 'ready' && doc && !doc.has_text_layer && !busy && (
-            <button
-              type="button"
-              className="pdf-block-ocr"
-              title="File là ảnh scan, chưa bôi đen chữ được. Chạy OCR để nhận diện chữ."
-              onClick={actions.onOcr}
-            >
-              <ScanText size={13} /> OCR
-            </button>
-          )}
           <div className="toolbar-more" ref={menuRef}>
             <button
               type="button"
@@ -229,16 +217,6 @@ export const PdfBlock: React.FC<PdfBlockProps> = ({
                     >
                       <Download size={15} /> Tải PDF đã vẽ
                     </button>
-                    {!doc.has_text_layer && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        disabled={Boolean(busy)}
-                        onClick={runAndClose(actions.onOcr)}
-                      >
-                        <ScanText size={15} /> Chạy OCR nhận diện chữ
-                      </button>
-                    )}
                     <button
                       type="button"
                       role="menuitem"

@@ -1,7 +1,7 @@
 # Bảng Chức Năng Dự Án DekiPdf & Roadmap Ưu Tiên
 
 **Dự án:** DekiPdf — Nền tảng đọc tài liệu PDF tiếng Anh, ghi chú, trích xuất AI và ôn tập Flashcard SRS theo lộ trình hằng ngày  
-**Kiến trúc:** React 18 + Vite + TypeScript + React Router | FastAPI + SQLAlchemy + MySQL 8.0 | OCRmyPDF + Tesseract | Cloudflare R2 | Gemini / OpenAI API  
+**Kiến trúc:** React 18 + Vite + TypeScript + React Router | FastAPI + SQLAlchemy + MySQL 8.0 | tesseract.js (OCR trong trình duyệt) | Cloudflare R2 | Gemini / OpenAI API  
 **Ngày cập nhật:** 2026-12-16
 
 ---
@@ -21,7 +21,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **LIB-01** | Quản lý Thư viện PDF đã lưu | Xem danh sách PDF đã mở (số trang, dung lượng, số đánh dấu, số cờ, số thẻ, nguồn Local/R2), mở lại đúng trạng thái cũ, xóa tài liệu. | `/library` · `GET /api/v1/documents`, `DELETE /api/v1/documents/{doc_id}` | Đã hoàn thành |
 | **LIB-02** | Upload PDF & Nhận diện trùng (Hash) | Tải file PDF từ máy tính (hoặc mở PDF mẫu), băm SHA-256 tự khôi phục dữ liệu cũ nếu đã từng mở file này. | `/library` · `POST /api/v1/documents/upload` | Đã hoàn thành |
-| **LIB-03** | Tự động OCR cho PDF scan ảnh | Phát hiện PDF không có lớp chữ (scan ảnh), chạy OCRmyPDF + Tesseract (`eng`) gắn text layer thật để bôi đen trực tiếp; hỗ trợ chạy OCR bổ sung cho file cũ. | `POST /api/v1/documents/upload`, `POST /api/v1/documents/{doc_id}/ocr` | Đã hoàn thành |
+| **LIB-03** | Tự động OCR cho PDF scan ảnh | Trang chỉ có ảnh scan được trình duyệt đọc chữ ngầm khi mở tới (tesseract.js, `eng`), để bôi đen trực tiếp; không cần cài gì ở server. | `frontend/src/services/ocr.ts` | Đã hoàn thành |
 | **DRV-01/02/03** | ~~Kết nối, chọn file và đồng bộ Google Drive~~ | Đã gỡ bỏ. File PDF lưu trên Cloudflare R2. | – | Đã gỡ |
 
 ### 1.3. Đọc PDF, Đánh dấu & Ghi chú / Vẽ tay (Reader)
@@ -63,7 +63,7 @@
 | **SET-02** | Tùy chỉnh Phím tắt bàn phím | Tự gán lại toàn bộ phím tắt (lật thẻ, đánh giá 1–4, chuyển trang PDF, công cụ vẽ...) và khôi phục mặc định. | `/settings` | Đã hoàn thành |
 | **UX-01** | Giao diện Mobile Responsive & Điều hướng Back | Bottom Tab Bar 4 mục cho điện thoại (`≤ 768px`), Drawer trượt thư mục trên `/study`, lưới nút SRS 2×2, hỗ trợ `100dvh` & `safe-area-inset-bottom`, nút Back quay đúng trang trước. | Toàn bộ ứng dụng | Đã hoàn thành |
 | **OPS-01** | Bảo vệ cấu hình Production & Docker/Nginx linh hoạt | `APP_ENV=production` tự kiểm tra fail-fast `AUTH_SECRET_KEY` và `CORS_ORIGINS` lúc khởi động; Backend Dockerfile hỗ trợ `${PORT:-8000}`; Frontend Nginx sinh cấu hình động theo `PORT` & `BACKEND_UPSTREAM` (chạy được cả Docker Compose lẫn standalone). | `backend/app/config.py`, `backend/Dockerfile`, `frontend/Dockerfile`, `frontend/docker-entrypoint-nginx.sh` | Đã hoàn thành |
-| **OPS-02** | Rate Limit API & Giới hạn Quota (`NEW-11`) | Chống brute-force đăng nhập/đăng ký theo IP (15 lần/phút → `429 Retry-After`), giới hạn dung lượng PDF (25MB → `413`), hạn mức ngày theo user trong bảng `user_daily_usage` (Upload 20, OCR 10, AI server-key 30; miễn quota nếu dùng API key cá nhân hoặc Heuristic). | `backend/app/services/rate_limit_service.py`, `user_daily_usage` | Đã hoàn thành |
+| **OPS-02** | Rate Limit API & Giới hạn Quota (`NEW-11`) | Chống brute-force đăng nhập/đăng ký theo IP (15 lần/phút → `429 Retry-After`), giới hạn dung lượng PDF (25MB → `413`), hạn mức ngày theo user trong bảng `user_daily_usage` (Upload 20, AI server-key 30; miễn quota nếu dùng API key cá nhân hoặc Heuristic). | `backend/app/services/rate_limit_service.py`, `user_daily_usage` | Đã hoàn thành |
 
 ---
 
@@ -95,4 +95,5 @@
 ---
 
 ### Lưu ý vận hành khi đưa ra Public Beta
-1. **Tác vụ nặng OCR (`LIB-03`):** `OCRmyPDF` tiêu thụ nhiều CPU/RAM — nên triển khai kèm **`NEW-11`** (giới hạn kích thước PDF & rate limit) ngay khi mở public.
+1. **Lưu PDF:** đặt các biến `R2_*`. Ổ đĩa của Render bị xóa sau mỗi lần deploy, nên lưu local ở đó sẽ mất file.
+2. **OCR (`LIB-03`):** chạy trên máy người dùng, server không tốn CPU/RAM; máy yếu và iPad sẽ đọc chậm hơn.

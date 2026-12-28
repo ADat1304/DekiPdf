@@ -7,7 +7,7 @@
 
 ## Tính năng chính
 
-- **Thư viện PDF:** upload, nhận diện file trùng, tự OCR cho PDF scan ảnh.
+- **Thư viện PDF:** upload, nhận diện file trùng, tự đọc chữ (OCR) trên trang scan ảnh ngay trong trình duyệt.
 - **Trang ghi chú:** một trang lớn, zoom 10–250%, đặt tối đa 10 PDF cạnh nhau và viết ở khoảng trống xung quanh. Trên PDF: highlight, ghi chú, cắm cờ, vẽ tay, gõ chữ và xuất PDF kèm nét vẽ.
 - **AI tạo flashcard:** gửi các mục đã cắm cờ sang Gemini hoặc OpenAI để chuẩn hóa thành cặp từ và nghĩa. Có bộ heuristic dự phòng khi không có API key.
 - **Review và xuất thẻ:** sửa thẻ, xuất ra Quizlet, Anki, CSV, Excel.
@@ -25,7 +25,7 @@ Danh sách đầy đủ có trong [docs/superpowers/BANG_CHUC_NANG_DEKIPDF.md](d
 | Frontend | React 18, Vite, TypeScript, React Router, pdfjs-dist |
 | Backend | FastAPI, SQLAlchemy 2, Alembic, httpx |
 | Database | MySQL 8 (TiDB Cloud khi deploy), SQLite khi chạy test |
-| Xử lý PDF | OCRmyPDF, Tesseract |
+| Xử lý PDF | pdf.js, pdf-lib, tesseract.js (OCR tiếng Anh, chạy trong trình duyệt) |
 | Dịch vụ ngoài | Cloudflare R2 (file PDF), Gemini / OpenAI, OneSignal, Google Apps Script (gửi email) |
 
 ## Cấu trúc thư mục
@@ -37,7 +37,7 @@ backend/
     config.py          đọc biến môi trường (Settings)
     models.py          các bảng SQLAlchemy
     routers/           endpoint: auth, boards, documents, flashcards, study, dashboard, vocab, notifications
-    services/          xử lý nghiệp vụ (AI, OCR, lưu trữ, SRS, dashboard, thông báo...)
+    services/          xử lý nghiệp vụ (AI, lưu trữ, SRS, dashboard, thông báo...)
     migrations/        Alembic, tự chạy khi app khởi động
   tests/               pytest
 frontend/
@@ -101,7 +101,7 @@ Danh sách đầy đủ, kèm giải thích, có trong `backend/.env.example` v�
 | `AUTH_SECRET_KEY` | Khóa ký JWT, tối thiểu 32 ký tự ngẫu nhiên |
 | `CORS_ORIGINS` | Các domain frontend được phép gọi API, cách nhau bằng dấu phẩy, không có `/` ở cuối |
 | `AI_PROVIDER`, `GEMINI_API_KEY`, `OPENAI_API_KEY` | AI dùng để tạo flashcard |
-| `STORAGE_MODE` | `auto`, `r2` hoặc `local`. `auto` ưu tiên R2 nếu đã điền đủ biến `R2_*` |
+| `STORAGE_MODE` | `auto`, `r2` hoặc `local`. `auto` dùng R2 nếu đã điền đủ biến `R2_*`, nếu không thì lưu trên ổ đĩa |
 | `R2_ENDPOINT_URL`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Nơi lưu file PDF trên Cloudflare R2 |
 | `MAX_USER_STORAGE_MB` | Tổng dung lượng PDF mỗi người dùng trên R2, mặc định 200, `0` là không giới hạn |
 | `ONESIGNAL_APP_ID`, `ONESIGNAL_REST_API_KEY` | Thông báo nhắc học. Để trống thì tắt tính năng |
@@ -162,6 +162,8 @@ cd backend
 
 Cloudflare → R2: tạo bucket (để private) và API token quyền **Object Read & Write** cho riêng bucket đó, rồi điền 4 biến `R2_*` trên Render.
 
+App không còn kết nối Google Drive. Tài liệu cũ từng lưu ở đó chỉ mở được khi còn bản sao trong `backend/storage/cache`; nếu không, tải lên lại đúng file PDF đó, ghi chú vẫn còn.
+
 ### Frontend trên Vercel
 
 1. Import repo, Root Directory `frontend`, preset Vite, Build Command `npm run build`, Output `dist`.
@@ -175,7 +177,7 @@ Cloudflare → R2: tạo bucket (để private) và API token quyền **Object R
 
 ### Giới hạn của gói miễn phí
 
-- Render Free có 512 MB RAM. OCR file PDF scan lớn có thể làm app khởi động lại.
+- OCR chạy trong trình duyệt. Lần đầu mở trang scan, trình duyệt tải bộ đọc chữ từ jsDelivr nên cần có mạng.
 - Nếu UptimeRobot ngừng gọi, backend sẽ ngủ sau 15 phút: request đầu tiên chờ khoảng 30 đến 60 giây, và thông báo nhắc học không được gửi trong lúc đó.
 - Vercel Hobby chỉ dành cho dự án phi thương mại.
 

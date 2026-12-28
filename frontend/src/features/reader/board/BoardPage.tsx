@@ -22,7 +22,6 @@ import {
   replaceBoardInk,
   replaceDocumentPages,
   replaceInkStrokesApi,
-  runDocumentOcr,
   runFlaggedExtraction,
   updateAnnotationApi,
 } from '../../../shared/api';
@@ -629,18 +628,6 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
           const { bytes, triggerPdfDownload, summary } = await drawnPdf(item);
           triggerPdfDownload(bytes, name);
           pushToast('success', `Đã xuất file "${name}" kèm ${summary}.`);
-        }),
-      onOcr: () =>
-        void runOn(docId, 'Đang OCR...', 'Lỗi chạy OCR', async () => {
-          pushToast('info', 'Đang chạy OCR nhận diện chữ cho tài liệu (có thể mất vài giây)...');
-          const { ocr_applied } = await runDocumentOcr(docId);
-          if (!ocr_applied) {
-            pushToast('info', 'Tài liệu này đã có text layer hoặc chưa chạy được OCR.');
-            return;
-          }
-          await reloadDoc(docId, true);
-          void refreshRecentDocs();
-          pushToast('success', 'OCR hoàn tất! Bây giờ bạn có thể bôi đen chữ trực tiếp trên trang PDF.');
         }),
       onSaveToFolder: () => doc && openSaveToFolder(doc, item.draftCount),
       onInsertPages: () => setInsertInto(docId),

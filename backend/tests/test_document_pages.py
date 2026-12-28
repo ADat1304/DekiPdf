@@ -24,7 +24,7 @@ class Notebook:
         self.doc = self.client.post(
             "/api/v1/documents/upload",
             files={"file": ("Chương 1.pdf", self.original, "application/pdf")},
-            data={"total_pages": "3", "has_text_layer": "true", "auto_ocr": "false"},
+            data={"total_pages": "3", "has_text_layer": "true"},
         ).json()["document"]
         self.url = f"/api/v1/documents/{self.doc['id']}"
         for page in (1, 2, 3):
@@ -167,7 +167,7 @@ def test_original_pdf_opens_as_a_new_document_after_inserting(book):
     res = book.client.post(
         "/api/v1/documents/upload",
         files={"file": ("a.pdf", book.original, "application/pdf")},
-        data={"total_pages": "3", "has_text_layer": "true", "auto_ocr": "false"},
+        data={"total_pages": "3", "has_text_layer": "true"},
     ).json()
     assert res["is_restored"] is False
     assert res["document"]["id"] != book.doc["id"]

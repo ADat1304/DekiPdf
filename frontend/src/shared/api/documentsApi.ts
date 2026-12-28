@@ -27,28 +27,18 @@ export async function uploadDocument(params: {
   fileName: string;
   totalPages: number;
   hasTextLayer: boolean;
-  autoOcr?: boolean;
-}): Promise<{ document: PdfDocument; is_restored: boolean; ocr_applied: boolean }> {
+}): Promise<{ document: PdfDocument; is_restored: boolean }> {
   const form = new FormData();
   form.append('file', new Blob([params.buffer], { type: 'application/pdf' }), params.fileName);
   form.append('total_pages', String(params.totalPages));
   form.append('has_text_layer', String(params.hasTextLayer));
-  form.append('auto_ocr', String(params.autoOcr ?? true));
 
   const res = await authFetch('/api/v1/documents/upload', {
     method: 'POST',
     body: form,
   });
   if (!res.ok) throw new Error(await parseError(res, 'Lỗi upload PDF'));
-  return (await res.json()) as { document: PdfDocument; is_restored: boolean; ocr_applied: boolean };
-}
-
-export async function runDocumentOcr(
-  docId: string,
-): Promise<{ document: PdfDocument; ocr_applied: boolean }> {
-  const res = await authFetch(`/api/v1/documents/${docId}/ocr`, { method: 'POST' });
-  if (!res.ok) throw new Error(await parseError(res, 'Lỗi chạy OCR cho PDF'));
-  return (await res.json()) as { document: PdfDocument; ocr_applied: boolean };
+  return (await res.json()) as { document: PdfDocument; is_restored: boolean };
 }
 
 export async function fetchDocumentWorkspace(docId: string): Promise<DocumentWorkspaceData> {

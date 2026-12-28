@@ -127,6 +127,7 @@ class PdfDocument(Base):
     has_text_layer = Column(Boolean, nullable=False, default=True)
     storage_type = Column(SqlEnum("local", "gdrive", "r2", name="storage_type_enum"), nullable=False, default="local")
     storage_ref = Column(String(512), nullable=False)
+    # Unused since Google Drive was removed, like the other drive columns; kept so no data is dropped
     owns_drive_file = Column(Boolean, nullable=False, default=True, server_default="1")
     last_export_preset_id = Column(
         String(36),

@@ -22,7 +22,7 @@ def _upload(client: TestClient) -> str:
     res = client.post(
         "/api/v1/documents/upload",
         files={"file": ("ink.pdf", b"%PDF-1.4\n" + uuid.uuid4().bytes, "application/pdf")},
-        data={"total_pages": "1", "has_text_layer": "true", "auto_ocr": "false"},
+        data={"total_pages": "1", "has_text_layer": "true"},
     )
     return res.json()["document"]["id"]
 

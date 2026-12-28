@@ -101,7 +101,6 @@
   cursor: grabbing;
 }
 
-.pdf-block-ocr,
 .pdf-block-menu-btn {
   display: inline-flex;
   align-items: center;
@@ -118,12 +117,7 @@
   cursor: pointer;
 }
 
-.pdf-block-ocr {
-  background: rgba(0, 0, 0, 0.1);
-}
-
-.pdf-block-menu-btn:hover,
-.pdf-block-ocr:hover {
+.pdf-block-menu-btn:hover {
   background: rgba(0, 0, 0, 0.16);
 }
 

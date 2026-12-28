@@ -57,7 +57,7 @@ def test_note_title_and_content_can_be_edited(monkeypatch, tmp_path):
         "/api/v1/documents/upload",
         headers=headers,
         files={"file": ("note-edit.pdf", b"%PDF-1.4\n%note-edit\n", "application/pdf")},
-        data={"total_pages": "1", "has_text_layer": "true", "auto_ocr": "false"},
+        data={"total_pages": "1", "has_text_layer": "true"},
     )
     assert up.status_code == 200, up.text
     doc_id = up.json()["document"]["id"]

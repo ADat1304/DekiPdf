@@ -13,7 +13,6 @@ import {
 import type { NotebookPart } from '../../services/notebook';
 import { isPdfFile } from '../../shared/utils/notebookFiles';
 import { useAuth } from './AuthProvider';
-import { usePreferences } from './PreferencesProvider';
 import { useToast } from './ToastProvider';
 
 export function isManualDeckDoc(
@@ -68,7 +67,6 @@ const DocumentsContext = createContext<DocumentsContextValue | null>(null);
 export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const navigate = useNavigate();
   const { currentUser, backendInfo } = useAuth();
-  const { preferences } = usePreferences();
   const { pushToast } = useToast();
 
   const [recentDocs, setRecentDocs] = useState<DocumentSummary[]>([]);
@@ -154,22 +152,15 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       try {
         const { loadPdfFromBuffer } = await import('../../services/pdfService');
         let loaded = await loadPdfFromBuffer(buffer);
-        if (!loaded.hasTextLayer && preferences.autoOcrOnUpload && backendInfo?.ocr) {
-          pushToast(
-            'info',
-            'Phát hiện PDF scan ảnh — đang chạy OCR tạo text layer (vui lòng đợi vài giây)...',
-          );
-        }
-
-        const { document: savedDoc, is_restored, ocr_applied } = await uploadDocument({
+        const { document: savedDoc, is_restored } = await uploadDocument({
           buffer,
           fileName,
           totalPages: loaded.totalPages,
           hasTextLayer: loaded.hasTextLayer,
-          autoOcr: preferences.autoOcrOnUpload,
         });
 
-        if (ocr_applied || (is_restored && !loaded.hasTextLayer && savedDoc.has_text_layer)) {
+        // The saved copy may already hold text that was read from the scan on the server
+        if (is_restored && !loaded.hasTextLayer && savedDoc.has_text_layer) {
           void loaded.pdfDoc.destroy().catch(() => {});
           const ocrBuffer = await fetchDocumentPdfBuffer(savedDoc.id);
           loaded = await loadPdfFromBuffer(ocrBuffer);
@@ -184,12 +175,7 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         void refreshRecentDocs();
 
         const storageLabel = savedDoc.storage_type === 'r2' ? 'Cloudflare R2' : 'Server Disk';
-        if (ocr_applied) {
-          pushToast(
-            'success',
-            `Đã OCR xong "${savedDoc.title}" (${savedDoc.total_pages} trang) và lưu lên ${storageLabel}. Bạn có thể bôi đen chữ ngay!`,
-          );
-        } else if (is_restored) {
+        if (is_restored) {
           pushToast('info', `Đã nhận diện & khôi phục dữ liệu đã lưu cho "${savedDoc.title}".`);
         } else {
           pushToast(
@@ -202,7 +188,7 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setIsUploadingPdf(false);
       }
     },
-    [backendInfo?.ocr, destroyPendingPdf, preferences.autoOcrOnUpload, pushToast, refreshRecentDocs],
+    [destroyPendingPdf, pushToast, refreshRecentDocs],
   );
 
   const uploadAndOpenPdf = useCallback(

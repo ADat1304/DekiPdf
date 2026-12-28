@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { TextLayer, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist';
 import type { AnnotationItem, InkPoint, InkStroke, NormalizedRect } from '../../../types/erd';
+import { usePreferences } from '../../../app/providers/PreferencesProvider';
+import { isScan, ocrPage } from '../../../services/ocr';
 import { computeSelectionRects } from '../../../services/pdfService';
 import type { Box } from '../board/layout';
 import { InkLayer, type InkTools } from './InkLayer';
@@ -56,6 +58,8 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
   ...inkTools
 }) => {
   const { scale, activeTool } = inkTools;
+  const { autoOcrOnUpload: autoOcr } = usePreferences().preferences;
+  const [ocrState, setOcrState] = useState<'reading' | 'failed' | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textLayerRef = useRef<HTMLDivElement | null>(null);
@@ -136,16 +140,31 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
 
     async function renderText() {
       const page = await pdfDoc.getPage(pageNumber);
-      const textContent = await page.getTextContent();
-      const container = textLayerRef.current;
-      if (cancelled || !container) return;
-      container.innerHTML = '';
-      textLayer = new TextLayer({
-        textContentSource: textContent,
-        container,
-        viewport: page.getViewport({ scale: 1 }),
-      });
-      await textLayer.render();
+      const show = async (textContent: Awaited<ReturnType<typeof page.getTextContent>>) => {
+        const container = textLayerRef.current;
+        if (cancelled || !container) return;
+        container.innerHTML = '';
+        textLayer = new TextLayer({
+          textContentSource: textContent,
+          container,
+          viewport: page.getViewport({ scale: 1 }),
+        });
+        await textLayer.render();
+      };
+
+      const ownText = await page.getTextContent();
+      await show(ownText);
+      if (cancelled || !autoOcr || !(await isScan(page, ownText)) || cancelled) return;
+
+      setOcrState('reading');
+      try {
+        const ocrText = await ocrPage(page, pdfDoc, () => !cancelled);
+        if (ocrText) await show(ocrText);
+        if (!cancelled) setOcrState(null);
+      } catch (err) {
+        if (!cancelled) setOcrState('failed');
+        throw err;
+      }
     }
 
     renderText().catch((err) => {
@@ -155,8 +174,9 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
     return () => {
       cancelled = true;
       textLayer?.cancel();
+      setOcrState(null);
     };
-  }, [pdfDoc, pageNumber]);
+  }, [pdfDoc, pageNumber, autoOcr]);
 
   const handleMouseUp = () => {
     if (activeTool !== 'select') return;
@@ -348,7 +368,11 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
           })}
       </div>
 
-      <div className="pdf-page-badge">Trang {pageNumber}</div>
+      <div className="pdf-page-badge">
+        Trang {pageNumber}
+        {ocrState === 'reading' && ' · Đang đọc chữ...'}
+        {ocrState === 'failed' && ' · Chưa đọc được chữ'}
+      </div>
     </div>
   );
 };

@@ -68,8 +68,7 @@ def test_production_env_accepts_valid_config_and_warns_on_default_owner_password
         default_owner_password="dekipdf123",
     )
     warnings = validate_production_settings(s_warn)
-    assert len(warnings) == 1
-    assert "DEFAULT_OWNER_PASSWORD" in warnings[0]
+    assert any("DEFAULT_OWNER_PASSWORD" in w for w in warnings)
 
     s_clean = Settings(
         _env_file=None,
@@ -77,5 +76,6 @@ def test_production_env_accepts_valid_config_and_warns_on_default_owner_password
         auth_secret_key=strong_secret,
         cors_origins="https://dekipdf.example.com",
         default_owner_password="strong-custom-owner-password!",
+        storage_mode="r2",
     )
     assert validate_production_settings(s_clean) == []

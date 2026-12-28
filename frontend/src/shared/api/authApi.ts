@@ -6,7 +6,6 @@ export interface HealthStatus {
   default_provider: string;
   db_dialect?: string;
   storage_mode?: string;
-  ocr_available?: boolean;
   max_pdf_upload_mb?: number;
 }
 

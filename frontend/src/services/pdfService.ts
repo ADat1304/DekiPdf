@@ -1,6 +1,7 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { NormalizedRect } from '../types/erd';
+import { getOcrText } from './ocr';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.js?v=4.10.38';
 
@@ -62,12 +63,12 @@ export async function getPagePlainText(
   pageNumber: number,
   cache: Map<number, string>,
 ): Promise<string> {
+  const ocrText = getOcrText(pdfDoc, pageNumber);
   const cached = cache.get(pageNumber);
-  if (cached !== undefined) {
+  if (cached !== undefined && !ocrText) {
     return cached;
   }
-  const page = await pdfDoc.getPage(pageNumber);
-  const content = await page.getTextContent();
+  const content = ocrText ?? (await (await pdfDoc.getPage(pageNumber)).getTextContent());
   const pageText = content.items
     .map((item) => ('str' in item ? item.str : ''))
     .join(' ')

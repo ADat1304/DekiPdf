@@ -401,7 +401,7 @@ def remove_card_from_vocab_file(
     card_id: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-) -> dict[str, object]:
+) -> dict[str, bool]:
     vf = _get_owned_vocab_file(db, file_id, current_user.id)
 
     link = (

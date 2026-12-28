@@ -36,10 +36,11 @@ class PdfStorageService:
 
     def __init__(self, settings: Settings):
         self.settings = settings
-        self.local_pdf_dir = Path(settings.local_storage_dir) / "pdfs"
-        # Copies the removed Google Drive storage left behind, still readable
-        self.cache_dir = Path(settings.local_storage_dir) / "cache"
+        self.base_dir = Path(settings.local_storage_dir)
+        self.local_pdf_dir = self.base_dir / "pdfs"
+        self.cache_dir = self.base_dir / "cache"
         self.local_pdf_dir.mkdir(parents=True, exist_ok=True)
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
 
     def _r2(self):
         if not self.settings.has_r2_credentials:
@@ -71,6 +72,9 @@ class PdfStorageService:
         local_file.write_bytes(content)
         return ("local", str(local_file))
 
+    def has_old_drive_copy(self, file_hash: str) -> bool:
+        return (self.cache_dir / f"{file_hash}.pdf").exists()
+
     def load_pdf(
         self,
         *,
@@ -86,6 +90,15 @@ class PdfStorageService:
             except client.exceptions.NoSuchKey as exc:
                 raise FileNotFoundError("Không tìm thấy file PDF trên R2.") from exc
             return obj["Body"].read()
+
+        if storage_type == "gdrive":
+            # Saved before Google Drive support was removed: only a copy on disk can be left
+            if not self.has_old_drive_copy(file_hash):
+                raise FileNotFoundError(
+                    "File này lưu trên Google Drive, nơi app không còn kết nối. "
+                    "Hãy tải lên lại đúng file PDF đó để dùng tiếp, ghi chú vẫn còn."
+                )
+            return (self.cache_dir / f"{file_hash}.pdf").read_bytes()
 
         path = Path(storage_ref)
         if not path.exists():

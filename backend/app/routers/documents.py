@@ -23,7 +23,6 @@ from app.schemas import (
     AnnotationCreateIn,
     AnnotationOut,
     AnnotationUpdateIn,
-    DocumentOcrOut,
     DocumentSummaryOut,
     DocumentUpdateIn,
     DocumentUploadOut,
@@ -35,7 +34,6 @@ from app.schemas import (
     InkStrokeUpdateIn,
     PdfDocumentOut,
 )
-from app.services.ocr_service import is_ocr_available, run_ocr_on_pdf_bytes
 from app.services.rate_limit_service import (
     consume_daily_quota,
 )
@@ -53,7 +51,7 @@ from app.deps import (
 router = APIRouter()
 
 
-# --- Documents & PDF Storage (MySQL + Cloudflare R2) ---
+# --- Documents & PDF Storage ---
 
 
 @router.get("/api/v1/documents", response_model=list[DocumentSummaryOut])
@@ -118,7 +116,6 @@ async def upload_document(
     file: UploadFile = File(...),
     total_pages: int = Form(1),
     has_text_layer: bool = Form(True),
-    auto_ocr: bool = Form(True),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> DocumentUploadOut:
@@ -135,6 +132,17 @@ async def upload_document(
     )
 
     if existing:
+        if existing.storage_type == "gdrive" and not _get_storage().has_old_drive_copy(file_hash):
+            # Its file is out of reach on Google Drive, so keep this one
+            _check_user_storage(db, current_user.id, len(content), replaced=existing)
+            try:
+                existing.storage_type, existing.storage_ref = await asyncio.to_thread(
+                    _get_storage().save_pdf, file_hash=f"{current_user.id[:8]}_{file_hash}", content=content
+                )
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=f"Lỗi lưu file PDF: {exc}") from exc
+            existing.file_size_bytes = len(content)
+            existing.has_text_layer = False  # the lost file may have been through the old server OCR, this one was not
         existing.last_opened_at = now
         existing.total_pages = max(1, total_pages)
         existing.has_text_layer = bool(existing.has_text_layer or has_text_layer)
@@ -143,7 +151,6 @@ async def upload_document(
         return DocumentUploadOut(
             document=PdfDocumentOut.model_validate(existing),
             is_restored=True,
-            ocr_applied=False,
         )
 
     file_name = Path(file.filename or "document.pdf").name
@@ -159,30 +166,13 @@ async def upload_document(
         detail=f"Bạn đã đạt giới hạn tải lên {settings.daily_upload_limit} file PDF mới hôm nay. Vui lòng thử lại vào ngày mai.",
     )
 
-    final_content = content
-    ocr_applied = False
-    if not has_text_layer and auto_ocr and is_ocr_available():
-        consume_daily_quota(
-            db,
-            current_user.id,
-            "ocr",
-            settings.daily_ocr_limit,
-            detail=f"Bạn đã đạt giới hạn chạy OCR {settings.daily_ocr_limit} lượt hôm nay. Bạn vẫn có thể tắt Tự động OCR trong Cài đặt.",
-        )
-        try:
-            final_content, ocr_applied = await asyncio.to_thread(run_ocr_on_pdf_bytes, content)
-            if ocr_applied:
-                has_text_layer = True
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"Lỗi OCR PDF scan: {exc}") from exc
-
     storage = _get_storage()
     storage_key = f"{current_user.id[:8]}_{file_hash}"
     try:
         storage_type, storage_ref = await asyncio.to_thread(
             storage.save_pdf,
             file_hash=storage_key,
-            content=final_content,
+            content=content,
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Lỗi lưu file PDF: {exc}") from exc
@@ -192,7 +182,7 @@ async def upload_document(
         file_hash=file_hash,
         file_name=file_name,
         title=title,
-        file_size_bytes=len(final_content),
+        file_size_bytes=len(content),
         total_pages=max(1, total_pages),
         has_text_layer=has_text_layer,
         storage_type=storage_type,
@@ -207,77 +197,6 @@ async def upload_document(
     return DocumentUploadOut(
         document=PdfDocumentOut.model_validate(doc),
         is_restored=False,
-        ocr_applied=ocr_applied,
-    )
-
-
-@router.post("/api/v1/documents/{doc_id}/ocr", response_model=DocumentOcrOut)
-async def ocr_existing_document(
-    doc_id: str,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-) -> DocumentOcrOut:
-    if not is_ocr_available():
-        raise HTTPException(
-            status_code=501,
-            detail="Máy chủ chưa cài đặt OCRmyPDF / Tesseract (chạy qua Docker để có sẵn OCR).",
-        )
-
-    doc = _get_owned_doc(db, doc_id, current_user.id)
-    consume_daily_quota(
-        db,
-        current_user.id,
-        "ocr",
-        settings.daily_ocr_limit,
-        detail=f"Bạn đã đạt giới hạn chạy OCR {settings.daily_ocr_limit} lượt hôm nay. Vui lòng thử lại vào ngày mai.",
-    )
-
-    storage = _get_storage()
-    try:
-        raw_bytes = await asyncio.to_thread(
-            storage.load_pdf,
-            file_hash=doc.file_hash,
-            storage_type=doc.storage_type,
-            storage_ref=doc.storage_ref,
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Không thể tải PDF để OCR: {exc}") from exc
-
-    try:
-        ocr_bytes, ocr_applied = await asyncio.to_thread(run_ocr_on_pdf_bytes, raw_bytes)
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Lỗi OCR PDF scan: {exc}") from exc
-
-    if ocr_applied:
-        old_type = doc.storage_type
-        old_ref = doc.storage_ref
-        try:
-            new_type, new_ref = await asyncio.to_thread(
-                storage.save_pdf,
-                file_hash=doc.file_hash,
-                content=ocr_bytes,
-            )
-        except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"Lỗi lưu PDF sau khi OCR: {exc}") from exc
-
-        doc.storage_type = new_type
-        doc.storage_ref = new_ref
-        doc.file_size_bytes = len(ocr_bytes)
-        doc.has_text_layer = True
-        db.commit()
-        db.refresh(doc)
-
-        # The old file goes last, so a failed commit never leaves the document without its file
-        if old_type != "local" and old_ref != new_ref:
-            await asyncio.to_thread(
-                storage.delete_pdf,
-                storage_type=old_type,
-                storage_ref=old_ref,
-            )
-
-    return DocumentOcrOut(
-        document=PdfDocumentOut.model_validate(doc),
-        ocr_applied=ocr_applied,
     )
 
 

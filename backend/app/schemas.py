@@ -116,12 +116,6 @@ class DocumentSummaryOut(PdfDocumentOut):
 class DocumentUploadOut(BaseModel):
     document: PdfDocumentOut
     is_restored: bool
-    ocr_applied: bool = False
-
-
-class DocumentOcrOut(BaseModel):
-    document: PdfDocumentOut
-    ocr_applied: bool
 
 
 class DocumentUpdateIn(BaseModel):

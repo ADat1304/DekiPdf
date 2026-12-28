@@ -120,7 +120,7 @@ def test_upload_endpoint_enforces_pdf_size_and_daily_quota(db_session, monkeypat
     r_big = client.post(
         "/api/v1/documents/upload",
         files={"file": ("big.pdf", big_pdf, "application/pdf")},
-        data={"total_pages": "1", "has_text_layer": "true", "auto_ocr": "false"},
+        data={"total_pages": "1", "has_text_layer": "true"},
     )
     assert r_big.status_code == 413
 
@@ -134,7 +134,7 @@ def test_upload_endpoint_enforces_pdf_size_and_daily_quota(db_session, monkeypat
     r1 = client.post(
         "/api/v1/documents/upload",
         files={"file": ("one.pdf", pdf1, "application/pdf")},
-        data={"total_pages": "1", "has_text_layer": "true", "auto_ocr": "false"},
+        data={"total_pages": "1", "has_text_layer": "true"},
     )
     assert r1.status_code == 200, r1.text
 
@@ -142,7 +142,7 @@ def test_upload_endpoint_enforces_pdf_size_and_daily_quota(db_session, monkeypat
     r1_dup = client.post(
         "/api/v1/documents/upload",
         files={"file": ("one.pdf", pdf1, "application/pdf")},
-        data={"total_pages": "1", "has_text_layer": "true", "auto_ocr": "false"},
+        data={"total_pages": "1", "has_text_layer": "true"},
     )
     assert r1_dup.status_code == 200 and r1_dup.json()["is_restored"] is True
 
@@ -150,7 +150,7 @@ def test_upload_endpoint_enforces_pdf_size_and_daily_quota(db_session, monkeypat
     r2 = client.post(
         "/api/v1/documents/upload",
         files={"file": ("two.pdf", pdf2, "application/pdf")},
-        data={"total_pages": "1", "has_text_layer": "true", "auto_ocr": "false"},
+        data={"total_pages": "1", "has_text_layer": "true"},
     )
     assert r2.status_code == 429
 

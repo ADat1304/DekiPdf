@@ -16,7 +16,7 @@ def _upload(client) -> dict:
     return client.post(
         "/api/v1/documents/upload",
         files={"file": ("a.pdf", _pdf(), "application/pdf")},
-        data={"total_pages": "2", "has_text_layer": "true", "auto_ocr": "false"},
+        data={"total_pages": "2", "has_text_layer": "true"},
     ).json()["document"]
 
 

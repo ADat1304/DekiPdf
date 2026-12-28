@@ -250,10 +250,10 @@ export const SettingsPage: React.FC = () => {
 
                   <label className="setting-toggle-row" htmlFor="pref-auto-ocr">
                     <div className="setting-toggle-copy">
-                      <strong>Tự động chạy OCR (Tesseract) khi mở PDF scan ảnh</strong>
+                      <strong>Tự động đọc chữ (OCR) trên trang scan ảnh</strong>
                       <span>
-                        Tự động gắn lớp chữ thật cho file PDF chỉ có ảnh khi upload để bạn có thể
-                        bôi đen tạo Highlight và lấy ngữ cảnh.
+                        Trình duyệt đọc chữ tiếng Anh trên từng trang bạn mở, để bạn bôi đen và tạo
+                        Highlight được. Lần đầu cần có mạng.
                       </span>
                     </div>
                     <input
@@ -485,10 +485,6 @@ export const SettingsPage: React.FC = () => {
                     <strong>
                       {backendInfo?.storage === 'r2' ? 'Cloudflare R2' : 'Local Server'}
                     </strong>
-                  </div>
-                  <div className="system-stat-item">
-                    <span>Bộ máy OCR</span>
-                    <strong>{backendInfo?.ocr ? 'OCRmyPDF + Tesseract' : 'Chưa bật'}</strong>
                   </div>
                   <div className="system-stat-item">
                     <span>AI mặc định (.env)</span>

@@ -60,7 +60,7 @@ def _post_pdf(client, content):
     return client.post(
         "/api/v1/documents/upload",
         files={"file": ("a.pdf", content, "application/pdf")},
-        data={"has_text_layer": "true", "auto_ocr": "false"},
+        data={"has_text_layer": "true"},
     )
 
 
@@ -83,20 +83,6 @@ def test_missing_r2_object_is_404(r2):
     doc = _upload(client)
     r2.clear()
     assert _file(client, doc).status_code == 404
-
-
-def test_ocr_of_the_same_pdf_by_two_users_keeps_separate_files(r2, monkeypatch):
-    monkeypatch.setattr(documents_module, "is_ocr_available", lambda: True)
-    monkeypatch.setattr(documents_module, "run_ocr_on_pdf_bytes", lambda raw: (raw + b"ocr", True))
-    content = _pdf()
-    clients = [_client(), _client()]
-    docs = [_post_pdf(c, content).json()["document"] for c in clients]
-    for c, d in zip(clients, docs):
-        c.post(f"/api/v1/documents/{d['id']}/ocr").raise_for_status()
-    assert len(r2) == 2  # the two files from before the OCR are gone
-
-    clients[0].delete(f"/api/v1/documents/{docs[0]['id']}").raise_for_status()
-    assert _file(clients[1], docs[1]).content == content + b"ocr"
 
 
 def test_upload_over_the_user_storage_limit_is_refused(r2, monkeypatch):

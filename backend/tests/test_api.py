@@ -271,7 +271,7 @@ def test_ink_strokes_crud_and_workspace():
     upload_res = client.post(
         "/api/v1/documents/upload",
         files={"file": ("ink-test.pdf", b"%PDF-1.4\n%ink-test-bytes\n", "application/pdf")},
-        data={"total_pages": "2", "has_text_layer": "true", "auto_ocr": "false"},
+        data={"total_pages": "2", "has_text_layer": "true"},
     )
     assert upload_res.status_code == 200
     doc_id = upload_res.json()["document"]["id"]
@@ -471,7 +471,7 @@ def test_study_overview_recent_decks_and_srs_progress(monkeypatch, tmp_path):
         up = client.post(
             "/api/v1/documents/upload",
             files={"file": ("overview-doc.pdf", b"%PDF-1.4\n%overview-doc\n", "application/pdf")},
-            data={"total_pages": "1", "has_text_layer": "true", "auto_ocr": "false"},
+            data={"total_pages": "1", "has_text_layer": "true"},
         )
         assert up.status_code == 200
         doc_id = up.json()["document"]["id"]
@@ -565,13 +565,13 @@ def test_auth_register_login_and_cross_user_isolation(monkeypatch, tmp_path):
         "/api/v1/documents/upload",
         headers=headers_a,
         files={"file": ("shared.pdf", shared_pdf, "application/pdf")},
-        data={"total_pages": "1", "has_text_layer": "true", "auto_ocr": "false"},
+        data={"total_pages": "1", "has_text_layer": "true"},
     )
     up_b = anon.post(
         "/api/v1/documents/upload",
         headers=headers_b,
         files={"file": ("shared.pdf", shared_pdf, "application/pdf")},
-        data={"total_pages": "1", "has_text_layer": "true", "auto_ocr": "false"},
+        data={"total_pages": "1", "has_text_layer": "true"},
     )
     assert up_a.status_code == 200
     assert up_b.status_code == 200
