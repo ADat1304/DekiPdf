@@ -273,7 +273,6 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
     try {
       const res = await importExcelToVocabFileApi(activeVocabFileInfo.file.id, file);
       await refreshFolders();
-      await refreshRecentDocs();
       await study.loadDeck();
       const skipNote = res.skipped_count > 0 ? ` (bỏ qua ${res.skipped_count} dòng trùng/thiếu)` : '';
       pushToast('success', `Đã nhập ${res.imported_count} thẻ từ Excel${skipNote}.`);

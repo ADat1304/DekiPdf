@@ -180,9 +180,8 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
     setActiveDoc(activeDoc?.doc ?? null);
     setActiveDocStats({
       flaggedCount: activeDoc?.annotations.filter((a) => a.is_flagged).length ?? 0,
-      draftCount: activeDoc?.draftCount ?? 0,
     });
-  }, [activeDoc?.annotations, activeDoc?.doc, activeDoc?.draftCount, setActiveDoc, setActiveDocStats]);
+  }, [activeDoc?.annotations, activeDoc?.doc, setActiveDoc, setActiveDocStats]);
 
   useEffect(() => {
     let cancelled = false;

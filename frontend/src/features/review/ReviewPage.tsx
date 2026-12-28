@@ -86,8 +86,8 @@ export const ReviewPage: React.FC = () => {
   useEffect(() => {
     if (!doc) return;
     setActiveDoc(doc);
-    setActiveDocStats({ flaggedCount, draftCount: drafts.length });
-  }, [doc, drafts.length, flaggedCount, setActiveDoc, setActiveDocStats]);
+    setActiveDocStats({ flaggedCount });
+  }, [doc, flaggedCount, setActiveDoc, setActiveDocStats]);
 
   const debouncedDraftSync = useKeyedDebouncedCallback(
     async (draftId: string) => {

@@ -169,6 +169,7 @@ export interface DocumentSummary extends PdfDocument {
   annotation_count: number;
   flagged_count: number;
   draft_count: number;
+  deck_card_count: number;
 }
 
 export interface InkPoint {

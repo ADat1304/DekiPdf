@@ -101,3 +101,17 @@ def test_adding_a_card_moves_the_deck_up():
     )
     client.post(f"/api/v1/vocab/files/{first['id']}/cards", json={"term": "x", "definition": "y"}).raise_for_status()
     assert client.get("/api/v1/vocab/folders").json()[0]["files"][0]["id"] == first["id"]
+
+
+def test_deck_card_count_skips_loose_cards_and_counts_a_shared_card_once():
+    client = _client()
+    doc = _upload(client)
+    folder = client.post("/api/v1/vocab/folders", json={"name": "f"}).json()
+    client.post("/api/v1/study/cards", json={"document_id": doc["id"], "term": "a", "definition": "b"}).raise_for_status()
+    for name in ("one", "two"):  # both decks take the same card
+        client.post(
+            f"/api/v1/vocab/folders/{folder['id']}/files", json={"name": name, "document_id": doc["id"]}
+        ).raise_for_status()
+    client.post("/api/v1/study/cards", json={"document_id": doc["id"], "term": "c", "definition": "d"}).raise_for_status()
+    summary = client.get("/api/v1/documents").json()[0]
+    assert (summary["draft_count"], summary["deck_card_count"]) == (2, 1)

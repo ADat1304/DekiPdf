@@ -11,7 +11,7 @@ import type { StudyOutletContext } from './studyContext';
 
 export const StudyLayout: React.FC = () => {
   const location = useLocation();
-  const { recentDocs } = useDocuments();
+  const { recentDocs, refreshRecentDocs } = useDocuments();
   const { pushToast } = useToast();
 
   const [overview, setOverview] = useState<StudyOverview | null>(null);
@@ -22,6 +22,7 @@ export const StudyLayout: React.FC = () => {
   const isLearnMode = useMemo(() => isStudyLearnPath(location.pathname), [location.pathname]);
 
   const refreshFolders = useCallback(async () => {
+    void refreshRecentDocs(); // the header badge counts the cards in decks
     try {
       const data = await fetchStudyOverview(getLocalDateIso());
       setOverview(data);
@@ -36,7 +37,7 @@ export const StudyLayout: React.FC = () => {
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Lỗi tải tổng quan học tập');
     }
-  }, [pushToast]);
+  }, [pushToast, refreshRecentDocs]);
 
   useEffect(() => {
     void refreshFolders();

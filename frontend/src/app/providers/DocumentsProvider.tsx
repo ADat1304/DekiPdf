@@ -30,7 +30,6 @@ export interface PendingLoadedPdf {
 
 export interface ActiveDocStats {
   flaggedCount: number;
-  draftCount: number;
 }
 
 export interface SaveToFolderTarget {
@@ -77,7 +76,6 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [activeDoc, setActiveDoc] = useState<PdfDocument | null>(null);
   const [activeDocStats, setActiveDocStats] = useState<ActiveDocStats>({
     flaggedCount: 0,
-    draftCount: 0,
   });
   const [isUploadingPdf, setIsUploadingPdf] = useState(false);
   const [notebookFiles, setNotebookFiles] = useState<File[] | null>(null);
@@ -106,7 +104,7 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (!currentUser) {
       setRecentDocs([]);
       setActiveDoc(null);
-      setActiveDocStats({ flaggedCount: 0, draftCount: 0 });
+      setActiveDocStats({ flaggedCount: 0 });
       setSaveToFolderTarget(null);
       setNotebookFiles(null);
       destroyPendingPdf();
@@ -146,7 +144,7 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const clearActiveDoc = useCallback(() => {
     setActiveDoc(null);
-    setActiveDocStats({ flaggedCount: 0, draftCount: 0 });
+    setActiveDocStats({ flaggedCount: 0 });
     destroyPendingPdf();
   }, [destroyPendingPdf]);
 

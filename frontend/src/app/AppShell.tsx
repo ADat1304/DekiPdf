@@ -59,7 +59,7 @@ export const AppShell: React.FC = () => {
     isStudyLearnPath(location.pathname) || location.pathname === '/dashboard/synthesis';
   const isReaderRoute = /^\/(reader|board)\//.test(location.pathname);
   const hasSelectedPdf = Boolean(activeDoc && !isManualDeckDoc(activeDoc));
-  const totalSavedFlashcards = recentDocs.reduce((sum, d) => sum + d.draft_count, 0);
+  const deckCardCount = recentDocs.reduce((sum, d) => sum + d.deck_card_count, 0);
 
   // Only show the sub-header Back bar on child routes of top-level sections (/dashboard, /library, /study)
   const parentRoute = (() => {
@@ -183,7 +183,7 @@ export const AppShell: React.FC = () => {
                       <GraduationCap size={15} /> Học Flashcard
                     </>
                   ),
-                  badge: activeDoc ? activeDocStats.draftCount : totalSavedFlashcards,
+                  badge: deckCardCount,
                 },
               ]}
             />
@@ -306,11 +306,7 @@ export const AppShell: React.FC = () => {
           >
             <GraduationCap size={18} />
             <span>Flashcard</span>
-            {(activeDoc ? activeDocStats.draftCount : totalSavedFlashcards) > 0 && (
-              <span className="mobile-nav-badge">
-                {activeDoc ? activeDocStats.draftCount : totalSavedFlashcards}
-              </span>
-            )}
+            {deckCardCount > 0 && <span className="mobile-nav-badge">{deckCardCount}</span>}
           </button>
           <button
             type="button"

@@ -17,6 +17,7 @@ from app.models import (
     PdfInkStroke,
     User,
     utcnow,
+    VocabFileCard,
 )
 from app.schemas import (
     AnnotationCreateIn,
@@ -89,6 +90,14 @@ def list_documents(
         .all()
     )
 
+    deck_card_counts = dict(
+        db.query(FlashcardDraft.document_id, func.count(FlashcardDraft.id.distinct()))
+        .join(VocabFileCard, VocabFileCard.card_id == FlashcardDraft.id)
+        .filter(FlashcardDraft.document_id.in_(doc_ids), FlashcardDraft.review_status != "superseded")
+        .group_by(FlashcardDraft.document_id)
+        .all()
+    )
+
     result: list[DocumentSummaryOut] = []
     for d in docs:
         base = PdfDocumentOut.model_validate(d).model_dump()
@@ -98,6 +107,7 @@ def list_documents(
                 annotation_count=ann_counts.get(d.id, 0),
                 flagged_count=flagged_counts.get(d.id, 0),
                 draft_count=draft_counts.get(d.id, 0),
+                deck_card_count=deck_card_counts.get(d.id, 0),
             )
         )
     return result

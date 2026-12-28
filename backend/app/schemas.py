@@ -110,6 +110,7 @@ class DocumentSummaryOut(PdfDocumentOut):
     annotation_count: int = 0
     flagged_count: int = 0
     draft_count: int = 0
+    deck_card_count: int = 0  # cards that are in at least one deck
 
 
 class DocumentUploadOut(BaseModel):

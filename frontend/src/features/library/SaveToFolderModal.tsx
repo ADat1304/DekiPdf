@@ -5,7 +5,7 @@ import { useDocuments } from '../../app/providers/DocumentsProvider';
 import { useToast } from '../../app/providers/ToastProvider';
 
 export const SaveToFolderModal: React.FC = () => {
-  const { saveToFolderTarget, closeSaveToFolder } = useDocuments();
+  const { saveToFolderTarget, closeSaveToFolder, refreshRecentDocs } = useDocuments();
   const { pushToast } = useToast();
 
   const [saveFolders, setSaveFolders] = useState<VocabFolder[]>([]);
@@ -67,6 +67,7 @@ export const SaveToFolderModal: React.FC = () => {
         document_id: doc.id,
       });
       closeSaveToFolder();
+      void refreshRecentDocs();
       pushToast(
         'success',
         `Đã lưu bộ thẻ "${res.file.name}" (${res.imported_count} thẻ) vào thư mục "${targetFolderName}".`,
