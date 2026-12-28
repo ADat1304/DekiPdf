@@ -1,10 +1,10 @@
 // Lucian UX/UI Prompt #403 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#403
 // Lucian UX/UI Prompt #404 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#404
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
-import { BookOpen, FlaskConical, LogIn, UserPlus } from 'lucide-react';
-import type { AuthConfig, AuthTokenResponse } from '../../types/erd';
-import { fetchAuthConfig, googleAuthApi, loginApi, registerApi, setAuthToken } from '../../shared/api';
+import { Link, useNavigate } from 'react-router';
+import { FlaskConical, LogIn, UserPlus } from 'lucide-react';
+import type { AuthTokenResponse } from '../../types/erd';
+import { loginApi, registerApi, setAuthToken } from '../../shared/api';
 import { useAuth } from '../../app/providers/AuthProvider';
 import { ThemeToggleButton } from '../../shared/components/ThemeToggleButton';
 import { SlidingPillTabs } from '../../shared/components/SlidingPillTabs';
@@ -38,8 +38,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
 
   const [submitState, setSubmitState] = useState<'idle' | 'busy' | 'ok'>('idle');
   const [liveStatus, setLiveStatus] = useState('');
-  const [authConfig, setAuthConfig] = useState<AuthConfig | null>(null);
-  const googleBtnRef = useRef<HTMLDivElement | null>(null);
   const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const nameInputRef = useRef<HTMLInputElement | null>(null);
@@ -58,75 +56,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
       if (successTimerRef.current) clearTimeout(successTimerRef.current);
     };
   }, []);
-
-  useEffect(() => {
-    let active = true;
-    fetchAuthConfig().then((cfg) => {
-      if (active) setAuthConfig(cfg);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!authConfig?.google_enabled || !authConfig.google_client_id) return;
-    const clientId = authConfig.google_client_id;
-
-    const renderGoogleButton = () => {
-      const gsi = window.google?.accounts?.id;
-      const container = googleBtnRef.current;
-      if (!gsi || !container) return;
-      container.innerHTML = '';
-      gsi.initialize({
-        client_id: clientId,
-        callback: async (response) => {
-          if (!response.credential) {
-            setError('Không nhận được mã xác thực từ Google.');
-            return;
-          }
-          setSubmitState('busy');
-          setError(null);
-          try {
-            const res = await googleAuthApi(response.credential);
-            setAuthToken(res.access_token);
-            setAuthenticatedUser(res.user);
-          } catch (err) {
-            setSubmitState('idle');
-            setError(err instanceof Error ? err.message : 'Đăng nhập Google thất bại.');
-          }
-        },
-      });
-      gsi.renderButton(container, {
-        theme: 'outline',
-        size: 'large',
-        width: 340,
-        text: mode === 'register' ? 'signup_with' : 'continue_with',
-        shape: 'rectangular',
-        locale: 'vi',
-      });
-    };
-
-    if (window.google?.accounts?.id) {
-      renderGoogleButton();
-      return;
-    }
-
-    const existingScript = document.querySelector<HTMLScriptElement>(
-      'script[src="https://accounts.google.com/gsi/client"]',
-    );
-    if (existingScript) {
-      existingScript.addEventListener('load', renderGoogleButton, { once: true });
-      return;
-    }
-
-    const script = document.createElement('script');
-    script.src = 'https://accounts.google.com/gsi/client';
-    script.async = true;
-    script.defer = true;
-    script.onload = renderGoogleButton;
-    document.head.appendChild(script);
-  }, [authConfig, mode, setAuthenticatedUser]);
 
   // #404 Password strength rules & 4-segment meter (register mode)
   const pwRules = useMemo(() => {
@@ -383,6 +312,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
             </button>
           </div>
 
+          {mode === 'login' && (
+            <Link className="auth-forgot-link" to="/forgot-password" state={{ email: email.trim() }}>
+              Quên mật khẩu?
+            </Link>
+          )}
+
           {mode === 'register' && (
             <div className="u404-block" data-lv={pwRules.score}>
               <div className="u404-st">
@@ -449,34 +384,21 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
           </p>
         </form>
 
-        <div className="auth-divider">
-          <span>hoặc</span>
-        </div>
-
         {mode === 'login' && (
-          <button
-            type="button"
-            className="btn-secondary-full"
-            disabled={submitState !== 'idle'}
-            onClick={() => void handleDemoLogin()}
-          >
-            <FlaskConical size={15} aria-hidden="true" /> Dùng thử với tài khoản demo
-          </button>
-        )}
-
-        <div className="auth-google-section">
-          {authConfig?.google_enabled ? (
-            <div ref={googleBtnRef} className="auth-google-btn-host" />
-          ) : (
-            <div className="auth-google-hint">
-              <BookOpen size={14} />
-              <span>
-                Đăng nhập / Đăng ký bằng Google sẽ tự kích hoạt ngay khi thêm{' '}
-                <code>GOOGLE_AUTH_CLIENT_ID</code> vào <code>backend/.env</code>.
-              </span>
+          <>
+            <div className="auth-divider">
+              <span>hoặc</span>
             </div>
-          )}
-        </div>
+            <button
+              type="button"
+              className="btn-secondary-full"
+              disabled={submitState !== 'idle'}
+              onClick={() => void handleDemoLogin()}
+            >
+              <FlaskConical size={15} aria-hidden="true" /> Dùng thử với tài khoản demo
+            </button>
+          </>
+        )}
       </div>
     </div>
   );

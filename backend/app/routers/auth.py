@@ -1,28 +1,31 @@
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
 from app.database import get_db
 from app.models import (
     User,
     utcnow,
 )
 from app.schemas import (
-    AuthConfigOut,
     AuthLoginIn,
     AuthRegisterIn,
     AuthTokenOut,
-    GoogleAuthIn,
+    ForgotPasswordIn,
+    ResetPasswordIn,
     UserOut,
 )
 from app.services.auth_service import (
     create_access_token,
+    create_password_reset_token,
+    decode_password_reset_token,
     hash_password,
-    verify_google_id_token,
+    password_fingerprint,
     verify_password,
 )
+from app.services.email_service import is_email_configured, send_password_reset
 from app.services.rate_limit_service import (
+    auth_rate_limiter,
     enforce_ip_rate_limit,
 )
 from fastapi import APIRouter
@@ -35,13 +38,6 @@ router = APIRouter()
 
 
 # --- Authentication Endpoints ---
-
-
-@router.get("/api/v1/auth/config", response_model=AuthConfigOut)
-def get_auth_config() -> AuthConfigOut:
-    cfg = get_settings()
-    cid = cfg.google_auth_client_id.strip() or None
-    return AuthConfigOut(google_client_id=cid, google_enabled=bool(cid))
 
 
 @router.post("/api/v1/auth/register", response_model=AuthTokenOut)
@@ -77,7 +73,7 @@ def register_user(
     db.add(user)
     db.commit()
     db.refresh(user)
-    token = create_access_token(user.id, user.email)
+    token = create_access_token(user.id, user.email, password_hash=user.password_hash)
     return AuthTokenOut(access_token=token, user=UserOut.model_validate(user))
 
 
@@ -102,13 +98,35 @@ def login_user(
     user.last_login_at = utcnow()
     db.commit()
     db.refresh(user)
-    token = create_access_token(user.id, user.email)
+    token = create_access_token(user.id, user.email, password_hash=user.password_hash)
     return AuthTokenOut(access_token=token, user=UserOut.model_validate(user))
 
 
-@router.post("/api/v1/auth/google", response_model=AuthTokenOut)
-async def login_with_google(
-    payload: GoogleAuthIn,
+@router.post("/api/v1/auth/forgot-password", status_code=204)
+def forgot_password(
+    payload: ForgotPasswordIn,
+    request: Request,
+    background: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> None:
+    """Same answer whether or not the account exists, so nobody can probe who is registered."""
+    if not is_email_configured():
+        raise HTTPException(status_code=503, detail="Chức năng gửi email chưa được bật. Vui lòng liên hệ quản trị viên.")
+    too_many = "Bạn yêu cầu quá nhiều lần. Vui lòng đợi 15 phút rồi thử lại."
+    enforce_ip_rate_limit(request, bucket="forgot", limit=10, window_seconds=900, detail=too_many)
+    email = payload.email.strip().lower()
+    if auth_rate_limiter.check_and_hit(f"forgot-email:{email}", limit=3, window_seconds=900) is not None:
+        raise HTTPException(status_code=429, detail=too_many)
+
+    user = db.query(User).filter(User.email == email, User.is_active.is_(True)).first()
+    # built-in accounts (demo, owner) use .local addresses that can only bounce
+    if user and not email.endswith(".local"):
+        background.add_task(send_password_reset, user.email, create_password_reset_token(user.id, user.password_hash))
+
+
+@router.post("/api/v1/auth/reset-password", response_model=AuthTokenOut)
+def reset_password(
+    payload: ResetPasswordIn,
     request: Request,
     db: Session = Depends(get_db),
 ) -> AuthTokenOut:
@@ -117,49 +135,22 @@ async def login_with_google(
         bucket="auth",
         limit=settings.auth_rate_limit_per_minute,
         window_seconds=60,
-        detail="Bạn thử đăng nhập quá nhiều lần. Vui lòng đợi một lát rồi thử lại.",
+        detail="Bạn thử quá nhiều lần. Vui lòng đợi một lát rồi thử lại.",
     )
-    cfg = get_settings()
+    invalid = HTTPException(status_code=400, detail="Liên kết không hợp lệ, đã hết hạn hoặc đã được dùng.")
     try:
-        info = await verify_google_id_token(payload.id_token, cfg.google_auth_client_id)
+        claims = decode_password_reset_token(payload.token)
     except ValueError as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
+        raise invalid from exc
+    user = db.query(User).filter(User.id == claims["sub"], User.is_active.is_(True)).with_for_update().first()
+    if not user or claims.get("pwd") != password_fingerprint(user.password_hash):
+        raise invalid
 
-    sub = str(info["sub"])
-    email = str(info["email"]).lower()
-    display_name = str(info["name"] or email.split("@")[0])
-    picture = info.get("picture")
-    now = utcnow()
-
-    user = db.query(User).filter(User.google_sub == sub).first()
-    if not user:
-        user = db.query(User).filter(User.email == email).first()
-        if user:
-            user.google_sub = sub
-            user.auth_provider = "both" if user.password_hash else "google"
-            if picture and not user.avatar_url:
-                user.avatar_url = picture
-        else:
-            user = User(
-                email=email,
-                password_hash=None,
-                google_sub=sub,
-                display_name=display_name,
-                avatar_url=picture,
-                auth_provider="google",
-                is_active=True,
-                created_at=now,
-                last_login_at=now,
-            )
-            db.add(user)
-
-    if not user.is_active:
-        raise HTTPException(status_code=401, detail="Tài khoản đã bị khóa.")
-
-    user.last_login_at = now
+    user.password_hash = hash_password(payload.password)
+    user.last_login_at = utcnow()
     db.commit()
     db.refresh(user)
-    token = create_access_token(user.id, user.email)
+    token = create_access_token(user.id, user.email, password_hash=user.password_hash)
     return AuthTokenOut(access_token=token, user=UserOut.model_validate(user))
 
 

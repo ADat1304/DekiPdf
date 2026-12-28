@@ -14,7 +14,7 @@
 - **Học flashcard:** đánh giá Quên / Khó / Tốt / Dễ theo SM-2, phát âm UK/US kèm IPA, thư mục từ vựng, nhập/xuất Excel.
 - **Tổng quan hằng ngày:** chuỗi ngày học, lịch tháng, lộ trình ôn 1 → 3 → 7 → 14 → 30 → 60 ngày, tự dời lịch khi bỏ lỡ.
 - **Thông báo nhắc học (OneSignal Web Push):** buổi sáng báo số bộ thẻ cần ôn, buổi tối nhắc lại nếu hôm nay chưa học.
-- **Đa người dùng:** đăng nhập email/mật khẩu hoặc Google, dữ liệu tách riêng theo từng tài khoản.
+- **Đa người dùng:** đăng nhập email/mật khẩu, quên mật khẩu qua email, dữ liệu tách riêng theo từng tài khoản.
 
 Danh sách đầy đủ có trong [docs/superpowers/BANG_CHUC_NANG_DEKIPDF.md](docs/superpowers/BANG_CHUC_NANG_DEKIPDF.md).
 
@@ -26,7 +26,7 @@ Danh sách đầy đủ có trong [docs/superpowers/BANG_CHUC_NANG_DEKIPDF.md](d
 | Backend | FastAPI, SQLAlchemy 2, Alembic, httpx |
 | Database | MySQL 8 (TiDB Cloud khi deploy), SQLite khi chạy test |
 | Xử lý PDF | OCRmyPDF, Tesseract |
-| Dịch vụ ngoài | Google Drive OAuth2 và Picker, Gemini / OpenAI, OneSignal |
+| Dịch vụ ngoài | Google Drive OAuth2 và Picker, Gemini / OpenAI, OneSignal, Brevo |
 
 ## Cấu trúc thư mục
 
@@ -106,7 +106,8 @@ Danh sách đầy đủ, kèm giải thích, có trong `backend/.env.example` v�
 | `MAX_USER_STORAGE_MB` | Tổng dung lượng PDF mỗi người dùng trên R2, mặc định 200, `0` là không giới hạn |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI`, `GOOGLE_PICKER_API_KEY` | Kết nối Google Drive cho từng người dùng |
 | `ONESIGNAL_APP_ID`, `ONESIGNAL_REST_API_KEY` | Thông báo nhắc học. Để trống thì tắt tính năng |
-| `FRONTEND_BASE_URL` | Domain frontend, dùng làm link khi bấm vào thông báo |
+| `BREVO_API_KEY`, `MAIL_FROM` | Gửi email đặt lại mật khẩu qua Brevo. `MAIL_FROM` phải là sender đã xác minh trong Brevo. Để trống thì tắt tính năng |
+| `FRONTEND_BASE_URL` | Domain frontend, dùng làm link trong thông báo và email đặt lại mật khẩu |
 
 **Frontend (`frontend/.env`)**
 
@@ -151,7 +152,7 @@ cd backend
 
 1. New → **Web Service** → chọn repo, branch `main`.
 2. Language **Docker**, Root Directory `backend`, Health Check Path `/api/v1/health`.
-3. Đặt biến môi trường: `APP_ENV=production`, `DATABASE_URL`, `AUTH_SECRET_KEY`, `CORS_ORIGINS`, `FRONTEND_BASE_URL`, `STORAGE_MODE=r2`, các biến `R2_*`, Google, AI và OneSignal.
+3. Đặt biến môi trường: `APP_ENV=production`, `DATABASE_URL`, `AUTH_SECRET_KEY`, `CORS_ORIGINS`, `FRONTEND_BASE_URL`, `STORAGE_MODE=r2`, các biến `R2_*`, Google, AI, OneSignal, `BREVO_API_KEY` và `MAIL_FROM` (gói Free của Render chặn cổng SMTP nên email đi qua API HTTPS).
 4. `DATABASE_URL` cho TiDB phải bật SSL:
    ```
    mysql+pymysql://USER:PASSWORD@HOST:4000/dekipdf?charset=utf8mb4&ssl_ca=/etc/ssl/certs/ca-certificates.crt&ssl_verify_cert=true&ssl_verify_identity=true

@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from 'react-router';
 import { useAuth } from './providers/AuthProvider';
 import { AppShell } from './AppShell';
 import { AuthPage } from '../features/auth/AuthPage';
+import { ForgotPasswordPage, ResetPasswordPage } from '../features/auth/PasswordResetPages';
 import { OpenReader } from '../features/reader/board/OpenReader';
 import { LibraryPage } from '../features/library/LibraryPage';
 import { SettingsPage } from '../features/settings/SettingsPage';
@@ -40,6 +41,8 @@ export const AppRouter: React.FC = () => {
       <Routes>
         <Route path="/login" element={<AuthPage mode="login" />} />
         <Route path="/register" element={<AuthPage mode="register" />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
     );
@@ -48,6 +51,8 @@ export const AppRouter: React.FC = () => {
   return (
     <Suspense fallback={<RouteFallback />}>
       <Routes>
+        {/* an emailed link must also work in a browser that is still signed in */}
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route element={<AppShell />}>
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/dashboard/synthesis" element={<DailySynthesisPage />} />

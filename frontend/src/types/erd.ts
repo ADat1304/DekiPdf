@@ -127,11 +127,6 @@ export interface StudyOverview {
   total_due: number;
 }
 
-export interface AuthConfig {
-  google_client_id: string | null;
-  google_enabled: boolean;
-}
-
 export interface AuthUser {
   id: string;
   email: string;

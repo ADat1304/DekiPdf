@@ -7,7 +7,6 @@ import secrets
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
-import httpx
 
 from app.config import get_settings
 
@@ -44,10 +43,17 @@ def verify_password(password: str, stored_hash: str | None) -> bool:
         return False
 
 
+def password_fingerprint(password_hash: str | None) -> str:
+    """Changes with the password; keyed, so a token never reveals anything about the stored hash."""
+    key = get_settings().auth_secret_key.encode("utf-8")
+    return hmac.new(key, (password_hash or "").encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+
+
 def create_access_token(
     user_id: str,
     email: str,
     *,
+    password_hash: str | None = None,
     secret_key: str | None = None,
     expires_hours: int | None = None,
 ) -> str:
@@ -62,6 +68,7 @@ def create_access_token(
     payload = {
         "sub": user_id,
         "email": email,
+        "pwd": password_fingerprint(password_hash),
         "iat": int(now.timestamp()),
         "exp": int(exp.timestamp()),
     }
@@ -73,8 +80,8 @@ def create_access_token(
     return f"{header_b64}.{payload_b64}.{_b64url_encode(sig)}"
 
 
-def decode_access_token(token: str, *, secret_key: str | None = None) -> dict[str, Any]:
-    """Decode and verify an HS256 JWT access token. Raises ValueError on invalid/expired token."""
+def _decode_token(token: str, *, purpose: str | None, secret_key: str | None = None) -> dict[str, Any]:
+    """Verify an HS256 token issued for `purpose` (None = login session). Raises ValueError otherwise."""
     settings = get_settings()
     key = (secret_key or settings.auth_secret_key).encode("utf-8")
 
@@ -103,44 +110,14 @@ def decode_access_token(token: str, *, secret_key: str | None = None) -> dict[st
 
     if not payload.get("sub"):
         raise ValueError("Token thiếu thông tin người dùng.")
+    if payload.get("purpose") != purpose:
+        raise ValueError("Token không hợp lệ.")
     return payload
 
 
-async def verify_google_id_token(id_token: str, expected_client_id: str) -> dict[str, str | None]:
-    """Verify a Google Identity Services ID token via Google's tokeninfo endpoint."""
-    if not expected_client_id.strip():
-        raise ValueError("Đăng nhập Google chưa được cấu hình (thiếu GOOGLE_AUTH_CLIENT_ID).")
-
-    try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            resp = await client.get(
-                "https://oauth2.googleapis.com/tokeninfo",
-                params={"id_token": id_token},
-            )
-    except Exception as exc:
-        raise ValueError(f"Không thể kết nối xác thực Google: {exc}") from exc
-
-    if resp.status_code != 200:
-        raise ValueError("Google ID Token không hợp lệ hoặc đã hết hạn.")
-
-    data = resp.json()
-    if data.get("aud") != expected_client_id.strip():
-        raise ValueError("Google Client ID không khớp.")
-
-    email_verified = str(data.get("email_verified", "")).lower() == "true"
-    email = str(data.get("email") or "").strip().lower()
-    sub = str(data.get("sub") or "").strip()
-    if not email or not sub or not email_verified:
-        raise ValueError("Tài khoản Google chưa xác minh email.")
-
-    name = str(data.get("name") or email.split("@")[0]).strip()
-    picture = str(data.get("picture") or "").strip() or None
-    return {
-        "sub": sub,
-        "email": email,
-        "name": name,
-        "picture": picture,
-    }
+def decode_access_token(token: str, *, secret_key: str | None = None) -> dict[str, Any]:
+    """Decode and verify an HS256 JWT access token. Raises ValueError on invalid/expired token."""
+    return _decode_token(token, purpose=None, secret_key=secret_key)
 
 
 def _get_fernet(secret_key: str | None = None) -> Fernet:
@@ -160,21 +137,22 @@ def decrypt_secret(ciphertext: str, *, secret_key: str | None = None) -> str:
         raise ValueError("Không thể giải mã token đã lưu.") from exc
 
 
-def create_oauth_state(
+def _create_purpose_token(
+    purpose: str,
     user_id: str,
-    return_origin: str,
+    claims: dict[str, str],
     *,
+    ttl_minutes: int,
     secret_key: str | None = None,
-    ttl_minutes: int = 10,
 ) -> str:
     settings = get_settings()
     key = (secret_key or settings.auth_secret_key).encode("utf-8")
     now = datetime.now(timezone.utc)
     header_b64 = _b64url_encode(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode("utf-8"))
     payload = {
-        "purpose": "gdrive_oauth",
+        "purpose": purpose,
         "sub": user_id,
-        "origin": return_origin,
+        **claims,
         "exp": int((now + timedelta(minutes=ttl_minutes)).timestamp()),
     }
     payload_b64 = _b64url_encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
@@ -182,8 +160,33 @@ def create_oauth_state(
     return f"{header_b64}.{payload_b64}.{_b64url_encode(sig)}"
 
 
+def create_oauth_state(
+    user_id: str,
+    return_origin: str,
+    *,
+    secret_key: str | None = None,
+    ttl_minutes: int = 10,
+) -> str:
+    return _create_purpose_token(
+        "gdrive_oauth", user_id, {"origin": return_origin}, ttl_minutes=ttl_minutes, secret_key=secret_key
+    )
+
+
 def decode_oauth_state(state: str, *, secret_key: str | None = None) -> dict[str, Any]:
-    payload = decode_access_token(state, secret_key=secret_key)
-    if payload.get("purpose") != "gdrive_oauth":
-        raise ValueError("OAuth state không hợp lệ.")
-    return payload
+    return _decode_token(state, purpose="gdrive_oauth", secret_key=secret_key)
+
+
+PASSWORD_RESET_TTL_MINUTES = 30
+
+
+def create_password_reset_token(
+    user_id: str, password_hash: str | None, *, ttl_minutes: int = PASSWORD_RESET_TTL_MINUTES
+) -> str:
+    """Single use without a table: it carries the current password's fingerprint, which the reset changes."""
+    return _create_purpose_token(
+        "password_reset", user_id, {"pwd": password_fingerprint(password_hash)}, ttl_minutes=ttl_minutes
+    )
+
+
+def decode_password_reset_token(token: str) -> dict[str, Any]:
+    return _decode_token(token, purpose="password_reset")

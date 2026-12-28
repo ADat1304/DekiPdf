@@ -1,4 +1,4 @@
-import type { AuthConfig, AuthTokenResponse, AuthUser, PdfDocument } from '../../types/erd';
+import type { AuthTokenResponse, AuthUser, PdfDocument } from '../../types/erd';
 import { authFetch, clearAuthToken, getAuthToken, parseError } from './client';
 
 export interface HealthStatus {
@@ -17,16 +17,6 @@ export async function checkBackendHealth(): Promise<HealthStatus | null> {
     return (await res.json()) as HealthStatus;
   } catch {
     return null;
-  }
-}
-
-export async function fetchAuthConfig(): Promise<AuthConfig> {
-  try {
-    const res = await authFetch('/api/v1/auth/config');
-    if (!res.ok) return { google_client_id: null, google_enabled: false };
-    return (await res.json()) as AuthConfig;
-  } catch {
-    return { google_client_id: null, google_enabled: false };
   }
 }
 
@@ -57,13 +47,22 @@ export async function loginApi(payload: {
   return (await res.json()) as AuthTokenResponse;
 }
 
-export async function googleAuthApi(idToken: string): Promise<AuthTokenResponse> {
-  const res = await authFetch('/api/v1/auth/google', {
+export async function forgotPasswordApi(email: string): Promise<void> {
+  const res = await authFetch('/api/v1/auth/forgot-password', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id_token: idToken }),
+    body: JSON.stringify({ email }),
   });
-  if (!res.ok) throw new Error(await parseError(res, 'Đăng nhập Google thất bại'));
+  if (!res.ok) throw new Error(await parseError(res, 'Không gửi được yêu cầu'));
+}
+
+export async function resetPasswordApi(payload: { token: string; password: string }): Promise<AuthTokenResponse> {
+  const res = await authFetch('/api/v1/auth/reset-password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Không đặt lại được mật khẩu'));
   return (await res.json()) as AuthTokenResponse;
 }
 

@@ -600,11 +600,6 @@ class StudyOverviewOut(BaseModel):
 # --- Authentication & Multi-User ---
 
 
-class AuthConfigOut(BaseModel):
-    google_client_id: str | None = None
-    google_enabled: bool = False
-
-
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -628,8 +623,13 @@ class AuthLoginIn(BaseModel):
     password: str = Field(..., min_length=1, max_length=128)
 
 
-class GoogleAuthIn(BaseModel):
-    id_token: str = Field(..., min_length=10)
+class ForgotPasswordIn(BaseModel):
+    email: str = Field(..., min_length=3, max_length=255)
+
+
+class ResetPasswordIn(BaseModel):
+    token: str = Field(..., min_length=10, max_length=1024)
+    password: str = Field(..., min_length=6, max_length=128)
 
 
 class AuthTokenOut(BaseModel):

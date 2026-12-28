@@ -5,7 +5,6 @@ from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
 import app.main as main_module
-import app.routers.auth as auth_router
 from app.database import init_db_with_retry
 from app.main import app
 
@@ -522,7 +521,7 @@ def test_auth_service_password_and_jwt():
         decode_access_token(expired, secret_key="unit-secret")
 
 
-def test_auth_register_login_google_and_cross_user_isolation(monkeypatch, tmp_path):
+def test_auth_register_login_and_cross_user_isolation(monkeypatch, tmp_path):
     from app.config import get_settings
 
     settings = get_settings()
@@ -532,7 +531,7 @@ def test_auth_register_login_google_and_cross_user_isolation(monkeypatch, tmp_pa
     anon = TestClient(app)
     assert anon.get("/api/v1/documents").status_code == 401
     assert anon.get("/api/v1/study/overview").status_code == 401
-    assert anon.get("/api/v1/auth/config").status_code == 200
+    assert anon.post("/api/v1/auth/google", json={"id_token": "removed-sign-in"}).status_code == 404
 
     uid_a = uuid.uuid4().hex[:8]
     uid_b = uuid.uuid4().hex[:8]
@@ -556,24 +555,12 @@ def test_auth_register_login_google_and_cross_user_isolation(monkeypatch, tmp_pa
     ).status_code == 401
     assert anon.get("/api/v1/auth/me", headers=headers_a).json()["email"] == email_a
 
-    # Google Sign-In: link to existing email_a -> auth_provider becomes 'both'
-    async def fake_verify_google(id_token: str, expected_client_id: str):
-        if id_token == "token-alice-google":
-            return {"sub": f"gsub-{uid_a}", "email": email_a, "name": "Alice G", "picture": "https://img/a.png"}
-        return {"sub": f"gsub-{uid_b}", "email": email_b, "name": "Bob Google", "picture": None}
-
-    monkeypatch.setattr(auth_router, "verify_google_id_token", fake_verify_google)
-    g_link = anon.post("/api/v1/auth/google", json={"id_token": "token-alice-google"})
-    assert g_link.status_code == 200
-    assert g_link.json()["user"]["email"] == email_a
-    assert g_link.json()["user"]["auth_provider"] == "both"
-
-    # Google Sign-In: brand new User B
-    g_new = anon.post("/api/v1/auth/google", json={"id_token": "token-bob-google"})
-    assert g_new.status_code == 200
-    assert g_new.json()["user"]["email"] == email_b
-    assert g_new.json()["user"]["auth_provider"] == "google"
-    headers_b = {"Authorization": f"Bearer {g_new.json()['access_token']}"}
+    reg_b = anon.post(
+        "/api/v1/auth/register",
+        json={"email": email_b, "password": "passwordB1", "display_name": "Bob"},
+    )
+    assert reg_b.status_code == 200
+    headers_b = {"Authorization": f"Bearer {reg_b.json()['access_token']}"}
 
     # Both User A and User B upload the EXACT same PDF bytes -> both succeed independently
     shared_pdf = f"%PDF-1.4\n%shared-pdf-{uid_a}\n".encode("utf-8")

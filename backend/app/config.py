@@ -51,13 +51,16 @@ class Settings(BaseSettings):
     # Authentication & Multi-User
     auth_secret_key: str = DEV_AUTH_SECRET_DEFAULT
     auth_token_expire_hours: int = 168
-    google_auth_client_id: str = ""
     default_owner_email: str = "owner@dekipdf.local"
     default_owner_password: str = DEV_OWNER_PASSWORD_DEFAULT
 
     # Rate Limiting & Daily Quotas (0 = unlimited)
     max_pdf_upload_mb: int = 25
     max_user_storage_mb: int = 200  # PDFs in R2, per user
+
+    # Password-reset email; empty = the feature answers 503
+    brevo_api_key: str = ""
+    mail_from: str = ""
 
     onesignal_app_id: str = ""
     onesignal_rest_api_key: str = ""
@@ -92,7 +95,7 @@ class Settings(BaseSettings):
     def resolved_google_app_id(self) -> str:
         if self.google_app_id.strip():
             return self.google_app_id.strip()
-        cid = self.google_client_id.strip() or self.google_auth_client_id.strip()
+        cid = self.google_client_id.strip()
         if "-" in cid:
             prefix = cid.split("-", 1)[0]
             if prefix.isdigit():

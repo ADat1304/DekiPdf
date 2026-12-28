@@ -12,8 +12,9 @@
 | Mã | Chức năng | Mô tả chi tiết | Route UI / API chính | Trạng thái |
 | :--- | :--- | :--- | :--- | :--- |
 | **AUTH-01** | Đăng ký / Đăng nhập Email & Mật khẩu | Tạo tài khoản mới, hash mật khẩu bằng `scrypt`, cấp JWT HS256 Bearer Token, tự kiểm tra phiên khi mở lại app. | `/login`, `/register` · `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/auth/me` | Đã hoàn thành |
-| **AUTH-02** | Đăng ký / Đăng nhập bằng Google | Tích hợp Google Identity Services (ID Token), tự tạo tài khoản mới hoặc tự liên kết nếu trùng email đã đăng ký (`auth_provider = both`). | `/login`, `/register` · `GET /api/v1/auth/config`, `POST /api/v1/auth/google` | Đã hoàn thành |
+| **AUTH-02** | ~~Đăng ký / Đăng nhập bằng Google~~ | Đã gỡ bỏ. Tài khoản từng tạo bằng Google vẫn còn dữ liệu và tự đặt mật khẩu qua AUTH-04. Kết nối Google Drive (DRV) không bị ảnh hưởng. | – | Đã gỡ |
 | **AUTH-03** | Cô lập dữ liệu đa người dùng (FK) | Mọi bảng gốc (`pdf_documents`, `vocab_folders`, `export_presets`, `study_sessions`, `daily_study_plans`, `deck_study_schedules`) đều gắn `user_id -> users.id`; ràng buộc `UNIQUE(user_id, file_hash)` cho phép nhiều người cùng tải 1 file PDF độc lập. | Toàn bộ `/api/v1/*` qua dependency `get_current_user` | Đã hoàn thành |
+| **AUTH-04** | Quên mật khẩu qua email | Gửi liên kết đặt lại mật khẩu qua Brevo (hiệu lực 30 phút, dùng một lần, không cần bảng riêng); đổi xong thì các phiên đăng nhập cũ hết hiệu lực. Trả lời giống nhau dù email có tồn tại hay không. | `/forgot-password`, `/reset-password` · `POST /api/v1/auth/forgot-password`, `POST /api/v1/auth/reset-password` | Đã hoàn thành |
 
 ### 1.2. Thư viện Tài liệu & Kết nối Google Drive Cá Nhân
 | Mã | Chức năng | Mô tả chi tiết | Route UI / API chính | Trạng thái |
@@ -76,7 +77,7 @@
 | **NEW-11** | ~~**Rate Limit API & Giới hạn Quota (Upload / OCR / AI)**~~ | Bảo mật & Hạ tầng | **Đã hoàn thành (OPS-02).** Đã bật giới hạn IP Auth, giới hạn 25MB PDF (`413`) và quota ngày trong `user_daily_usage` (`429`). | Nhỏ – Trung bình | Xem mục **OPS-02** ở Phần 1.7. |
 | **NEW-05** | **Tra từ điển / Dịch nhanh 1 click ngay trên trang PDF** | Đọc PDF | **Điểm ăn tiền lớn nhất của DekiPdf:** bôi đen từ/cụm trên PDF hiện ngay nghĩa tiếng Việt, từ loại, IPA, loa UK/US và nút 1 click lưu thành thẻ — giải quyết trực tiếp nỗi đau lớn nhất khi đọc tài liệu tiếng Anh. | Trung bình | Kết hợp `/api/v1/study/pronounce` + endpoint dịch nhanh (có cache) ngay trong popover bôi đen của `ReaderPage`. |
 | **NEW-10** | **Import nhanh từ Quizlet (dán text `Tab / Xuống dòng`)** | Thư mục từ vựng | **Công nhỏ, hiệu quả kéo user cực lớn:** giúp người học chuyển toàn bộ bộ thẻ có sẵn từ Quizlet/Anki/Excel sang DekiPdf trong 10 giây mà không cần tạo file `.xlsx`. | Nhỏ | Tận dụng ngược logic delimiter của `exporter.py`, thêm modal "Dán nhanh từ Quizlet" ở trang Tạo bộ thẻ & `DeckPage`. |
-| **NEW-03** | **Đổi mật khẩu, Quên mật khẩu & Chỉnh sửa hồ sơ** | Tài khoản | Thiết yếu khi có người dùng đăng ký bằng Email + Mật khẩu. *(Nên làm trước Đổi tên + Đổi mật khẩu; gắn gửi email Reset Password qua Resend/SMTP khi có domain).* | Trung bình | Thêm mục Hồ sơ trong `/settings` và bảng `password_reset_tokens` cho luồng quên mật khẩu. |
+| **NEW-03** | **Đổi mật khẩu & Chỉnh sửa hồ sơ** | Tài khoản | Phần Quên mật khẩu đã xong (AUTH-04). Còn lại: đổi mật khẩu khi đang đăng nhập và đổi tên hiển thị. | Nhỏ | Thêm mục Hồ sơ trong `/settings`. |
 
 ### Nhóm `P1` — Nên làm ở Đợt 2 (Tăng chiều sâu ghi nhớ & trải nghiệm mobile)
 | Mã | Tên chức năng đề xuất | Phân hệ | Giá trị mang lại | Độ phức tạp | Ghi chú kỹ thuật |

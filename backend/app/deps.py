@@ -20,6 +20,7 @@ from app.models import (
 from app.services.auth_service import (
     decode_access_token,
     decrypt_secret,
+    password_fingerprint,
 )
 from app.services.storage_service import (
     DriveCredentials,
@@ -112,6 +113,9 @@ def get_current_user(
     user = db.query(User).filter(User.id == payload["sub"], User.is_active.is_(True)).first()
     if not user:
         raise HTTPException(status_code=401, detail="Tài khoản không tồn tại hoặc đã bị khóa.")
+    # sessions issued before this claim existed have no "pwd" and simply run out
+    if "pwd" in payload and payload["pwd"] != password_fingerprint(user.password_hash):
+        raise HTTPException(status_code=401, detail="Mật khẩu đã thay đổi, vui lòng đăng nhập lại.")
     return user
 
 
