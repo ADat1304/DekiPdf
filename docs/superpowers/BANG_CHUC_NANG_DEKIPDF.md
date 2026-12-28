@@ -14,7 +14,7 @@
 | **AUTH-01** | Đăng ký / Đăng nhập Email & Mật khẩu | Tạo tài khoản mới, hash mật khẩu bằng `scrypt`, cấp JWT HS256 Bearer Token, tự kiểm tra phiên khi mở lại app. | `/login`, `/register` · `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/auth/me` | Đã hoàn thành |
 | **AUTH-02** | ~~Đăng ký / Đăng nhập bằng Google~~ | Đã gỡ bỏ. Tài khoản từng tạo bằng Google vẫn còn dữ liệu và tự đặt mật khẩu qua AUTH-04. Kết nối Google Drive (DRV) không bị ảnh hưởng. | – | Đã gỡ |
 | **AUTH-03** | Cô lập dữ liệu đa người dùng (FK) | Mọi bảng gốc (`pdf_documents`, `vocab_folders`, `export_presets`, `study_sessions`, `daily_study_plans`, `deck_study_schedules`) đều gắn `user_id -> users.id`; ràng buộc `UNIQUE(user_id, file_hash)` cho phép nhiều người cùng tải 1 file PDF độc lập. | Toàn bộ `/api/v1/*` qua dependency `get_current_user` | Đã hoàn thành |
-| **AUTH-04** | Quên mật khẩu qua email | Gửi liên kết đặt lại mật khẩu qua Brevo (hiệu lực 30 phút, dùng một lần, không cần bảng riêng); đổi xong thì các phiên đăng nhập cũ hết hiệu lực. Trả lời giống nhau dù email có tồn tại hay không. | `/forgot-password`, `/reset-password` · `POST /api/v1/auth/forgot-password`, `POST /api/v1/auth/reset-password` | Đã hoàn thành |
+| **AUTH-04** | Quên mật khẩu qua email | Gửi liên kết đặt lại mật khẩu từ Gmail qua Google Apps Script (hiệu lực 30 phút, dùng một lần, không cần bảng riêng); đổi xong thì các phiên đăng nhập cũ hết hiệu lực. Trả lời giống nhau dù email có tồn tại hay không. | `/forgot-password`, `/reset-password` · `POST /api/v1/auth/forgot-password`, `POST /api/v1/auth/reset-password` | Đã hoàn thành |
 
 ### 1.2. Thư viện Tài liệu & Kết nối Google Drive Cá Nhân
 | Mã | Chức năng | Mô tả chi tiết | Route UI / API chính | Trạng thái |

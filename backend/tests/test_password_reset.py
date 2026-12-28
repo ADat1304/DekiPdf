@@ -20,17 +20,19 @@ RESET = "/api/v1/auth/reset-password"
 
 @pytest.fixture
 def outbox(monkeypatch):
-    """Turn email on and collect what would go to Brevo."""
+    """Turn email on and collect what would go to the mail script."""
     settings = get_settings()
-    monkeypatch.setattr(settings, "brevo_api_key", "test-key")
-    monkeypatch.setattr(settings, "mail_from", "app@example.com")
+    monkeypatch.setattr(settings, "mail_script_url", "https://script.example/exec")
+    monkeypatch.setattr(settings, "mail_script_secret", "test-secret")
     monkeypatch.setattr(settings, "frontend_base_url", "https://front.example/")
     sent: list[dict] = []
 
-    def fake_post(url, *, headers, json, timeout):
-        assert headers["api-key"] == "test-key"
+    def fake_post(url, *, json, timeout, follow_redirects):
+        assert url == "https://script.example/exec"
+        assert json["secret"] == "test-secret"
+        assert follow_redirects
         sent.append(json)
-        return httpx.Response(201, json={"messageId": "1"})
+        return httpx.Response(200, text="ok")
 
     monkeypatch.setattr(email_service.httpx, "post", fake_post)
     return sent
@@ -44,9 +46,9 @@ def _register(password: str = "oldpass1") -> tuple[str, dict[str, str]]:
 
 
 def _token_from(mail: dict) -> str:
-    match = re.search(r"https://front\.example/reset-password#token=([\w.-]+)", mail["textContent"])
-    assert match, mail["textContent"]
-    assert match.group(0) in mail["htmlContent"]
+    match = re.search(r"https://front\.example/reset-password#token=([\w.-]+)", mail["text"])
+    assert match, mail["text"]
+    assert match.group(0) in mail["html"]
     return match.group(1)
 
 
@@ -57,7 +59,7 @@ def _login(email: str, password: str) -> int:
 def test_reset_changes_password_once_and_ends_old_sessions(outbox):
     email, old_session = _register()
     assert client.post(FORGOT, json={"email": f"  {email.upper()} "}).status_code == 204
-    assert [m["to"] for m in outbox] == [[{"email": email}]]
+    assert [m["to"] for m in outbox] == [email]
     token = _token_from(outbox[0])
 
     assert client.post(RESET, json={"token": token, "password": "short"}).status_code == 422
@@ -115,7 +117,7 @@ def test_requests_are_limited_per_email(outbox):
 
 
 def test_says_so_when_email_is_not_configured(monkeypatch):
-    monkeypatch.setattr(get_settings(), "brevo_api_key", "")
+    monkeypatch.setattr(get_settings(), "mail_script_url", "")
     assert client.post(FORGOT, json={"email": "nobody@example.com"}).status_code == 503
 
 
@@ -127,3 +129,10 @@ def test_provider_failure_does_not_reach_the_visitor(outbox, monkeypatch):
 
     monkeypatch.setattr(email_service.httpx, "post", down)
     assert client.post(FORGOT, json={"email": email}).status_code == 204
+
+
+def test_google_error_page_is_logged_although_it_is_a_200(outbox, monkeypatch, caplog):
+    page = httpx.Response(200, text="<html>Sorry, unable to open the file</html>")
+    monkeypatch.setattr(email_service.httpx, "post", lambda *args, **kwargs: page)
+    email_service.send_password_reset("a@example.com", "token")
+    assert "Mail script returned 200" in caplog.text

@@ -59,8 +59,8 @@ class Settings(BaseSettings):
     max_user_storage_mb: int = 200  # PDFs in R2, per user
 
     # Password-reset email; empty = the feature answers 503
-    brevo_api_key: str = ""
-    mail_from: str = ""
+    mail_script_url: str = ""
+    mail_script_secret: str = ""
 
     onesignal_app_id: str = ""
     onesignal_rest_api_key: str = ""
