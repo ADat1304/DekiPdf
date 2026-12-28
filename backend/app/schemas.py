@@ -9,7 +9,7 @@ ExportFormat = Literal["xlsx", "txt", "csv"]
 EscapeStrategy = Literal["quote", "replace", "warn_only"]
 BatchStatus = Literal["pending", "completed", "partial", "failed"]
 ReviewStatus = Literal["draft", "edited", "superseded"]
-StorageType = Literal["local", "gdrive", "r2"]
+StorageType = Literal["local", "gdrive", "r2"]  # "gdrive": rows from before Drive was removed
 
 
 class FlaggedAnnotationIn(BaseModel):
@@ -86,7 +86,7 @@ class ExportRequest(BaseModel):
     cards: list[ExportDraftIn] = Field(..., min_length=1)
 
 
-# --- Persistent CRUD Schemas (MySQL + Google Drive) ---
+# --- Persistent CRUD Schemas (MySQL + Cloudflare R2) ---
 
 
 class PdfDocumentOut(BaseModel):
@@ -453,7 +453,7 @@ class PronunciationOut(BaseModel):
     source: Literal["dictionaryapi", "browser_tts"] = "browser_tts"
 
 
-# --- Vocab Folders & Files (MySQL + Google Drive JSON Sync) ---
+# --- Vocab Folders & Files (MySQL) ---
 
 
 class VocabFileOut(BaseModel):
@@ -463,8 +463,6 @@ class VocabFileOut(BaseModel):
     folder_id: str
     document_id: str | None = None
     name: str
-    drive_file_id: str | None = None
-    last_synced_at: datetime | None = None
     last_opened_at: datetime | None = None
     srs_stage: int = 0
     next_review_date: date | None = None
@@ -480,11 +478,9 @@ class VocabFolderOut(BaseModel):
     id: str
     name: str
     description: str | None = None
-    drive_folder_id: str | None = None
     created_at: datetime
     updated_at: datetime
     files: list[VocabFileOut] = Field(default_factory=list)
-    drive_warning: str | None = None
 
 
 class VocabFolderCreateIn(BaseModel):
@@ -499,7 +495,6 @@ class VocabFileCreateIn(BaseModel):
 
 class VocabFileActionOut(BaseModel):
     file: VocabFileOut
-    drive_warning: str | None = None
     imported_count: int = 0
     skipped_count: int = 0
 
@@ -539,8 +534,6 @@ class VocabFileCardCreateIn(BaseModel):
 
 class VocabFileCardCreateOut(BaseModel):
     card: FlashcardDraftOut
-    drive_file_id: str | None = None
-    drive_warning: str | None = None
 
 
 class StudyDeckProgressOut(BaseModel):
@@ -555,7 +548,6 @@ class StudyDeckProgressOut(BaseModel):
     due_count: int = 0
     progress_pct: int = 0
     last_opened_at: datetime | None = None
-    drive_synced: bool = False
     folder_id: str | None = None
     folder_name: str | None = None
     srs_stage: int = 0
@@ -582,7 +574,6 @@ class VocabFolderWithProgressOut(BaseModel):
     id: str
     name: str
     description: str | None = None
-    drive_folder_id: str | None = None
     created_at: datetime
     updated_at: datetime
     files: list[VocabFileProgressOut] = Field(default_factory=list)
@@ -636,46 +627,6 @@ class AuthTokenOut(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserOut
-
-
-class GdriveStatusOut(BaseModel):
-    oauth_configured: bool = False
-    picker_configured: bool = False
-    connected: bool = False
-    drive_email: str | None = None
-    root_folder_id: str | None = None
-    root_folder_url: str | None = None
-
-
-class GdriveAuthorizeOut(BaseModel):
-    auth_url: str
-
-
-class GdrivePickerTokenOut(BaseModel):
-    access_token: str
-    developer_key: str
-    app_id: str
-    root_folder_id: str | None = None
-
-
-class GdriveRootFolderUpdateIn(BaseModel):
-    folder_id: str = Field(..., min_length=1, max_length=128)
-
-
-class GdriveImportPdfsIn(BaseModel):
-    file_ids: list[str] = Field(default_factory=list)
-    folder_id: str | None = None
-    auto_ocr: bool = True
-
-
-class GdriveImportPdfsOut(BaseModel):
-    documents: list[PdfDocumentOut] = Field(default_factory=list)
-    imported_count: int = 0
-    restored_count: int = 0
-    skipped_count: int = 0
-    imported_vocab_files: int = 0
-    imported_vocab_cards: int = 0
-    warnings: list[str] = Field(default_factory=list)
 
 
 # --- Daily Learning Dashboard & Spaced-Repetition Plan ---

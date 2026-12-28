@@ -11,6 +11,7 @@
   --primary-hover: #f0b724;
   --primary-soft: rgba(255, 201, 60, 0.14);
   --on-primary: #1e2024;
+  --brand: #ffffff;
   --violet: #b794f4;
   --violet-soft: rgba(183, 148, 244, 0.14);
   --amber: #ffc93c;
@@ -80,6 +81,7 @@
   --primary-hover: #92400e;
   --primary-soft: rgba(180, 83, 9, 0.11);
   --on-primary: #ffffff;
+  --brand: #1e2024;
   --violet: #6d28d9;
   --violet-soft: rgba(109, 40, 217, 0.1);
   --amber: #b45309;
@@ -403,21 +405,19 @@ textarea:focus-visible,
 .brand-logo {
   width: 34px;
   height: 34px;
-  border-radius: 8px;
-  background: var(--primary);
-  color: var(--on-primary);
-  font-family: var(--font-serif);
-  font-weight: 700;
-  display: grid;
-  place-items: center;
-  font-size: 15px;
-  letter-spacing: 0.4px;
+  flex-shrink: 0;
+  color: var(--brand);
+}
+
+.brand-wordmark {
+  display: block;
+  height: 1em;
+  margin-bottom: 4px;
+  color: var(--brand);
 }
 
 .brand-title {
-  font-weight: 700;
   font-size: 15px;
-  line-height: 1.1;
 }
 
 .brand-sub {
@@ -613,7 +613,6 @@ textarea:focus-visible,
   border-radius: 999px;
 }
 
-.storage-badge.gdrive,
 .storage-badge.r2 {
   background: var(--info-bg);
   color: var(--info-text);

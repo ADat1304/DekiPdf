@@ -34,14 +34,14 @@ export async function deleteVocabFolderApi(folderId: string): Promise<void> {
 export async function createVocabFileApi(
   folderId: string,
   payload: { name: string; document_id?: string | null },
-): Promise<{ file: VocabFile; drive_warning: string | null; imported_count: number }> {
+): Promise<{ file: VocabFile; imported_count: number }> {
   const res = await authFetch(`/api/v1/vocab/folders/${folderId}/files`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(await parseError(res, 'Lỗi tạo file từ vựng'));
-  return (await res.json()) as { file: VocabFile; drive_warning: string | null; imported_count: number };
+  return (await res.json()) as { file: VocabFile; imported_count: number };
 }
 
 export async function deleteVocabFileApi(fileId: string): Promise<void> {
@@ -64,48 +64,36 @@ export async function fetchVocabFileStudyDeck(
 export async function addCardToVocabFileApi(
   fileId: string,
   payload: { term: string; definition: string; page_number?: number | null },
-): Promise<{ card: FlashcardDraft; drive_file_id: string | null; drive_warning: string | null }> {
+): Promise<{ card: FlashcardDraft }> {
   const res = await authFetch(`/api/v1/vocab/files/${fileId}/cards`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(await parseError(res, 'Lỗi thêm thẻ vào file'));
-  return (await res.json()) as {
-    card: FlashcardDraft;
-    drive_file_id: string | null;
-    drive_warning: string | null;
-  };
+  return (await res.json()) as { card: FlashcardDraft };
 }
 
 export async function importPdfToVocabFileApi(
   fileId: string,
   docId: string,
-): Promise<{ file: VocabFile; drive_warning: string | null; imported_count: number }> {
+): Promise<{ file: VocabFile; imported_count: number }> {
   const res = await authFetch(`/api/v1/vocab/files/${fileId}/import-pdf/${docId}`, {
     method: 'POST',
   });
   if (!res.ok) throw new Error(await parseError(res, 'Lỗi import thẻ từ PDF'));
-  return (await res.json()) as { file: VocabFile; drive_warning: string | null; imported_count: number };
+  return (await res.json()) as { file: VocabFile; imported_count: number };
 }
 
 export async function removeCardFromVocabFileApi(
   fileId: string,
   cardId: string,
-): Promise<{ deleted: boolean; drive_warning: string | null }> {
+): Promise<{ deleted: boolean }> {
   const res = await authFetch(`/api/v1/vocab/files/${fileId}/cards/${cardId}`, {
     method: 'DELETE',
   });
   if (!res.ok) throw new Error(await parseError(res, 'Lỗi xóa thẻ khỏi file'));
-  return (await res.json()) as { deleted: boolean; drive_warning: string | null };
-}
-
-export async function syncVocabFileDriveApi(
-  fileId: string,
-): Promise<{ file: VocabFile; drive_warning: string | null }> {
-  const res = await authFetch(`/api/v1/vocab/files/${fileId}/sync-drive`, { method: 'POST' });
-  if (!res.ok) throw new Error(await parseError(res, 'Lỗi đồng bộ Google Drive'));
-  return (await res.json()) as { file: VocabFile; drive_warning: string | null };
+  return (await res.json()) as { deleted: boolean };
 }
 
 function triggerBlobDownload(blob: Blob, filename: string): void {
@@ -158,7 +146,6 @@ export async function importExcelToVocabFileApi(
   file: File,
 ): Promise<{
   file: VocabFile;
-  drive_warning: string | null;
   imported_count: number;
   skipped_count: number;
 }> {
@@ -171,7 +158,6 @@ export async function importExcelToVocabFileApi(
   if (!res.ok) throw new Error(await parseError(res, 'Lỗi nhập từ vựng từ Excel'));
   return (await res.json()) as {
     file: VocabFile;
-    drive_warning: string | null;
     imported_count: number;
     skipped_count: number;
   };
@@ -186,7 +172,7 @@ export async function exportVocabFileZipApi(fileId: string, fileName: string): P
 export async function importVocabFileZipApi(
   folderId: string,
   file: File,
-): Promise<{ file: VocabFile; drive_warning: string | null; imported_count: number }> {
+): Promise<{ file: VocabFile; imported_count: number }> {
   const form = new FormData();
   form.append('file', file);
   const res = await authFetch(`/api/v1/vocab/folders/${folderId}/import-zip`, {
@@ -194,5 +180,5 @@ export async function importVocabFileZipApi(
     body: form,
   });
   if (!res.ok) throw new Error(await parseError(res, 'Lỗi nhập bộ thẻ từ file .zip'));
-  return (await res.json()) as { file: VocabFile; drive_warning: string | null; imported_count: number };
+  return (await res.json()) as { file: VocabFile; imported_count: number };
 }

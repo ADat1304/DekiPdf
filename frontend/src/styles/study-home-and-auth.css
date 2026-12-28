@@ -588,7 +588,6 @@
   flex-shrink: 0;
 }
 
-.study-sync-drive-btn,
 .study-create-deck-btn {
   min-height: 38px;
   padding: 0 14px;
@@ -598,27 +597,12 @@
   white-space: nowrap;
 }
 
-.icon-spin {
-  animation: dekipdf-spin 0.9s linear infinite;
-}
-
-@keyframes dekipdf-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 @media (max-width: 768px) {
   .study-search-actions {
     width: 100%;
     display: grid;
-    grid-template-columns: 1fr 1fr;
   }
 
-  .study-sync-drive-btn,
   .study-create-deck-btn {
     min-height: 40px;
     justify-content: center;

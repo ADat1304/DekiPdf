@@ -5,13 +5,8 @@ import threading
 import pytest
 
 from app.config import Settings
-from app.database import SessionLocal
 from app.deps import settings
-from app.migrate_to_r2 import migrate
-from app.models import PdfDocument, User
 from app.routers import documents as documents_module
-from app.services.auth_service import encrypt_secret
-from app.services.storage_service import PdfStorageService
 from test_data_safety import _pdf, _upload
 from test_ink_replace import _client
 
@@ -114,17 +109,6 @@ def test_upload_over_the_user_storage_limit_is_refused(r2, monkeypatch):
     assert _post_pdf(_client(), big).status_code == 200  # the limit is per user
 
 
-def test_drive_import_copies_the_pdf_to_r2(r2, monkeypatch):
-    client = _client()
-    _connect_drive(client)
-    content = _pdf()
-    monkeypatch.setattr(PdfStorageService, "download_drive_file", lambda self, i: (content, "b.pdf", "application/pdf"))
-    res = client.post("/api/v1/gdrive/import-pdfs", json={"file_ids": ["d1"], "auto_ocr": False})
-    doc = res.json()["documents"][0]
-    assert doc["storage_type"] == "r2"
-    assert _file(client, doc).content == content
-
-
 def test_r2_without_keys_fails_instead_of_using_the_temporary_disk(r2, monkeypatch):
     monkeypatch.setattr(settings, "r2_secret_access_key", "")
     assert _post_pdf(_client(), _pdf()).status_code == 502
@@ -133,38 +117,6 @@ def test_r2_without_keys_fails_instead_of_using_the_temporary_disk(r2, monkeypat
 def test_auto_mode_prefers_r2():
     r2_keys = dict(r2_endpoint_url="https://x", r2_bucket="b", r2_access_key_id="k", r2_secret_access_key="s")
     assert Settings(_env_file=None, storage_mode="auto", **r2_keys).resolved_storage_mode == "r2"
-    assert Settings(_env_file=None, storage_mode="gdrive", **r2_keys).resolved_storage_mode == "gdrive"
-
-
-def _connect_drive(client):
-    with SessionLocal() as db:
-        db.get(User, client.get("/api/v1/auth/me").json()["id"]).gdrive_refresh_token_enc = encrypt_secret("rt")
-        db.commit()
-
-
-def test_migrate_moves_drive_pdfs_and_reports_the_ones_it_cannot_read(r2, monkeypatch):
-    client = _client()
-    good, lost = _upload(client), _upload(client)
-    content = _pdf()
-    with SessionLocal() as db:
-        for doc, ref in ((good, "drive-good"), (lost, "drive-lost")):
-            row = db.get(PdfDocument, doc["id"])
-            row.storage_type, row.storage_ref, row.owns_drive_file = "gdrive", ref, False
-        db.commit()
-    r2.clear()
-
-    def download(self, file_id):
-        if file_id != "drive-good":
-            raise FileNotFoundError("not on Drive")
-        return content, "a.pdf", "application/pdf"
-
-    monkeypatch.setattr(PdfStorageService, "download_drive_file", download)
-    with SessionLocal() as db:
-        mine = db.query(PdfDocument).filter(PdfDocument.id.in_([good["id"], lost["id"]]))
-        moved, failed = migrate(db, mine)
-
-    assert (moved, failed) == (1, 1)
-    assert _file(client, good).content == content
-    with SessionLocal() as db:
-        assert db.get(PdfDocument, good["id"]).storage_type == "r2"
-        assert db.get(PdfDocument, lost["id"]).storage_ref == "drive-lost"
+    assert Settings(_env_file=None, storage_mode="local", **r2_keys).resolved_storage_mode == "local"
+    # A server still set to the removed Google Drive mode must not fall back to its temporary disk
+    assert Settings(_env_file=None, storage_mode="gdrive", **r2_keys).resolved_storage_mode == "r2"

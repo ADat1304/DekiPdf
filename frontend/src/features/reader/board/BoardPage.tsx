@@ -16,7 +16,6 @@ import {
   fetchBoard,
   fetchDocumentPdfBuffer,
   fetchDocumentWorkspace,
-  fetchGdriveStatus,
   moveBoardItem,
   removeBoardItem,
   renameBoard,
@@ -25,7 +24,6 @@ import {
   replaceInkStrokesApi,
   runDocumentOcr,
   runFlaggedExtraction,
-  saveAnnotatedPdfToDriveApi,
   updateAnnotationApi,
 } from '../../../shared/api';
 import {
@@ -135,7 +133,6 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
     useBoardDocs(addSurface);
 
   const [title, setTitle] = useState<string | null>(null);
-  const [isDriveConnected, setIsDriveConnected] = useState(false);
   /** Page to bring into view as soon as its PDF is loaded. */
   const [goTo, setGoTo] = useState<(PageRef & { fit: boolean }) | null>(null);
   const [active, setActive] = useState<PageRef | null>(null);
@@ -210,12 +207,6 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
     };
     // Only when the board opens: the place to go to is read once
   }, [boardId]);
-
-  useEffect(() => {
-    fetchGdriveStatus()
-      .then((status) => setIsDriveConnected(status.connected))
-      .catch(() => {});
-  }, []);
 
   // Fade the tool dock while the user draws or scrolls; restore 700ms after the last activity
   const dimDockBriefly = useCallback((keepDimmed = false) => {
@@ -640,14 +631,6 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
           triggerPdfDownload(bytes, name);
           pushToast('success', `Đã xuất file "${name}" kèm ${summary}.`);
         }),
-      onSaveToDrive: isDriveConnected
-        ? () =>
-            void runOn(docId, 'Đang lưu...', 'Không thể lưu bản PDF đã vẽ lên Drive', async () => {
-              const { bytes, summary } = await drawnPdf(item);
-              const res = await saveAnnotatedPdfToDriveApi(docId, bytes, name);
-              pushToast('success', `Đã lưu "${res.file_name}" (kèm ${summary}) lên Google Drive!`);
-            })
-        : undefined,
       onOcr: () =>
         void runOn(docId, 'Đang OCR...', 'Lỗi chạy OCR', async () => {
           pushToast('info', 'Đang chạy OCR nhận diện chữ cho tài liệu (có thể mất vài giây)...');

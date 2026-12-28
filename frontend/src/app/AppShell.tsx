@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from './providers/AuthProvider';
 import { isManualDeckDoc, useDocuments } from './providers/DocumentsProvider';
+import { BrandMark, BrandWordmark } from '../shared/components/BrandLogo';
 import { ThemeToggleButton } from '../shared/components/ThemeToggleButton';
 import { SlidingPillTabs } from '../shared/components/SlidingPillTabs';
 import { useGoBack } from '../shared/hooks/useGoBack';
@@ -127,12 +128,14 @@ export const AppShell: React.FC = () => {
             </div>
           )}
           <div className="brand-block">
-            <div className="brand-logo">DP</div>
+            <BrandMark />
             <div>
-              <div className="brand-title">DekiPdf</div>
+              <div className="brand-title">
+                <BrandWordmark />
+              </div>
               <div className="brand-sub">
                 {backendInfo
-                  ? `DB: ${backendInfo.db.toUpperCase()} · Storage: ${backendInfo.storage === 'r2' ? 'Cloudflare R2' : backendInfo.storage === 'gdrive' ? 'Google Drive' : 'Local'}`
+                  ? `DB: ${backendInfo.db.toUpperCase()} · Storage: ${backendInfo.storage === 'r2' ? 'Cloudflare R2' : 'Local'}`
                   : 'PDF English Flashcard Studio'}
               </div>
             </div>

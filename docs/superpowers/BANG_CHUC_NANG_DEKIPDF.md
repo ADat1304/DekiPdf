@@ -1,7 +1,7 @@
 # Bảng Chức Năng Dự Án DekiPdf & Roadmap Ưu Tiên
 
 **Dự án:** DekiPdf — Nền tảng đọc tài liệu PDF tiếng Anh, ghi chú, trích xuất AI và ôn tập Flashcard SRS theo lộ trình hằng ngày  
-**Kiến trúc:** React 18 + Vite + TypeScript + React Router | FastAPI + SQLAlchemy + MySQL 8.0 | OCRmyPDF + Tesseract | Google Drive OAuth2 & Picker | Gemini / OpenAI API  
+**Kiến trúc:** React 18 + Vite + TypeScript + React Router | FastAPI + SQLAlchemy + MySQL 8.0 | OCRmyPDF + Tesseract | Cloudflare R2 | Gemini / OpenAI API  
 **Ngày cập nhật:** 2026-12-16
 
 ---
@@ -12,19 +12,17 @@
 | Mã | Chức năng | Mô tả chi tiết | Route UI / API chính | Trạng thái |
 | :--- | :--- | :--- | :--- | :--- |
 | **AUTH-01** | Đăng ký / Đăng nhập Email & Mật khẩu | Tạo tài khoản mới, hash mật khẩu bằng `scrypt`, cấp JWT HS256 Bearer Token, tự kiểm tra phiên khi mở lại app. | `/login`, `/register` · `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/auth/me` | Đã hoàn thành |
-| **AUTH-02** | ~~Đăng ký / Đăng nhập bằng Google~~ | Đã gỡ bỏ. Tài khoản từng tạo bằng Google vẫn còn dữ liệu và tự đặt mật khẩu qua AUTH-04. Kết nối Google Drive (DRV) không bị ảnh hưởng. | – | Đã gỡ |
+| **AUTH-02** | ~~Đăng ký / Đăng nhập bằng Google~~ | Đã gỡ bỏ. Tài khoản từng tạo bằng Google vẫn còn dữ liệu và tự đặt mật khẩu qua AUTH-04. | – | Đã gỡ |
 | **AUTH-03** | Cô lập dữ liệu đa người dùng (FK) | Mọi bảng gốc (`pdf_documents`, `vocab_folders`, `export_presets`, `study_sessions`, `daily_study_plans`, `deck_study_schedules`) đều gắn `user_id -> users.id`; ràng buộc `UNIQUE(user_id, file_hash)` cho phép nhiều người cùng tải 1 file PDF độc lập. | Toàn bộ `/api/v1/*` qua dependency `get_current_user` | Đã hoàn thành |
 | **AUTH-04** | Quên mật khẩu qua email | Gửi liên kết đặt lại mật khẩu từ Gmail qua Google Apps Script (hiệu lực 30 phút, dùng một lần, không cần bảng riêng); đổi xong thì các phiên đăng nhập cũ hết hiệu lực. Trả lời giống nhau dù email có tồn tại hay không. | `/forgot-password`, `/reset-password` · `POST /api/v1/auth/forgot-password`, `POST /api/v1/auth/reset-password` | Đã hoàn thành |
 
-### 1.2. Thư viện Tài liệu & Kết nối Google Drive Cá Nhân
+### 1.2. Thư viện Tài liệu
 | Mã | Chức năng | Mô tả chi tiết | Route UI / API chính | Trạng thái |
 | :--- | :--- | :--- | :--- | :--- |
-| **LIB-01** | Quản lý Thư viện PDF đã lưu | Xem danh sách PDF đã mở (số trang, dung lượng, số đánh dấu, số cờ, số thẻ, nguồn Local/Drive), mở lại đúng trạng thái cũ, xóa tài liệu. | `/library` · `GET /api/v1/documents`, `DELETE /api/v1/documents/{doc_id}` | Đã hoàn thành |
+| **LIB-01** | Quản lý Thư viện PDF đã lưu | Xem danh sách PDF đã mở (số trang, dung lượng, số đánh dấu, số cờ, số thẻ, nguồn Local/R2), mở lại đúng trạng thái cũ, xóa tài liệu. | `/library` · `GET /api/v1/documents`, `DELETE /api/v1/documents/{doc_id}` | Đã hoàn thành |
 | **LIB-02** | Upload PDF & Nhận diện trùng (Hash) | Tải file PDF từ máy tính (hoặc mở PDF mẫu), băm SHA-256 tự khôi phục dữ liệu cũ nếu đã từng mở file này. | `/library` · `POST /api/v1/documents/upload` | Đã hoàn thành |
 | **LIB-03** | Tự động OCR cho PDF scan ảnh | Phát hiện PDF không có lớp chữ (scan ảnh), chạy OCRmyPDF + Tesseract (`eng`) gắn text layer thật để bôi đen trực tiếp; hỗ trợ chạy OCR bổ sung cho file cũ. | `POST /api/v1/documents/upload`, `POST /api/v1/documents/{doc_id}/ocr` | Đã hoàn thành |
-| **DRV-01** | Kết nối Google Drive cá nhân (OAuth2) | Mỗi user tự kết nối tài khoản Google Drive riêng (`drive.file` + `drive.readonly`), mã hóa refresh token trong DB, tự tạo thư mục gốc `DekiPdf` và ngắt kết nối an toàn. | `/settings` · `GET /api/v1/gdrive/status`, `/authorize`, `/callback`, `DELETE /disconnect` | Đã hoàn thành |
-| **DRV-02** | Chọn file / folder bằng Google Picker | Mở Google Picker duyệt mọi thư mục trên Drive, chọn nhiều file PDF nhập thẳng vào Thư viện hoặc đổi thư mục gốc lưu trữ của DekiPdf. | `/library`, `/settings` · `GET /api/v1/gdrive/picker-token`, `PATCH /root-folder`, `POST /import-pdfs` | Đã hoàn thành |
-| **DRV-03** | Đồng bộ thư mục Drive vào Thư viện | Quét toàn bộ file PDF trong thư mục gốc Google Drive đã chọn và tự động nhập vào `/library` (chống trùng theo `file_hash`). | `/library`, `/settings` · `POST /api/v1/gdrive/sync-root-folder` | Đã hoàn thành |
+| **DRV-01/02/03** | ~~Kết nối, chọn file và đồng bộ Google Drive~~ | Đã gỡ bỏ. File PDF lưu trên Cloudflare R2. | – | Đã gỡ |
 
 ### 1.3. Đọc PDF, Đánh dấu & Ghi chú / Vẽ tay (Reader)
 | Mã | Chức năng | Mô tả chi tiết | Route UI / API chính | Trạng thái |
@@ -47,7 +45,7 @@
 | **STD-01** | Trang chủ Học Flashcard & Đồng bộ Reset `00:00` | Hiển thị khu vực **Tiếp tục học** & Thư viện bộ thẻ kèm trạng thái SRS (`Hẹn ôn DD/MM`, `Hẹn học DD/MM`, `Chưa lên lộ trình`) và tiến độ `%` theo ngày tự động reset về `0%` lúc `00:00` giờ local. | `/study`, `/study/library` · `GET /api/v1/study/overview?study_date=...` | Đã hoàn thành |
 | **STD-02** | Chế độ Vào học tập trung & Đồng bộ Lộ trình | Trang ngoài (`/study/file/:id`) cho xem trước, lọc thẻ & quản lý; bấm **Vào học** mở URL riêng (`/learn`) ẩn Header/Sidebar, đánh giá **Quên / Khó / Tốt / Dễ** (SM-2), đồng bộ trực tiếp tiến độ hôm nay và tự kích hoạt lộ trình SRS khi đạt `100% Dễ`. | `/study/...`, `/study/.../learn` · `POST /api/v1/study/cards/{id}/review`, `POST /api/v1/study/sessions` | Đã hoàn thành |
 | **STD-03** | Phát âm chuẩn Anh–Anh (UK) / Anh–Mỹ (US) & IPA | Tra từ điển lấy phiên âm IPA và audio MP3 phát âm người thật giọng UK/US (tự động dự phòng Web Speech TTS cho cụm từ dài). | `/study/*` · `GET /api/v1/study/pronounce` | Đã hoàn thành |
-| **VOC-01** | Thư mục & File từ vựng đồng bộ Google Drive | Tạo/xóa thư mục & file từ vựng theo chủ đề, thêm thẻ bổ sung, import thẻ từ PDF, lưu bộ thẻ từ trang Review vào thư mục và đồng bộ file JSON lên Google Drive. | `/study/create`, `/study/file/:id` · `/api/v1/vocab/folders/*`, `/api/v1/vocab/files/*` | Đã hoàn thành |
+| **VOC-01** | Thư mục & File từ vựng | Tạo/xóa thư mục & file từ vựng theo chủ đề, thêm thẻ bổ sung, import thẻ từ PDF, lưu bộ thẻ từ trang Review vào thư mục. | `/study/create`, `/study/file/:id` · `/api/v1/vocab/folders/*`, `/api/v1/vocab/files/*` | Đã hoàn thành |
 | **VOC-02** | Nhập / Xuất danh sách từ vựng bằng Excel | Tải file Excel mẫu (`.xlsx`), xuất toàn bộ thẻ trong file từ vựng ra `.xlsx`, và nhập hàng loạt từ vựng từ file `.xlsx` (tự lọc dòng trống/trùng lặp). | `/study/file/:id` · `GET /vocab/excel-template`, `GET /export-excel`, `POST /import-excel` | Đã hoàn thành |
 
 ### 1.6. Tổng quan Hằng ngày, Lịch nhiều ngày & Lộ trình Bộ thẻ *(Mới cập nhật)*
@@ -61,7 +59,7 @@
 ### 1.7. Cài đặt, Phím tắt, Giao diện & Hạ tầng Deploy
 | Mã | Chức năng | Mô tả chi tiết | Route UI / API chính | Trạng thái |
 | :--- | :--- | :--- | :--- | :--- |
-| **SET-01** | Trang Cài đặt chia mục tập trung | Sidebar 5 nhóm: Đọc PDF & Giao diện (zoom, OCR, Sáng/Tối, mặt trước thẻ), Phím tắt, AI Provider/API Key/Model, Google Drive cá nhân, Trạng thái Hệ thống. | `/settings` | Đã hoàn thành |
+| **SET-01** | Trang Cài đặt chia mục tập trung | Sidebar 5 nhóm: Đọc PDF & Giao diện (zoom, OCR, Sáng/Tối, mặt trước thẻ), Phím tắt, AI Provider/API Key/Model, Thông báo, Trạng thái Hệ thống. | `/settings` | Đã hoàn thành |
 | **SET-02** | Tùy chỉnh Phím tắt bàn phím | Tự gán lại toàn bộ phím tắt (lật thẻ, đánh giá 1–4, chuyển trang PDF, công cụ vẽ...) và khôi phục mặc định. | `/settings` | Đã hoàn thành |
 | **UX-01** | Giao diện Mobile Responsive & Điều hướng Back | Bottom Tab Bar 4 mục cho điện thoại (`≤ 768px`), Drawer trượt thư mục trên `/study`, lưới nút SRS 2×2, hỗ trợ `100dvh` & `safe-area-inset-bottom`, nút Back quay đúng trang trước. | Toàn bộ ứng dụng | Đã hoàn thành |
 | **OPS-01** | Bảo vệ cấu hình Production & Docker/Nginx linh hoạt | `APP_ENV=production` tự kiểm tra fail-fast `AUTH_SECRET_KEY` và `CORS_ORIGINS` lúc khởi động; Backend Dockerfile hỗ trợ `${PORT:-8000}`; Frontend Nginx sinh cấu hình động theo `PORT` & `BACKEND_UPSTREAM` (chạy được cả Docker Compose lẫn standalone). | `backend/app/config.py`, `backend/Dockerfile`, `frontend/Dockerfile`, `frontend/docker-entrypoint-nginx.sh` | Đã hoàn thành |
@@ -97,5 +95,4 @@
 ---
 
 ### Lưu ý vận hành khi đưa ra Public Beta
-1. **Google Drive OAuth (`DRV-01/02/03`):** Trước khi hoàn tất quy trình xác minh ứng dụng (App Verification) của Google, chế độ Testing chỉ hỗ trợ tối đa 100 email test. Luôn giữ **Local Storage** làm mặc định mượt mà cho người dùng chưa kết nối Drive.
-2. **Tác vụ nặng OCR (`LIB-03`):** `OCRmyPDF` tiêu thụ nhiều CPU/RAM — nên triển khai kèm **`NEW-11`** (giới hạn kích thước PDF & rate limit) ngay khi mở public.
+1. **Tác vụ nặng OCR (`LIB-03`):** `OCRmyPDF` tiêu thụ nhiều CPU/RAM — nên triển khai kèm **`NEW-11`** (giới hạn kích thước PDF & rate limit) ngay khi mở public.

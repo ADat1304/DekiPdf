@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Cloud, FileText, Plus, Search } from 'lucide-react';
+import { FileText, Plus, Search } from 'lucide-react';
 import { getLocalDateIso } from '../../../shared/api';
 import { useStudyContext } from '../studyContext';
 
@@ -45,7 +45,6 @@ export const StudyLibraryPage: React.FC = () => {
               statusBadge,
               progressPct: displayPct,
               createdAt: vf.created_at,
-              hasDrive: Boolean(vf.drive_file_id),
             };
           }),
         )
@@ -152,11 +151,6 @@ export const StudyLibraryPage: React.FC = () => {
                     </span>
                     <span className="study-library-deck-right">
                       <span className="study-due-badge">{item.statusBadge}</span>
-                      {item.hasDrive && (
-                        <span className="storage-badge gdrive">
-                          <Cloud size={11} /> Drive
-                        </span>
-                      )}
                       <span className="study-progress-pct">{item.progressPct}%</span>
                     </span>
                   </button>

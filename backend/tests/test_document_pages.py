@@ -133,7 +133,7 @@ def test_storage_failure_changes_nothing(book, monkeypatch):
     before = book.state()
 
     def fail(self, **_):
-        raise RuntimeError("Drive down")
+        raise RuntimeError("storage down")
 
     monkeypatch.setattr(PdfStorageService, "save_pdf", fail)
     assert book.send([1]).status_code == 502

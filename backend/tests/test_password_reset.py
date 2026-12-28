@@ -10,7 +10,7 @@ from app.database import SessionLocal, init_db_with_retry
 from app.main import app
 from app.models import User
 from app.services import email_service
-from app.services.auth_service import create_oauth_state, create_password_reset_token
+from app.services.auth_service import create_password_reset_token
 
 init_db_with_retry()
 client = TestClient(app)
@@ -100,12 +100,10 @@ def test_signed_tokens_only_work_for_their_own_purpose(outbox):
         user = db.query(User).filter_by(email=email).one()
         reset = create_password_reset_token(user.id, user.password_hash)
         expired = create_password_reset_token(user.id, user.password_hash, ttl_minutes=-1)
-        drive_state = create_oauth_state(user.id, "http://localhost:5173")
 
-    for token in (reset, drive_state):
-        assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+    assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {reset}"}).status_code == 401
     access = session["Authorization"].split(" ")[1]
-    for token in (expired, drive_state, access, "not-a-real-token"):
+    for token in (expired, access, "not-a-real-token"):
         assert client.post(RESET, json={"token": token, "password": "newpass1"}).status_code == 400
     assert _login(email, "oldpass1") == 200
 

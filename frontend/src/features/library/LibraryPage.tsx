@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import {
   BookOpen,
@@ -7,30 +7,15 @@ import {
   FolderOpen,
   GraduationCap,
   HardDrive,
-  RefreshCw,
   Trash2,
 } from 'lucide-react';
 import { isManualDeckDoc, useDocuments } from '../../app/providers/DocumentsProvider';
-import { usePreferences } from '../../app/providers/PreferencesProvider';
-import { useToast } from '../../app/providers/ToastProvider';
-import {
-  fetchGdrivePickerToken,
-  fetchGdriveStatus,
-  importPdfsFromGdriveApi,
-  syncGdriveRootFolderApi,
-} from '../../shared/api';
 import { BoardList, openedAt } from './BoardList';
 import { NOTEBOOK_ACCEPT } from '../../shared/utils/notebookFiles';
-import { openDrivePdfPicker } from '../../shared/services/googlePicker';
 
 export const LibraryPage: React.FC = () => {
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const { preferences } = usePreferences();
-  const { pushToast } = useToast();
-  const [isImportingDrive, setIsImportingDrive] = useState(false);
-  const [isSyncingDrive, setIsSyncingDrive] = useState(false);
-  const [driveConnected, setDriveConnected] = useState(false);
   const {
     recentDocs,
     isUploadingPdf,
@@ -44,92 +29,12 @@ export const LibraryPage: React.FC = () => {
   useEffect(() => {
     clearActiveDoc();
     void refreshRecentDocs();
-    void fetchGdriveStatus()
-      .then((st) => setDriveConnected(st.connected))
-      .catch(() => setDriveConnected(false));
   }, [clearActiveDoc, refreshRecentDocs]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
     e.target.value = '';
     await openFiles(files);
-  };
-
-  const handleImportFromGoogleDrive = async () => {
-    if (isImportingDrive) return;
-    setIsImportingDrive(true);
-    try {
-      const status = await fetchGdriveStatus();
-      if (!status.connected) {
-        pushToast('info', 'Hãy kết nối Google Drive cá nhân trong trang Cài đặt trước khi nhập file.');
-        navigate('/settings');
-        return;
-      }
-      const tokenCfg = await fetchGdrivePickerToken();
-      const picked = await openDrivePdfPicker(tokenCfg);
-      if (!picked || (picked.fileIds.length === 0 && !picked.folderId)) {
-        return;
-      }
-
-      pushToast('info', 'Đang tải và nhập PDF / Flashcard từ Google Drive...');
-      const result = await importPdfsFromGdriveApi({
-        file_ids: picked.fileIds,
-        folder_id: picked.folderId,
-        auto_ocr: preferences.autoOcrOnUpload,
-      });
-
-      await refreshRecentDocs();
-      if (result.warnings.length > 0) {
-        pushToast('info', result.warnings[0]);
-      }
-      const vocabFiles = result.imported_vocab_files || 0;
-      const vocabCards = result.imported_vocab_cards || 0;
-      const totalPdfs = result.imported_count + result.restored_count;
-      if (totalPdfs > 0 || vocabFiles > 0) {
-        const parts: string[] = [];
-        if (totalPdfs > 0) parts.push(`${totalPdfs} file PDF`);
-        if (vocabFiles > 0) parts.push(`${vocabFiles} bộ thẻ Flashcard (${vocabCards} thẻ mới)`);
-        pushToast('success', `Đã nhập từ Google Drive: ${parts.join(' và ')}.`);
-        if (result.documents.length === 1 && vocabFiles === 0) {
-          navigate(`/reader/${result.documents[0].id}`);
-        }
-      }
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Lỗi nhập file từ Google Drive');
-    } finally {
-      setIsImportingDrive(false);
-    }
-  };
-
-  const handleSyncDriveFolder = async () => {
-    if (isSyncingDrive) return;
-    setIsSyncingDrive(true);
-    try {
-      pushToast('info', 'Đang quét file PDF & bộ thẻ Flashcard trong thư mục Google Drive...');
-      const result = await syncGdriveRootFolderApi(preferences.autoOcrOnUpload);
-      await refreshRecentDocs();
-      const vocabFiles = result.imported_vocab_files || 0;
-      const vocabCards = result.imported_vocab_cards || 0;
-      if (result.imported_count > 0 || vocabFiles > 0) {
-        const parts: string[] = [];
-        if (result.imported_count > 0) parts.push(`${result.imported_count} PDF mới`);
-        if (vocabFiles > 0) parts.push(`${vocabFiles} bộ thẻ Flashcard (${vocabCards} thẻ mới)`);
-        pushToast('success', `Đã đồng bộ từ Drive: ${parts.join(', ')}.`);
-      } else if (result.restored_count > 0) {
-        pushToast(
-          'info',
-          `Tất cả ${result.restored_count} file PDF trong thư mục Drive đã có sẵn trong Thư viện.`,
-        );
-      } else if (result.warnings.length > 0) {
-        pushToast('info', result.warnings[0]);
-      } else {
-        pushToast('info', 'Không tìm thấy file PDF hay bộ thẻ mới nào trong thư mục Google Drive đã chọn.');
-      }
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Lỗi đồng bộ thư mục Google Drive');
-    } finally {
-      setIsSyncingDrive(false);
-    }
   };
 
   return (
@@ -157,36 +62,15 @@ export const LibraryPage: React.FC = () => {
               type="button"
               className="btn-primary-sm"
               onClick={() => fileInputRef.current?.click()}
-              disabled={isUploadingPdf || isImportingDrive}
+              disabled={isUploadingPdf}
             >
               <FolderOpen size={15} /> Chọn PDF hoặc ảnh
             </button>
             <button
               type="button"
               className="btn-secondary-sm"
-              onClick={() => void handleImportFromGoogleDrive()}
-              disabled={isUploadingPdf || isImportingDrive || isSyncingDrive}
-              title="Duyệt thư mục trên Google Drive và nhập file PDF vào DekiPdf"
-            >
-              <Cloud size={15} /> {isImportingDrive ? 'Đang nhập Drive...' : 'Nhập từ Google Drive'}
-            </button>
-            {driveConnected && (
-              <button
-                type="button"
-                className="btn-secondary-sm"
-                onClick={() => void handleSyncDriveFolder()}
-                disabled={isUploadingPdf || isImportingDrive || isSyncingDrive}
-                title="Quét và đồng bộ toàn bộ file PDF trong thư mục gốc Google Drive vào Thư viện"
-              >
-                <RefreshCw size={14} className={isSyncingDrive ? 'icon-spin' : undefined} />{' '}
-                {isSyncingDrive ? 'Đang đồng bộ...' : 'Đồng bộ Drive'}
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn-secondary-sm"
               onClick={() => void loadSamplePdf()}
-              disabled={isUploadingPdf || isImportingDrive}
+              disabled={isUploadingPdf}
             >
               <BookOpen size={15} /> Mở PDF mẫu
             </button>
@@ -213,12 +97,8 @@ export const LibraryPage: React.FC = () => {
                 <div className="recent-doc-info">
                   <div className="recent-doc-title-row">
                     <strong>{d.title}</strong>
-                    <span className={`storage-badge ${d.storage_type || 'local'}`}>
-                      {d.storage_type === 'gdrive' ? (
-                        <>
-                          <Cloud size={11} /> Google Drive
-                        </>
-                      ) : d.storage_type === 'r2' ? (
+                    <span className={`storage-badge ${d.storage_type === 'r2' ? 'r2' : 'local'}`}>
+                      {d.storage_type === 'r2' ? (
                         <>
                           <Cloud size={11} /> R2
                         </>

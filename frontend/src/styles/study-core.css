@@ -827,11 +827,6 @@
   color: var(--text-muted);
 }
 
-.drive-cloud-icon {
-  color: #0284c7;
-  flex-shrink: 0;
-}
-
 .vocab-file-banner {
   width: 100%;
   max-width: none;

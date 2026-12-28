@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { forgotPasswordApi, resetPasswordApi, setAuthToken } from '../../shared/api';
 import { useAuth } from '../../app/providers/AuthProvider';
+import { BrandMark } from '../../shared/components/BrandLogo';
 import { ThemeToggleButton } from '../../shared/components/ThemeToggleButton';
 
 const MIN_PASSWORD = 6;
@@ -10,7 +11,7 @@ const ResetCard: React.FC<{ title: string; children: React.ReactNode }> = ({ tit
   <div className="auth-page">
     <div className="auth-card ux">
       <div className="auth-brand">
-        <div className="brand-logo">DP</div>
+        <BrandMark />
         <div style={{ flex: 1 }}>
           <h1>{title}</h1>
           <p>DekiPdf</p>

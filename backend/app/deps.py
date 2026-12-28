@@ -1,7 +1,7 @@
 """Shared settings, auth and ownership helpers used by the routers."""
 import logging
 
-from fastapi import Depends, Header, HTTPException, Request, UploadFile
+from fastapi import Depends, Header, HTTPException, UploadFile
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -19,13 +19,9 @@ from app.models import (
 )
 from app.services.auth_service import (
     decode_access_token,
-    decrypt_secret,
     password_fingerprint,
 )
-from app.services.storage_service import (
-    DriveCredentials,
-    PdfStorageService,
-)
+from app.services.storage_service import PdfStorageService
 
 settings = get_settings()
 logger = logging.getLogger("dekipdf")
@@ -51,19 +47,8 @@ async def _read_upload(file: UploadFile, *, require_pdf: bool = False) -> bytes:
     return content
 
 
-def _get_storage(user: User | None = None) -> PdfStorageService:
-    drive_creds: DriveCredentials | None = None
-    if user and user.gdrive_refresh_token_enc:
-        try:
-            rt = decrypt_secret(user.gdrive_refresh_token_enc)
-            if rt:
-                drive_creds = DriveCredentials(
-                    refresh_token=rt,
-                    root_folder_id=(user.gdrive_root_folder_id or "").strip(),
-                )
-        except Exception:
-            drive_creds = None
-    return PdfStorageService(settings, drive_creds=drive_creds)
+def _get_storage() -> PdfStorageService:
+    return PdfStorageService(settings)
 
 
 def _check_user_storage(db: Session, user_id: str, new_bytes: int, replaced: PdfDocument | None = None) -> None:
@@ -81,21 +66,6 @@ def _check_user_storage(db: Session, user_id: str, new_bytes: int, replaced: Pdf
             status_code=413,
             detail=f"Bạn đã dùng hết {settings.max_user_storage_mb} MB lưu trữ PDF. Hãy xóa bớt tài liệu cũ rồi thử lại.",
         )
-
-
-def _resolve_gdrive_redirect_uri(request: Request) -> str:
-    if settings.google_oauth_redirect_uri.strip():
-        return settings.google_oauth_redirect_uri.strip()
-    return str(request.url_for("gdrive_oauth_callback"))
-
-
-def _resolve_safe_frontend_origin(frontend_origin: str | None) -> str:
-    allowed = [o.rstrip("/") for o in settings.cors_origin_list]
-    if frontend_origin:
-        cleaned = frontend_origin.strip().rstrip("/")
-        if cleaned in allowed:
-            return cleaned
-    return allowed[0] if allowed else "http://localhost:5173"
 
 
 def get_current_user(

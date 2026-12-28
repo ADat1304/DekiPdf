@@ -59,7 +59,7 @@ export async function fetchDocumentWorkspace(docId: string): Promise<DocumentWor
 
 export async function fetchDocumentPdfBuffer(docId: string): Promise<ArrayBuffer> {
   const res = await authFetch(`/api/v1/documents/${docId}/file`);
-  if (!res.ok) throw new Error(await parseError(res, 'Không thể tải file PDF từ server/Drive'));
+  if (!res.ok) throw new Error(await parseError(res, 'Không thể tải file PDF từ server'));
   return await res.arrayBuffer();
 }
 
@@ -96,20 +96,4 @@ export async function replaceDocumentPages(
 export async function deleteDocument(docId: string): Promise<void> {
   const res = await authFetch(`/api/v1/documents/${docId}`, { method: 'DELETE' });
   if (!res.ok) throw new Error(await parseError(res, 'Lỗi xóa tài liệu'));
-}
-
-export async function saveAnnotatedPdfToDriveApi(
-  docId: string,
-  bytes: Uint8Array,
-  fileName: string,
-): Promise<{ drive_file_id: string; file_name: string; drive_url: string }> {
-  const form = new FormData();
-  const safeBytes = new Uint8Array(bytes);
-  form.append('file', new Blob([safeBytes], { type: 'application/pdf' }), fileName);
-  const res = await authFetch(`/api/v1/documents/${docId}/save-annotated-drive`, {
-    method: 'POST',
-    body: form,
-  });
-  if (!res.ok) throw new Error(await parseError(res, 'Không thể lưu PDF có Highlight lên Google Drive'));
-  return (await res.json()) as { drive_file_id: string; file_name: string; drive_url: string };
 }

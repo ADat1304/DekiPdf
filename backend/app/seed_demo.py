@@ -178,8 +178,8 @@ def _add_document(db: Session, user: User, data: dict, created: datetime) -> tup
     content = build_pdf(pages)
     file_hash = hashlib.sha256(content).hexdigest()
     file_name = f"{data['title']}.pdf"
-    storage_type, storage_ref = _get_storage(user).save_pdf(
-        file_hash=f"{user.id[:8]}_{file_hash}", file_name=file_name, content=content
+    storage_type, storage_ref = _get_storage().save_pdf(
+        file_hash=f"{user.id[:8]}_{file_hash}", content=content
     )
     doc = PdfDocument(
         user_id=user.id,
@@ -322,19 +322,13 @@ def _study_day(db: Session, user: User, deck: VocabFile, drafts: list[FlashcardD
 
 
 def _delete_demo_user(db: Session, user: User) -> None:
-    storage = _get_storage(user)
+    storage = _get_storage()
     for doc in db.query(PdfDocument).filter_by(user_id=user.id):
         if doc.storage_ref != "manual":
             storage.delete_pdf(
-                file_hash=f"{user.id[:8]}_{doc.file_hash}",
                 storage_type=doc.storage_type,
                 storage_ref=doc.storage_ref,
-                owns_drive_file=doc.owns_drive_file,
             )
-    for folder in db.query(VocabFolder).filter_by(user_id=user.id):
-        for deck in folder.files:
-            storage.delete_vocab_file_storage(deck.id, deck.drive_file_id)
-        storage.delete_drive_folder(folder.drive_folder_id)
     db.delete(user)
     db.commit()
 

@@ -71,9 +71,6 @@ export const SaveToFolderModal: React.FC = () => {
         'success',
         `Đã lưu bộ thẻ "${res.file.name}" (${res.imported_count} thẻ) vào thư mục "${targetFolderName}".`,
       );
-      if (res.drive_warning) {
-        pushToast('info', res.drive_warning);
-      }
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Lỗi lưu bộ thẻ vào thư mục');
     } finally {

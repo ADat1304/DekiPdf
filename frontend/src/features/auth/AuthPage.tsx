@@ -6,6 +6,7 @@ import { FlaskConical, LogIn, UserPlus } from 'lucide-react';
 import type { AuthTokenResponse } from '../../types/erd';
 import { loginApi, registerApi, setAuthToken } from '../../shared/api';
 import { useAuth } from '../../app/providers/AuthProvider';
+import { BrandMark, BrandWordmark } from '../../shared/components/BrandLogo';
 import { ThemeToggleButton } from '../../shared/components/ThemeToggleButton';
 import { SlidingPillTabs } from '../../shared/components/SlidingPillTabs';
 import './auth-lucian.css';
@@ -180,9 +181,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
     <div className="auth-page">
       <div className="auth-card ux">
         <div className="auth-brand">
-          <div className="brand-logo">DP</div>
+          <BrandMark />
           <div style={{ flex: 1 }}>
-            <h1>DekiPdf</h1>
+            <h1>
+              <BrandWordmark />
+            </h1>
             <p>Học tiếng Anh từ PDF &amp; Ôn tập Flashcard SRS</p>
           </div>
           <ThemeToggleButton />

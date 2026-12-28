@@ -38,14 +38,6 @@ class Settings(BaseSettings):
     r2_access_key_id: str = ""
     r2_secret_access_key: str = ""
 
-    google_client_id: str = ""
-    google_client_secret: str = ""
-    google_refresh_token: str = ""
-    google_drive_folder_id: str = ""
-    google_oauth_redirect_uri: str = ""
-    google_picker_api_key: str = ""
-    google_app_id: str = ""
-
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     # Authentication & Multi-User
@@ -92,29 +84,6 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
     @property
-    def resolved_google_app_id(self) -> str:
-        if self.google_app_id.strip():
-            return self.google_app_id.strip()
-        cid = self.google_client_id.strip()
-        if "-" in cid:
-            prefix = cid.split("-", 1)[0]
-            if prefix.isdigit():
-                return prefix
-        return ""
-
-    @property
-    def has_gdrive_oauth_client(self) -> bool:
-        return bool(self.google_client_id.strip() and self.google_client_secret.strip())
-
-    @property
-    def has_gdrive_credentials(self) -> bool:
-        return bool(
-            self.google_client_id.strip()
-            and self.google_client_secret.strip()
-            and self.google_refresh_token.strip()
-        )
-
-    @property
     def has_r2_credentials(self) -> bool:
         return all(
             v.strip()
@@ -124,11 +93,9 @@ class Settings(BaseSettings):
     @property
     def resolved_storage_mode(self) -> str:
         mode = self.storage_mode.lower().strip()
-        if mode in ("r2", "gdrive", "local"):
+        if mode in ("r2", "local"):
             return mode
-        if self.has_r2_credentials:
-            return "r2"
-        return "gdrive" if self.has_gdrive_credentials else "local"
+        return "r2" if self.has_r2_credentials else "local"
 
 
 @lru_cache

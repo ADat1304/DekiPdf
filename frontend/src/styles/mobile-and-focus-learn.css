@@ -95,14 +95,15 @@
 
   .brand-title {
     font-size: 15.5px;
-    white-space: nowrap;
+  }
+
+  .brand-title .brand-wordmark {
+    margin-bottom: 0;
   }
 
   .brand-logo {
     width: 30px;
     height: 30px;
-    font-size: 12px;
-    flex-shrink: 0;
   }
 
   .header-actions {

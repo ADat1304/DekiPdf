@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  CloudUpload,
   Download,
   FileMinus2,
   FilePlus2,
@@ -29,7 +28,6 @@ export const pageKey = (docId: string, page: number) => `${docId}:${page}`;
 
 export interface BlockActions {
   onExport: () => void;
-  onSaveToDrive?: () => void;
   onOcr: () => void;
   onSaveToFolder: () => void;
   onInsertPages: () => void;
@@ -231,16 +229,6 @@ export const PdfBlock: React.FC<PdfBlockProps> = ({
                     >
                       <Download size={15} /> Tải PDF đã vẽ
                     </button>
-                    {actions.onSaveToDrive && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        disabled={Boolean(busy)}
-                        onClick={runAndClose(actions.onSaveToDrive)}
-                      >
-                        <CloudUpload size={15} /> Lưu PDF lên Drive
-                      </button>
-                    )}
                     {!doc.has_text_layer && (
                       <button
                         type="button"

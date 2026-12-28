@@ -9,7 +9,7 @@ from app.database import engine, init_db_with_retry
 from app.services.ocr_service import is_ocr_available
 from app.services.notification_service import reminder_loop, should_start_reminder_loop
 from app.deps import logger, settings
-from app.routers import auth, boards, gdrive, documents, flashcards, study, dashboard, vocab, notifications
+from app.routers import auth, boards, documents, flashcards, study, dashboard, vocab, notifications
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -29,9 +29,9 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(
-    title="DekiPdf API — MySQL & Google Drive",
+    title="DekiPdf API",
     version="0.2.0",
-    description="Persistent MySQL + Google Drive / Local PDF Storage + AI extraction & flashcard export service for DekiPdf.",
+    description="Persistent MySQL + Cloudflare R2 / Local PDF Storage + AI extraction & flashcard export service for DekiPdf.",
     lifespan=lifespan,
 )
 
@@ -45,7 +45,6 @@ app.add_middleware(
 )
 
 app.include_router(auth.router)
-app.include_router(gdrive.router)
 
 
 @app.get("/api/v1/health")

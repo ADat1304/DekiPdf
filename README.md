@@ -7,7 +7,7 @@
 
 ## Tính năng chính
 
-- **Thư viện PDF:** upload, nhận diện file trùng, tự OCR cho PDF scan ảnh, nhập file từ Google Drive cá nhân.
+- **Thư viện PDF:** upload, nhận diện file trùng, tự OCR cho PDF scan ảnh.
 - **Trang ghi chú:** một trang lớn, zoom 10–250%, đặt tối đa 10 PDF cạnh nhau và viết ở khoảng trống xung quanh. Trên PDF: highlight, ghi chú, cắm cờ, vẽ tay, gõ chữ và xuất PDF kèm nét vẽ.
 - **AI tạo flashcard:** gửi các mục đã cắm cờ sang Gemini hoặc OpenAI để chuẩn hóa thành cặp từ và nghĩa. Có bộ heuristic dự phòng khi không có API key.
 - **Review và xuất thẻ:** sửa thẻ, xuất ra Quizlet, Anki, CSV, Excel.
@@ -26,7 +26,7 @@ Danh sách đầy đủ có trong [docs/superpowers/BANG_CHUC_NANG_DEKIPDF.md](d
 | Backend | FastAPI, SQLAlchemy 2, Alembic, httpx |
 | Database | MySQL 8 (TiDB Cloud khi deploy), SQLite khi chạy test |
 | Xử lý PDF | OCRmyPDF, Tesseract |
-| Dịch vụ ngoài | Google Drive OAuth2 và Picker, Gemini / OpenAI, OneSignal, Google Apps Script (gửi email) |
+| Dịch vụ ngoài | Cloudflare R2 (file PDF), Gemini / OpenAI, OneSignal, Google Apps Script (gửi email) |
 
 ## Cấu trúc thư mục
 
@@ -36,7 +36,7 @@ backend/
     main.py            tạo app, middleware, gắn router, vòng nhắc học
     config.py          đọc biến môi trường (Settings)
     models.py          các bảng SQLAlchemy
-    routers/           endpoint: auth, gdrive, documents, flashcards, study, dashboard, vocab, notifications
+    routers/           endpoint: auth, boards, documents, flashcards, study, dashboard, vocab, notifications
     services/          xử lý nghiệp vụ (AI, OCR, lưu trữ, SRS, dashboard, thông báo...)
     migrations/        Alembic, tự chạy khi app khởi động
   tests/               pytest
@@ -65,7 +65,7 @@ docker-compose.yml     MySQL + backend + frontend (Nginx)
    - API docs: http://localhost:8000/docs
    - MySQL: `localhost:3306`, thông tin đăng nhập theo `.env`
 
-Nếu không điền các biến Google Drive, file PDF được lưu vào volume Docker (`/app/storage`).
+Nếu không điền các biến `R2_*`, file PDF được lưu vào volume Docker (`/app/storage`).
 
 ### Cách 2: Chạy thủ công
 
@@ -101,10 +101,9 @@ Danh sách đầy đủ, kèm giải thích, có trong `backend/.env.example` v�
 | `AUTH_SECRET_KEY` | Khóa ký JWT, tối thiểu 32 ký tự ngẫu nhiên |
 | `CORS_ORIGINS` | Các domain frontend được phép gọi API, cách nhau bằng dấu phẩy, không có `/` ở cuối |
 | `AI_PROVIDER`, `GEMINI_API_KEY`, `OPENAI_API_KEY` | AI dùng để tạo flashcard |
-| `STORAGE_MODE` | `auto`, `r2`, `gdrive` hoặc `local`. `auto` ưu tiên R2 nếu đã điền đủ biến `R2_*` |
+| `STORAGE_MODE` | `auto`, `r2` hoặc `local`. `auto` ưu tiên R2 nếu đã điền đủ biến `R2_*` |
 | `R2_ENDPOINT_URL`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Nơi lưu file PDF trên Cloudflare R2 |
 | `MAX_USER_STORAGE_MB` | Tổng dung lượng PDF mỗi người dùng trên R2, mặc định 200, `0` là không giới hạn |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI`, `GOOGLE_PICKER_API_KEY` | Kết nối Google Drive cho từng người dùng |
 | `ONESIGNAL_APP_ID`, `ONESIGNAL_REST_API_KEY` | Thông báo nhắc học. Để trống thì tắt tính năng |
 | `MAIL_SCRIPT_URL`, `MAIL_SCRIPT_SECRET` | Gửi email đặt lại mật khẩu từ Gmail qua Google Apps Script. Cách cài nằm ở đầu file `docs/mail-apps-script.gs`. Để trống thì tắt tính năng |
 | `FRONTEND_BASE_URL` | Domain frontend, dùng làm link trong thông báo và email đặt lại mật khẩu |
@@ -124,7 +123,7 @@ Không commit các file `.env`. Chúng đã nằm trong `.gitignore` và `.docke
 cd backend
 .\.venv\Scripts\python.exe -m pytest -q
 ```
-Test tự dùng SQLite tạm và lưu file local, không cần MySQL hay Google Drive.
+Test tự dùng SQLite tạm và lưu file local, không cần MySQL hay R2.
 
 ```powershell
 cd frontend
@@ -152,23 +151,16 @@ cd backend
 
 1. New → **Web Service** → chọn repo, branch `main`.
 2. Language **Docker**, Root Directory `backend`, Health Check Path `/api/v1/health`.
-3. Đặt biến môi trường: `APP_ENV=production`, `DATABASE_URL`, `AUTH_SECRET_KEY`, `CORS_ORIGINS`, `FRONTEND_BASE_URL`, `STORAGE_MODE=r2`, các biến `R2_*`, Google, AI, OneSignal, `MAIL_SCRIPT_URL` và `MAIL_SCRIPT_SECRET` (gói Free của Render chặn cổng SMTP nên email đi qua Google Apps Script).
+3. Đặt biến môi trường: `APP_ENV=production`, `DATABASE_URL`, `AUTH_SECRET_KEY`, `CORS_ORIGINS`, `FRONTEND_BASE_URL`, `STORAGE_MODE=r2`, các biến `R2_*`, AI, OneSignal, `MAIL_SCRIPT_URL` và `MAIL_SCRIPT_SECRET` (gói Free của Render chặn cổng SMTP nên email đi qua Google Apps Script).
 4. `DATABASE_URL` cho TiDB phải bật SSL:
    ```
    mysql+pymysql://USER:PASSWORD@HOST:4000/dekipdf?charset=utf8mb4&ssl_ca=/etc/ssl/certs/ca-certificates.crt&ssl_verify_cert=true&ssl_verify_identity=true
    ```
    Thiếu `DATABASE_URL`, app sẽ dùng SQLite trong container, và dữ liệu mất sau mỗi lần deploy.
 
-### Chuyển PDF cũ từ Google Drive sang R2
+### Tạo kho PDF trên Cloudflare R2
 
-1. Cloudflare → R2: tạo bucket (để private) và API token quyền **Object Read & Write** cho bucket đó.
-2. Sao lưu database, đặt các biến `R2_*` và `STORAGE_MODE=r2` trên Render rồi deploy. PDF mới vào R2, PDF cũ vẫn đọc từ Drive.
-3. Trên máy của bạn, đặt trong `backend/.env` cùng `DATABASE_URL`, `AUTH_SECRET_KEY`, các biến `R2_*` và Google như trên Render, rồi chạy:
-   ```powershell
-   cd backend
-   .\.venv\Scripts\python.exe -m app.migrate_to_r2
-   ```
-   Lệnh này chỉ đọc file trên Drive, không xóa. Chạy lại được nhiều lần; file nào lỗi sẽ được in ra.
+Cloudflare → R2: tạo bucket (để private) và API token quyền **Object Read & Write** cho riêng bucket đó, rồi điền 4 biến `R2_*` trên Render.
 
 ### Frontend trên Vercel
 
@@ -179,9 +171,6 @@ cd backend
 ### Sau khi có domain frontend
 
 - Render: thêm domain Vercel vào đầu `CORS_ORIGINS`, đặt `FRONTEND_BASE_URL` là domain Vercel.
-- Google Cloud Console → Credentials → OAuth Client:
-  - Authorized JavaScript origins: `https://<frontend>.vercel.app`
-  - Authorized redirect URIs: `https://<backend>.onrender.com/api/v1/gdrive/callback`
 - OneSignal: Site URL là domain Vercel. Web push chỉ chạy trên HTTPS.
 
 ### Giới hạn của gói miễn phí

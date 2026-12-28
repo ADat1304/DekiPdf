@@ -7,7 +7,7 @@ export type ReviewStatus = 'draft' | 'edited' | 'superseded';
 export type ExportFormat = 'xlsx' | 'txt' | 'csv';
 export type EscapeStrategy = 'quote' | 'replace' | 'warn_only';
 export type AiProvider = 'auto' | 'openai' | 'gemini' | 'heuristic';
-export type StorageType = 'local' | 'gdrive' | 'r2';
+export type StorageType = 'local' | 'gdrive' | 'r2'; // 'gdrive': tài liệu cũ, Drive đã gỡ
 export type MasteryLevel = 'new' | 'learning' | 'mastered';
 export type StudyRating = 'again' | 'hard' | 'good' | 'easy';
 export type StudyFilter = 'all' | 'due' | 'learning' | 'mastered';
@@ -59,8 +59,6 @@ export interface VocabFile {
   folder_id: string;
   document_id: string | null;
   name: string;
-  drive_file_id: string | null;
-  last_synced_at: string | null;
   srs_stage?: number;
   next_review_date?: string | null;
   last_completed_date?: string | null;
@@ -73,11 +71,9 @@ export interface VocabFolder {
   id: string;
   name: string;
   description: string | null;
-  drive_folder_id: string | null;
   created_at: string;
   updated_at: string;
   files: VocabFile[];
-  drive_warning?: string | null;
 }
 
 export interface StudyDeckProgress {
@@ -92,7 +88,6 @@ export interface StudyDeckProgress {
   due_count: number;
   progress_pct: number;
   last_opened_at: string | null;
-  drive_synced: boolean;
   folder_id: string | null;
   folder_name: string | null;
   srs_stage?: number;

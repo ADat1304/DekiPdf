@@ -1,13 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import React, { useEffect, useState } from 'react';
 import {
   Bell,
-  Cloud,
-  CloudOff,
   Cpu,
-  ExternalLink,
   FileText,
-  FolderOpen,
   Keyboard,
   KeyRound,
   RotateCcw,
@@ -19,16 +14,6 @@ import type { AiProvider } from '../../types/erd';
 import { useAuth } from '../../app/providers/AuthProvider';
 import { usePreferences, type AppTheme } from '../../app/providers/PreferencesProvider';
 import { useToast } from '../../app/providers/ToastProvider';
-import {
-  disconnectGdriveApi,
-  fetchGdrivePickerToken,
-  fetchGdriveStatus,
-  getGdriveAuthorizeUrl,
-  syncGdriveRootFolderApi,
-  updateGdriveRootFolderApi,
-  type GdriveStatus,
-} from '../../shared/api';
-import { openDriveFolderPicker } from '../../shared/services/googlePicker';
 import { useGoBack } from '../../shared/hooks/useGoBack';
 import { isOneSignalEnabled } from '../../shared/services/oneSignal';
 import { NotificationSettingsSection } from './NotificationSettingsSection';
@@ -42,7 +27,7 @@ import {
   type ShortcutActionId,
 } from '../../shared/constants/shortcuts';
 
-type SettingsSectionId = 'general' | 'shortcuts' | 'ai' | 'storage' | 'notifications' | 'system';
+type SettingsSectionId = 'general' | 'shortcuts' | 'ai' | 'notifications' | 'system';
 
 const ALL_SETTINGS_NAV_ITEMS: Array<{
   id: SettingsSectionId;
@@ -69,12 +54,6 @@ const ALL_SETTINGS_NAV_ITEMS: Array<{
     icon: <KeyRound size={16} />,
   },
   {
-    id: 'storage',
-    label: 'Google Drive',
-    desc: 'Lưu trữ PDF & bộ thẻ',
-    icon: <Cloud size={16} />,
-  },
-  {
     id: 'notifications',
     label: 'Thông báo',
     desc: 'Nhắc học buổi sáng & tối',
@@ -97,95 +76,8 @@ export const SettingsPage: React.FC = () => {
   const { theme, setTheme, aiSettings, preferences, saveSettings } = usePreferences();
   const { pushToast } = useToast();
   const goBackOrFallback = useGoBack();
-  const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
 
   const [activeSection, setActiveSection] = useState<SettingsSectionId>('general');
-  const [gdriveStatus, setGdriveStatus] = useState<GdriveStatus | null>(null);
-  const [gdriveBusy, setGdriveBusy] = useState(false);
-
-  const loadGdriveStatus = useCallback(async () => {
-    try {
-      setGdriveStatus(await fetchGdriveStatus());
-    } catch {
-      setGdriveStatus(null);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadGdriveStatus();
-  }, [loadGdriveStatus]);
-
-  useEffect(() => {
-    const gdriveResult = searchParams.get('gdrive');
-    if (!gdriveResult) return;
-    setActiveSection('storage');
-    if (gdriveResult === 'connected') {
-      pushToast('success', 'Đã kết nối Google Drive cá nhân (tự tạo thư mục DekiPdf).');
-      void loadGdriveStatus();
-    } else if (gdriveResult === 'cancelled') {
-      pushToast('info', 'Bạn đã hủy kết nối Google Drive.');
-    } else if (gdriveResult === 'error') {
-      pushToast('error', `Kết nối Google Drive thất bại (${searchParams.get('reason') || 'unknown'}).`);
-    }
-    navigate('/settings', { replace: true });
-  }, [loadGdriveStatus, navigate, pushToast, searchParams]);
-
-  const handleConnectGdrive = async () => {
-    setGdriveBusy(true);
-    try {
-      const authUrl = await getGdriveAuthorizeUrl();
-      window.location.href = authUrl;
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Lỗi kết nối Google Drive');
-      setGdriveBusy(false);
-    }
-  };
-
-  const handleDisconnectGdrive = async () => {
-    setGdriveBusy(true);
-    try {
-      await disconnectGdriveApi();
-      await loadGdriveStatus();
-      pushToast('info', 'Đã ngắt kết nối Google Drive cá nhân.');
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Lỗi ngắt kết nối Google Drive');
-    } finally {
-      setGdriveBusy(false);
-    }
-  };
-
-  const handleChooseGdriveFolder = async () => {
-    setGdriveBusy(true);
-    try {
-      const tokenCfg = await fetchGdrivePickerToken();
-      const picked = await openDriveFolderPicker(tokenCfg);
-      if (!picked) return;
-      const updated = await updateGdriveRootFolderApi(picked.id);
-      setGdriveStatus(updated);
-      pushToast('info', `Đã đổi thư mục sang "${picked.name}". Đang đồng bộ file PDF bên trong...`);
-      try {
-        const synced = await syncGdriveRootFolderApi(preferences.autoOcrOnUpload);
-        const totalFound = synced.imported_count + synced.restored_count;
-        const vocabFiles = synced.imported_vocab_files || 0;
-        if (totalFound > 0 || vocabFiles > 0) {
-          pushToast(
-            'success',
-            `Đã đồng bộ từ "${picked.name}": ${synced.imported_count} PDF mới, ${vocabFiles} bộ thẻ Flashcard (${synced.imported_vocab_cards || 0} thẻ mới).`,
-          );
-        } else {
-          pushToast('success', `Đã lưu thư mục "${picked.name}" làm thư mục gốc Google Drive.`);
-        }
-      } catch {
-        pushToast('success', `Đã lưu thư mục "${picked.name}" làm thư mục gốc Google Drive.`);
-      }
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Không thể chọn thư mục Google Drive');
-    } finally {
-      setGdriveBusy(false);
-    }
-  };
-
   const [ctrlWheelZoom, setCtrlWheelZoom] = useState(preferences.ctrlWheelZoom);
   const [autoOcrOnUpload, setAutoOcrOnUpload] = useState(preferences.autoOcrOnUpload);
   const [flashcardFront, setFlashcardFront] = useState<'en' | 'vi'>(preferences.flashcardFront);
@@ -320,9 +212,6 @@ export const SettingsPage: React.FC = () => {
                   <strong>{item.label}</strong>
                   <span>{item.desc}</span>
                 </span>
-                {item.id === 'storage' && gdriveStatus?.connected && (
-                  <span className="settings-nav-dot" title="Đã kết nối Google Drive" />
-                )}
               </button>
             );
           })}
@@ -573,101 +462,6 @@ export const SettingsPage: React.FC = () => {
               </section>
             )}
 
-            {activeSection === 'storage' && (
-              <section className="settings-section-card">
-                <div className="settings-section-head">
-                  <Cloud size={16} />
-                  <div>
-                    <h2>Google Drive cá nhân (Lưu PDF &amp; Bộ thẻ)</h2>
-                    <p>
-                      Kết nối tài khoản Google để tự động lưu PDF và bộ thẻ từ vựng vào thư mục{' '}
-                      <strong>DekiPdf</strong> trên chính Google Drive của bạn (chỉ xin quyền{' '}
-                      <code>drive.file</code>).
-                    </p>
-                  </div>
-                </div>
-
-                <div className="setting-toggle-row">
-                  <div className="setting-toggle-copy">
-                    {gdriveStatus?.connected ? (
-                      <>
-                        <strong>
-                          Đã kết nối
-                          {gdriveStatus.drive_email ? `: ${gdriveStatus.drive_email}` : ''}
-                        </strong>
-                        <span>
-                          Mọi file PDF tải lên và thư mục từ vựng mới của bạn sẽ lưu vào thư mục{' '}
-                          <strong>DekiPdf</strong> trên Drive cá nhân.
-                        </span>
-                      </>
-                    ) : gdriveStatus && !gdriveStatus.oauth_configured ? (
-                      <>
-                        <strong>Chưa cấu hình Google OAuth trên Backend</strong>
-                        <span>
-                          Cần điền <code>GOOGLE_CLIENT_ID</code> và{' '}
-                          <code>GOOGLE_CLIENT_SECRET</code> trong <code>backend/.env</code>.
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <strong>Chưa kết nối Google Drive cá nhân</strong>
-                        <span>
-                          Bấm nút bên phải để cấp quyền 1 lần — không cần tự tạo thư mục hay chia sẻ
-                          link thủ công.
-                        </span>
-                      </>
-                    )}
-                  </div>
-
-                  <div className="settings-drive-actions">
-                    {gdriveStatus?.connected ? (
-                      <>
-                        {gdriveStatus.root_folder_url && (
-                          <a
-                            href={gdriveStatus.root_folder_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="btn-secondary-sm"
-                          >
-                            <ExternalLink size={14} /> Mở thư mục
-                          </a>
-                        )}
-                        <button
-                          type="button"
-                          className="btn-secondary-sm"
-                          disabled={gdriveBusy}
-                          onClick={() => void handleChooseGdriveFolder()}
-                          title="Mở Google Picker để chọn thư mục lưu trữ khác trên Drive"
-                        >
-                          <FolderOpen size={14} /> Chọn thư mục khác
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-ghost-sm"
-                          disabled={gdriveBusy}
-                          onClick={() => void handleDisconnectGdrive()}
-                        >
-                          <CloudOff size={14} /> {gdriveBusy ? 'Đang xử lý...' : 'Ngắt kết nối'}
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn-primary-sm"
-                        disabled={
-                          gdriveBusy || (gdriveStatus !== null && !gdriveStatus.oauth_configured)
-                        }
-                        onClick={() => void handleConnectGdrive()}
-                      >
-                        <Cloud size={14} />{' '}
-                        {gdriveBusy ? 'Đang chuyển hướng...' : 'Kết nối Google Drive'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </section>
-            )}
-
             {activeSection === 'notifications' && <NotificationSettingsSection />}
 
             {activeSection === 'system' && (
@@ -687,15 +481,9 @@ export const SettingsPage: React.FC = () => {
                     </strong>
                   </div>
                   <div className="system-stat-item">
-                    <span>Lưu trữ PDF &amp; Thư mục</span>
+                    <span>Lưu trữ PDF</span>
                     <strong>
-                      {backendInfo?.storage === 'r2'
-                        ? 'Cloudflare R2'
-                        : gdriveStatus?.connected
-                          ? 'Google Drive cá nhân'
-                          : backendInfo?.storage === 'gdrive'
-                            ? 'Google Drive (Server)'
-                            : 'Local Server'}
+                      {backendInfo?.storage === 'r2' ? 'Cloudflare R2' : 'Local Server'}
                     </strong>
                   </div>
                   <div className="system-stat-item">

@@ -6,8 +6,6 @@ import json
 import secrets
 from typing import Any
 
-from cryptography.fernet import Fernet, InvalidToken
-
 from app.config import get_settings
 
 
@@ -120,33 +118,14 @@ def decode_access_token(token: str, *, secret_key: str | None = None) -> dict[st
     return _decode_token(token, purpose=None, secret_key=secret_key)
 
 
-def _get_fernet(secret_key: str | None = None) -> Fernet:
-    settings = get_settings()
-    raw = (secret_key or settings.auth_secret_key).encode("utf-8")
-    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(raw).digest()))
-
-
-def encrypt_secret(plaintext: str, *, secret_key: str | None = None) -> str:
-    return _get_fernet(secret_key).encrypt(plaintext.encode("utf-8")).decode("ascii")
-
-
-def decrypt_secret(ciphertext: str, *, secret_key: str | None = None) -> str:
-    try:
-        return _get_fernet(secret_key).decrypt(ciphertext.encode("ascii")).decode("utf-8")
-    except InvalidToken as exc:
-        raise ValueError("Không thể giải mã token đã lưu.") from exc
-
-
 def _create_purpose_token(
     purpose: str,
     user_id: str,
     claims: dict[str, str],
     *,
     ttl_minutes: int,
-    secret_key: str | None = None,
 ) -> str:
-    settings = get_settings()
-    key = (secret_key or settings.auth_secret_key).encode("utf-8")
+    key = get_settings().auth_secret_key.encode("utf-8")
     now = datetime.now(timezone.utc)
     header_b64 = _b64url_encode(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode("utf-8"))
     payload = {
@@ -158,22 +137,6 @@ def _create_purpose_token(
     payload_b64 = _b64url_encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
     sig = hmac.new(key, f"{header_b64}.{payload_b64}".encode("ascii"), hashlib.sha256).digest()
     return f"{header_b64}.{payload_b64}.{_b64url_encode(sig)}"
-
-
-def create_oauth_state(
-    user_id: str,
-    return_origin: str,
-    *,
-    secret_key: str | None = None,
-    ttl_minutes: int = 10,
-) -> str:
-    return _create_purpose_token(
-        "gdrive_oauth", user_id, {"origin": return_origin}, ttl_minutes=ttl_minutes, secret_key=secret_key
-    )
-
-
-def decode_oauth_state(state: str, *, secret_key: str | None = None) -> dict[str, Any]:
-    return _decode_token(state, purpose="gdrive_oauth", secret_key=secret_key)
 
 
 PASSWORD_RESET_TTL_MINUTES = 30

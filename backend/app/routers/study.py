@@ -231,8 +231,6 @@ def get_study_overview(
                     folder_id=vf.folder_id,
                     document_id=vf.document_id,
                     name=vf.name,
-                    drive_file_id=vf.drive_file_id,
-                    last_synced_at=vf.last_synced_at,
                     last_opened_at=vf.last_opened_at,
                     srs_stage=int(vf.srs_stage or 0),
                     next_review_date=vf.next_review_date,
@@ -269,7 +267,6 @@ def get_study_overview(
                             due_count=stats["due"],
                             progress_pct=stats["progress_pct"],
                             last_opened_at=last_act,
-                            drive_synced=bool(vf.drive_file_id),
                             folder_id=folder.id,
                             folder_name=folder.name,
                             srs_stage=int(vf.srs_stage or 0),
@@ -285,7 +282,6 @@ def get_study_overview(
                 id=folder.id,
                 name=folder.name,
                 description=folder.description,
-                drive_folder_id=folder.drive_folder_id,
                 created_at=folder.created_at,
                 updated_at=folder.updated_at,
                 files=folder_files_out,
@@ -319,7 +315,6 @@ def get_study_overview(
             due_count=stats["due"],
             progress_pct=stats["progress_pct"],
             last_opened_at=last_act,
-            drive_synced=doc.storage_type == "gdrive",
         )
         pdf_decks_out.append(deck_item)
         if stats["total"] > 0 and last_act is not None:

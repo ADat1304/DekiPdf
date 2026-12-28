@@ -4,7 +4,6 @@ import {
   BookOpen,
   ChevronDown,
   ChevronRight,
-  Cloud,
   FileText,
   Folder,
   FolderPlus,
@@ -76,13 +75,7 @@ export const StudySidebar: React.FC<StudySidebarProps> = ({
       setNewFolderName('');
       setShowNewFolderForm(false);
       await onRefreshFolders();
-      if (created.drive_warning) {
-        pushToast('info', created.drive_warning);
-      } else if (created.drive_folder_id) {
-        pushToast('success', `Đã tạo thư mục "${created.name}" trên MySQL & Google Drive.`);
-      } else {
-        pushToast('success', `Đã tạo thư mục "${created.name}".`);
-      }
+      pushToast('success', `Đã tạo thư mục "${created.name}".`);
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Lỗi tạo thư mục');
     }
@@ -115,16 +108,7 @@ export const StudySidebar: React.FC<StudySidebarProps> = ({
       setAddingFileInFolderId(null);
       await onRefreshFolders();
       go(`/study/file/${res.file.id}`);
-      if (res.drive_warning) {
-        pushToast('info', res.drive_warning);
-      } else if (res.file.drive_file_id) {
-        pushToast(
-          'success',
-          `Đã tạo file "${res.file.name}" (${res.imported_count} thẻ) và đồng bộ lên Google Drive.`,
-        );
-      } else {
-        pushToast('success', `Đã tạo file "${res.file.name}".`);
-      }
+      pushToast('success', `Đã tạo file "${res.file.name}" (${res.imported_count} thẻ).`);
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Lỗi tạo file từ vựng');
     }
@@ -140,7 +124,6 @@ export const StudySidebar: React.FC<StudySidebarProps> = ({
       await onRefreshFolders();
       go(`/study/file/${res.file.id}`);
       pushToast('success', `Đã nhập bộ thẻ "${res.file.name}" (${res.imported_count} thẻ).`);
-      if (res.drive_warning) pushToast('info', res.drive_warning);
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Lỗi nhập bộ thẻ từ file .zip');
     } finally {
@@ -237,11 +220,6 @@ export const StudySidebar: React.FC<StudySidebarProps> = ({
                     <span className="folder-name" title={folder.name}>
                       {folder.name}
                     </span>
-                    {folder.drive_folder_id && (
-                      <span title="Đã tạo thư mục trên Google Drive">
-                        <Cloud size={12} className="drive-cloud-icon" />
-                      </span>
-                    )}
                   </button>
                   <div className="folder-row-actions">
                     <button
@@ -348,11 +326,6 @@ export const StudySidebar: React.FC<StudySidebarProps> = ({
                               {vf.name}
                             </span>
                             <span className="count-pill">{vf.card_count}</span>
-                            {vf.drive_file_id && (
-                              <span title="Đã đồng bộ file JSON lên Google Drive">
-                                <Cloud size={11} className="drive-cloud-icon" />
-                              </span>
-                            )}
                           </button>
                           <button
                             type="button"

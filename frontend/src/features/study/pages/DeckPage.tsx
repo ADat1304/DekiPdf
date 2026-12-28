@@ -5,8 +5,6 @@ import {
   BookOpen,
   Calendar,
   ChevronDown,
-  Cloud,
-  CloudUpload,
   Download,
   Folder,
   Layers,
@@ -26,7 +24,6 @@ import {
   importExcelToVocabFileApi,
   importPdfToVocabFileApi,
   removeCardFromVocabFileApi,
-  syncVocabFileDriveApi,
   type VocabExcelExportMode,
 } from '../../../shared/api';
 import { isManualDeckDoc, useDocuments } from '../../../app/providers/DocumentsProvider';
@@ -95,7 +92,6 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
   );
   const [showAddForm, setShowAddForm] = useState(false);
   const [importDocChoice, setImportDocChoice] = useState('');
-  const [isSyncingDrive, setIsSyncingDrive] = useState(false);
   const [isImportingExcel, setIsImportingExcel] = useState(false);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [isExportingZip, setIsExportingZip] = useState(false);
@@ -231,30 +227,10 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
         : '/study/all';
 
   const destinationLabel = activeVocabFileInfo
-    ? `${activeVocabFileInfo.folder.name} / ${activeVocabFileInfo.file.name} (tự động lưu Google Drive)`
+    ? `${activeVocabFileInfo.folder.name} / ${activeVocabFileInfo.file.name}`
     : target.kind === 'doc'
       ? recentDocs.find((d) => d.id === target.id)?.title || 'Tài liệu hiện tại'
       : 'Bộ thẻ tự tạo';
-
-  const handleSyncDriveNow = async () => {
-    if (!activeVocabFileInfo) return;
-    setIsSyncingDrive(true);
-    try {
-      const res = await syncVocabFileDriveApi(activeVocabFileInfo.file.id);
-      await refreshFolders();
-      if (res.drive_warning) {
-        pushToast('error', res.drive_warning);
-      } else if (res.file.drive_file_id) {
-        pushToast('success', `Đã đồng bộ "${res.file.name}.json" lên Google Drive thành công!`);
-      } else {
-        pushToast('info', 'Đã lưu bản sao local (chưa bật Google Drive trong backend/.env).');
-      }
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Lỗi đồng bộ Google Drive');
-    } finally {
-      setIsSyncingDrive(false);
-    }
-  };
 
   const handleExportExcel = async (mode: VocabExcelExportMode) => {
     if (!activeVocabFileInfo || isExportingExcel) return;
@@ -301,7 +277,6 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
       await study.loadDeck();
       const skipNote = res.skipped_count > 0 ? ` (bỏ qua ${res.skipped_count} dòng trùng/thiếu)` : '';
       pushToast('success', `Đã nhập ${res.imported_count} thẻ từ Excel${skipNote}.`);
-      if (res.drive_warning) pushToast('info', res.drive_warning);
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Lỗi nhập từ vựng từ Excel');
     } finally {
@@ -316,14 +291,10 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
       setImportDocChoice('');
       await refreshFolders();
       await study.loadDeck();
-      if (res.drive_warning) {
-        pushToast('info', `Đã import ${res.imported_count} thẻ. ${res.drive_warning}`);
-      } else {
-        pushToast(
-          'success',
-          `Đã import ${res.imported_count} thẻ từ PDF vào "${activeVocabFileInfo.file.name}" và đồng bộ Drive.`,
-        );
-      }
+      pushToast(
+        'success',
+        `Đã import ${res.imported_count} thẻ từ PDF vào "${activeVocabFileInfo.file.name}".`,
+      );
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Lỗi import từ PDF');
     }
@@ -332,14 +303,10 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
   const handleRemoveCardFromFile = async (cardId: string) => {
     if (target.kind !== 'vocab_file') return;
     try {
-      const res = await removeCardFromVocabFileApi(target.id, cardId);
+      await removeCardFromVocabFileApi(target.id, cardId);
       await refreshFolders();
       await study.loadDeck();
-      if (res.drive_warning) {
-        pushToast('info', res.drive_warning);
-      } else {
-        pushToast('info', 'Đã xóa thẻ khỏi file và cập nhật Google Drive.');
-      }
+      pushToast('info', 'Đã xóa thẻ khỏi file.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Lỗi xóa thẻ');
     }
@@ -408,13 +375,6 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
                   <strong>{activeVocabFileInfo.file.name}</strong>
                 </div>
                 <div className="vocab-sync-meta">
-                  {activeVocabFileInfo.file.drive_file_id ? (
-                    <span className="storage-badge gdrive">
-                      <Cloud size={11} /> Đã lưu Google Drive ({activeVocabFileInfo.file.name}.json)
-                    </span>
-                  ) : (
-                    <span className="storage-badge local">Chưa đồng bộ Google Drive</span>
-                  )}
                   {bannerSrsLabel && (
                     <button
                       type="button"
@@ -519,15 +479,6 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
                 >
                   <Upload size={14} />
                   {isImportingExcel ? 'Đang nhập...' : 'Nhập Excel'}
-                </button>
-                <button
-                  type="button"
-                  className="btn-secondary-sm"
-                  disabled={isSyncingDrive}
-                  onClick={() => void handleSyncDriveNow()}
-                >
-                  <CloudUpload size={14} />
-                  {isSyncingDrive ? 'Đang đồng bộ...' : 'Đồng bộ Drive'}
                 </button>
               </div>
             </div>
@@ -651,7 +602,7 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
           </h3>
           <p>
             {study.summary.total === 0
-              ? 'Bấm "+ Tạo thẻ bổ sung" để thêm từ vựng mới (tự động lưu Google Drive nếu đang mở File từ vựng), hoặc import thẻ từ PDF.'
+              ? 'Bấm "+ Tạo thẻ bổ sung" để thêm từ vựng mới, hoặc import thẻ từ PDF.'
               : 'Chuyển sang bộ lọc "Tất cả" để ôn tập thêm.'}
           </p>
           <div className="hero-cta-row">

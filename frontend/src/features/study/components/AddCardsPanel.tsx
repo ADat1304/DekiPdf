@@ -87,7 +87,6 @@ export const AddCardsPanel: React.FC<AddCardsPanelProps> = ({
 
     const savedIds = new Set<string>();
     let lastDocumentId: string | null = null;
-    let lastDriveWarning: string | null = null;
 
     try {
       for (const card of validCards) {
@@ -97,7 +96,6 @@ export const AddCardsPanel: React.FC<AddCardsPanelProps> = ({
             definition: card.definition.trim(),
           });
           lastDocumentId = res.card.document_id;
-          if (res.drive_warning) lastDriveWarning = res.drive_warning;
         } else {
           const created = await createStudyCardApi({
             document_id: target.kind === 'doc' ? target.id : null,
@@ -110,7 +108,6 @@ export const AddCardsPanel: React.FC<AddCardsPanelProps> = ({
       }
 
       await onSaved(lastDocumentId);
-      if (lastDriveWarning) pushToast('info', lastDriveWarning);
       pushToast(
         'success',
         validCards.length === 1

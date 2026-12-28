@@ -47,6 +47,7 @@ class User(Base):
         default="local",
     )
     is_active = Column(Boolean, nullable=False, default=True)
+    # gdrive_*: unused since Google Drive was removed, as are the drive_* columns below
     gdrive_refresh_token_enc = Column(Text, nullable=True)
     gdrive_root_folder_id = Column(String(128), nullable=True)
     gdrive_email = Column(String(255), nullable=True)
@@ -126,7 +127,6 @@ class PdfDocument(Base):
     has_text_layer = Column(Boolean, nullable=False, default=True)
     storage_type = Column(SqlEnum("local", "gdrive", "r2", name="storage_type_enum"), nullable=False, default="local")
     storage_ref = Column(String(512), nullable=False)
-    # False: storage_ref is the user's own Drive file (imported), which the app must never remove
     owns_drive_file = Column(Boolean, nullable=False, default=True, server_default="1")
     last_export_preset_id = Column(
         String(36),

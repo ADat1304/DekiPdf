@@ -45,7 +45,6 @@ from app.services.dashboard_service import (
 from fastapi import APIRouter
 from app.deps import (
     _read_upload,
-    _get_storage,
     get_current_user,
     _get_owned_doc,
     _get_owned_folder,
@@ -58,7 +57,7 @@ router = APIRouter()
 MAX_DECK_JSON_BYTES = 5 * 1024 * 1024
 
 
-# --- Vocab Folders & Files (MySQL + Google Drive JSON Sync) ---
+# --- Vocab Folders & Files (MySQL) ---
 
 
 def _build_vocab_file_out(db: Session, vf: VocabFile) -> VocabFileOut:
@@ -66,63 +65,6 @@ def _build_vocab_file_out(db: Session, vf: VocabFile) -> VocabFileOut:
     base = VocabFileOut.model_validate(vf).model_dump()
     base["card_count"] = cnt
     return VocabFileOut(**base)
-
-
-def _sync_vocab_file_to_storage(db: Session, vf: VocabFile) -> str | None:
-    """Serialize all cards of a VocabFile and sync JSON to Google Drive (and local cache)."""
-    folder = db.query(VocabFolder).filter(VocabFolder.id == vf.folder_id).first()
-    owner = db.query(User).filter(User.id == folder.user_id).first() if folder and folder.user_id else None
-    storage = _get_storage(owner)
-    warning: str | None = None
-
-    if folder and not folder.drive_folder_id and storage.is_gdrive_enabled:
-        try:
-            folder.drive_folder_id = storage.create_drive_folder(folder.name)
-            db.flush()
-        except Exception as exc:
-            warning = f"Chưa tạo được thư mục trên Google Drive: {exc}"
-
-    rows = (
-        db.query(FlashcardDraft, CardStudyProgress)
-        .join(VocabFileCard, VocabFileCard.card_id == FlashcardDraft.id)
-        .outerjoin(CardStudyProgress, CardStudyProgress.card_id == FlashcardDraft.id)
-        .filter(VocabFileCard.vocab_file_id == vf.id)
-        .order_by(VocabFileCard.sort_order.asc())
-        .all()
-    )
-    now = utcnow()
-    payload: dict[str, object] = {
-        "vocab_file_id": vf.id,
-        "folder_name": folder.name if folder else "",
-        "file_name": vf.name,
-        "updated_at": now.isoformat(),
-        "cards": [
-            {
-                "id": card.id,
-                "term": card.term,
-                "definition": card.definition,
-                "source_type": card.source_type,
-                "page_number": card.page_number,
-                "mastery_level": prog.mastery_level if prog else "new",
-            }
-            for card, prog in rows
-        ],
-    }
-
-    drive_id, sync_warn = storage.sync_vocab_file_json(
-        vocab_file_id=vf.id,
-        file_name=vf.name,
-        payload=payload,
-        parent_drive_folder_id=folder.drive_folder_id if folder else None,
-        existing_drive_file_id=vf.drive_file_id,
-    )
-    if drive_id:
-        vf.drive_file_id = drive_id
-        vf.last_synced_at = now
-    vf.updated_at = now
-    db.commit()
-    db.refresh(vf)
-    return sync_warn or warning
 
 
 @router.get("/api/v1/vocab/folders", response_model=list[VocabFolderOut])
@@ -158,7 +100,6 @@ def list_vocab_folders(
                 id=f.id,
                 name=f.name,
                 description=f.description,
-                drive_folder_id=f.drive_folder_id,
                 created_at=f.created_at,
                 updated_at=f.updated_at,
                 files=files_out,
@@ -174,21 +115,10 @@ def create_vocab_folder(
     current_user: User = Depends(get_current_user),
 ) -> VocabFolderOut:
     now = utcnow()
-    drive_folder_id: str | None = None
-    drive_warning: str | None = None
-
-    storage = _get_storage(current_user)
-    if storage.is_gdrive_enabled:
-        try:
-            drive_folder_id = storage.create_drive_folder(payload.name.strip())
-        except Exception as exc:
-            drive_warning = f"Đã tạo thư mục trong MySQL nhưng chưa tạo được trên Google Drive: {exc}"
-
     folder = VocabFolder(
         user_id=current_user.id,
         name=payload.name.strip(),
         description=(payload.description or "").strip() or None,
-        drive_folder_id=drive_folder_id,
         created_at=now,
         updated_at=now,
     )
@@ -199,11 +129,9 @@ def create_vocab_folder(
         id=folder.id,
         name=folder.name,
         description=folder.description,
-        drive_folder_id=folder.drive_folder_id,
         created_at=folder.created_at,
         updated_at=folder.updated_at,
         files=[],
-        drive_warning=drive_warning,
     )
 
 
@@ -214,11 +142,6 @@ def delete_vocab_folder(
     current_user: User = Depends(get_current_user),
 ) -> dict[str, bool]:
     folder = _get_owned_folder(db, folder_id, current_user.id)
-
-    storage = _get_storage(current_user)
-    for vf in folder.files:
-        storage.delete_vocab_file_storage(vf.id, vf.drive_file_id)
-    storage.delete_drive_folder(folder.drive_folder_id)
 
     db.delete(folder)
     db.commit()
@@ -262,12 +185,11 @@ def create_vocab_file(
             db.add(VocabFileCard(vocab_file_id=vf.id, card_id=d.id, sort_order=idx, added_at=now))
             imported_count += 1
 
+    vf.updated_at = utcnow()
     db.commit()
     db.refresh(vf)
-    drive_warning = _sync_vocab_file_to_storage(db, vf)
     return VocabFileActionOut(
         file=_build_vocab_file_out(db, vf),
-        drive_warning=drive_warning,
         imported_count=imported_count,
     )
 
@@ -280,8 +202,6 @@ def delete_vocab_file(
 ) -> dict[str, bool]:
     vf = _get_owned_vocab_file(db, file_id, current_user.id)
 
-    storage = _get_storage(current_user)
-    storage.delete_vocab_file_storage(vf.id, vf.drive_file_id)
     db.delete(vf)
     db.commit()
     return {"deleted": True}
@@ -418,14 +338,12 @@ def add_card_to_vocab_file(
     db.add(draft)
     db.flush()
     db.add(VocabFileCard(vocab_file_id=file_id, card_id=draft.id, sort_order=max_file_order + 1, added_at=now))
+    vf.updated_at = utcnow()
     db.commit()
     db.refresh(draft)
 
-    drive_warning = _sync_vocab_file_to_storage(db, vf)
     return VocabFileCardCreateOut(
         card=FlashcardDraftOut.model_validate(draft),
-        drive_file_id=vf.drive_file_id,
-        drive_warning=drive_warning,
     )
 
 
@@ -469,11 +387,10 @@ def import_pdf_cards_to_vocab_file(
         db.add(VocabFileCard(vocab_file_id=file_id, card_id=d.id, sort_order=max_order, added_at=now))
         imported += 1
 
+    vf.updated_at = utcnow()
     db.commit()
-    drive_warning = _sync_vocab_file_to_storage(db, vf)
     return VocabFileActionOut(
         file=_build_vocab_file_out(db, vf),
-        drive_warning=drive_warning,
         imported_count=imported,
     )
 
@@ -494,24 +411,9 @@ def remove_card_from_vocab_file(
     )
     if link:
         db.delete(link)
+        vf.updated_at = utcnow()
         db.commit()
-    drive_warning = _sync_vocab_file_to_storage(db, vf)
-    return {"deleted": True, "drive_warning": drive_warning}
-
-
-@router.post("/api/v1/vocab/files/{file_id}/sync-drive", response_model=VocabFileActionOut)
-def sync_vocab_file_drive(
-    file_id: str,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-) -> VocabFileActionOut:
-    vf = _get_owned_vocab_file(db, file_id, current_user.id)
-
-    drive_warning = _sync_vocab_file_to_storage(db, vf)
-    return VocabFileActionOut(
-        file=_build_vocab_file_out(db, vf),
-        drive_warning=drive_warning,
-    )
+    return {"deleted": True}
 
 
 @router.get("/api/v1/vocab/excel-template")
@@ -664,11 +566,10 @@ async def import_excel_cards_to_vocab_file(
         )
         imported += 1
 
+    vf.updated_at = utcnow()
     db.commit()
-    drive_warning = _sync_vocab_file_to_storage(db, vf)
     return VocabFileActionOut(
         file=_build_vocab_file_out(db, vf),
-        drive_warning=drive_warning,
         imported_count=imported,
         skipped_count=skipped,
     )
@@ -763,10 +664,9 @@ async def import_vocab_file_zip(
         VocabFileCard(vocab_file_id=vf.id, card_id=draft.id, sort_order=idx, added_at=now)
         for idx, draft in enumerate(drafts, start=1)
     )
+    vf.updated_at = utcnow()
     db.commit()
-    drive_warning = _sync_vocab_file_to_storage(db, vf)
     return VocabFileActionOut(
         file=_build_vocab_file_out(db, vf),
-        drive_warning=drive_warning,
         imported_count=len(drafts),
     )

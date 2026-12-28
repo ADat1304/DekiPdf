@@ -52,7 +52,7 @@ from app.deps import (
 router = APIRouter()
 
 
-# --- Documents & PDF Storage (MySQL + Google Drive) ---
+# --- Documents & PDF Storage (MySQL + Cloudflare R2) ---
 
 
 @router.get("/api/v1/documents", response_model=list[DocumentSummaryOut])
@@ -166,13 +166,12 @@ async def upload_document(
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Lỗi OCR PDF scan: {exc}") from exc
 
-    storage = _get_storage(current_user)
+    storage = _get_storage()
     storage_key = f"{current_user.id[:8]}_{file_hash}"
     try:
         storage_type, storage_ref = await asyncio.to_thread(
             storage.save_pdf,
             file_hash=storage_key,
-            file_name=file_name,
             content=final_content,
         )
     except Exception as exc:
@@ -223,7 +222,7 @@ async def ocr_existing_document(
         detail=f"Bạn đã đạt giới hạn chạy OCR {settings.daily_ocr_limit} lượt hôm nay. Vui lòng thử lại vào ngày mai.",
     )
 
-    storage = _get_storage(current_user)
+    storage = _get_storage()
     try:
         raw_bytes = await asyncio.to_thread(
             storage.load_pdf,
@@ -242,12 +241,10 @@ async def ocr_existing_document(
     if ocr_applied:
         old_type = doc.storage_type
         old_ref = doc.storage_ref
-        owned_old = doc.owns_drive_file
         try:
             new_type, new_ref = await asyncio.to_thread(
                 storage.save_pdf,
                 file_hash=doc.file_hash,
-                file_name=doc.file_name,
                 content=ocr_bytes,
             )
         except Exception as exc:
@@ -255,7 +252,6 @@ async def ocr_existing_document(
 
         doc.storage_type = new_type
         doc.storage_ref = new_ref
-        doc.owns_drive_file = True
         doc.file_size_bytes = len(ocr_bytes)
         doc.has_text_layer = True
         db.commit()
@@ -265,10 +261,8 @@ async def ocr_existing_document(
         if old_type != "local" and old_ref != new_ref:
             await asyncio.to_thread(
                 storage.delete_pdf,
-                file_hash="__skip_cache_delete__",
                 storage_type=old_type,
                 storage_ref=old_ref,
-                owns_drive_file=owned_old,
             )
 
     return DocumentOcrOut(
@@ -343,43 +337,6 @@ def update_document(
     return PdfDocumentOut.model_validate(doc)
 
 
-@router.post("/api/v1/documents/{doc_id}/save-annotated-drive")
-async def save_annotated_pdf_to_drive(
-    doc_id: str,
-    file: UploadFile = File(...),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-) -> dict[str, str]:
-    doc = _get_owned_doc(db, doc_id, current_user.id)
-    if not current_user.gdrive_refresh_token_enc:
-        raise HTTPException(
-            status_code=400,
-            detail="Bạn chưa kết nối Google Drive cá nhân. Hãy vào Cài đặt để kết nối trước.",
-        )
-    content = await _read_upload(file, require_pdf=True)
-    if not content:
-        raise HTTPException(status_code=400, detail="File PDF xuất ra bị rỗng.")
-
-    file_name = Path(file.filename or f"{doc.title}-annotated.pdf").name
-    if not file_name.lower().endswith(".pdf"):
-        file_name = f"{file_name}.pdf"
-
-    storage = _get_storage(current_user)
-    try:
-        drive_file_id, drive_url = storage.save_or_update_drive_pdf(
-            file_name=file_name,
-            content=content,
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Không thể lưu file lên Google Drive: {exc}") from exc
-
-    return {
-        "drive_file_id": drive_file_id,
-        "file_name": file_name,
-        "drive_url": drive_url,
-    }
-
-
 @router.get("/api/v1/documents/{doc_id}/file")
 def download_document_pdf(
     doc_id: str,
@@ -388,7 +345,7 @@ def download_document_pdf(
 ) -> Response:
     doc = _get_owned_doc(db, doc_id, current_user.id)
 
-    storage = _get_storage(current_user)
+    storage = _get_storage()
     try:
         pdf_bytes = storage.load_pdf(
             file_hash=doc.file_hash,
@@ -487,13 +444,13 @@ async def replace_document_pages(
             detail=f"Bạn đã đạt giới hạn tải lên {settings.daily_upload_limit} lượt hôm nay. Vui lòng thử lại vào ngày mai.",
         )
 
-    storage = _get_storage(current_user)
-    key_prefix, file_name = current_user.id[:8], doc.file_name
+    storage = _get_storage()
+    key_prefix = current_user.id[:8]
     # End the transaction, so marks added while the file is being stored are seen and moved too
     db.commit()
     try:
         new_type, new_ref = await asyncio.to_thread(
-            storage.save_pdf, file_hash=f"{key_prefix}_{file_hash}", file_name=file_name, content=content
+            storage.save_pdf, file_hash=f"{key_prefix}_{file_hash}", content=content
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Lỗi lưu file PDF: {exc}") from exc
@@ -502,12 +459,11 @@ async def replace_document_pages(
         db.refresh(doc, with_for_update=True)
         if doc.file_hash != base_hash:
             raise changed_elsewhere
-        old_type, old_ref, owned_old = doc.storage_type, doc.storage_ref, doc.owns_drive_file
+        old_type, old_ref = doc.storage_type, doc.storage_ref
         _move_rows_to_new_pages(db, doc, pages)
         doc.file_hash = file_hash
         doc.storage_type = new_type
         doc.storage_ref = new_ref
-        doc.owns_drive_file = True
         doc.file_size_bytes = len(content)
         doc.total_pages = len(pages)
         doc.has_text_layer = bool(doc.has_text_layer or has_text_layer)
@@ -516,10 +472,8 @@ async def replace_document_pages(
         db.rollback()
         await asyncio.to_thread(
             storage.delete_pdf,
-            file_hash=f"{key_prefix}_{file_hash}",
             storage_type=new_type,
             storage_ref=new_ref,
-            owns_drive_file=True,
         )
         raise
 
@@ -527,10 +481,8 @@ async def replace_document_pages(
     # The old file goes last, so any failure above leaves the document as it was
     await asyncio.to_thread(
         storage.delete_pdf,
-        file_hash=f"{key_prefix}_{base_hash}",
         storage_type=old_type,
         storage_ref=old_ref,
-        owns_drive_file=owned_old,
     )
     return result
 
@@ -543,12 +495,10 @@ def delete_document(
 ) -> dict[str, bool]:
     doc = _get_owned_doc(db, doc_id, current_user.id)
 
-    storage = _get_storage(current_user)
+    storage = _get_storage()
     storage.delete_pdf(
-        file_hash=f"{current_user.id[:8]}_{doc.file_hash}",
         storage_type=doc.storage_type,
         storage_ref=doc.storage_ref,
-        owns_drive_file=doc.owns_drive_file,
     )
     db.delete(doc)
     db.commit()
