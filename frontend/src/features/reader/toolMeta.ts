@@ -45,9 +45,9 @@ export const STROKE_WIDTH_PRESETS = [
 ];
 
 export const FONT_SIZE_PRESETS = [
-  { label: 'Nhỏ', value: 13 },
-  { label: 'Vừa', value: 16 },
-  { label: 'Lớn', value: 22 },
+  { label: 'Nhỏ', value: 9 },
+  { label: 'Vừa', value: 12 },
+  { label: 'Lớn', value: 16 },
 ];
 
 export const ERASER_SIZE_PRESETS = [

@@ -5,6 +5,7 @@ import { usePreferences } from '../../../app/providers/PreferencesProvider';
 import { isScan, ocrPage } from '../../../services/ocr';
 import { computeSelectionRects, linkedPageAt } from '../../../services/pdfService';
 import type { Box } from '../board/layout';
+import { bodyTextSize } from '../ink/textSize';
 import { InkLayer, type InkTools } from './InkLayer';
 
 interface PdfPageCanvasProps extends InkTools {
@@ -204,6 +205,15 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
     });
   };
 
+  const strokeScale = Math.min(pageDims.width, pageDims.height) / 600;
+  const getTextSize = () =>
+    bodyTextSize(
+      Array.from(textLayerRef.current?.querySelectorAll('span') ?? [], (span) => ({
+        size: parseFloat(getComputedStyle(span).fontSize) / strokeScale,
+        length: span.textContent?.trim().length ?? 0,
+      })),
+    );
+
   /** Ctrl/Cmd + click follows a link, as a plain click is for selecting text. A finger has no Ctrl: a tap does. */
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const isTouch = (e.nativeEvent as PointerEvent).pointerType === 'touch';
@@ -274,9 +284,10 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
         pageNumber={pageNumber}
         unit={pageDims}
         size={pageDims}
-        strokeScale={Math.min(pageDims.width, pageDims.height) / 600}
+        strokeScale={strokeScale}
         digits={4}
         strokes={pageStrokes}
+        getTextSize={getTextSize}
         onPlaceNote={(pt, clientX, clientY) => {
           const clamp = (n: number) => +Math.max(0.02, Math.min(0.96, n)).toFixed(4);
           onPlaceNoteAt({

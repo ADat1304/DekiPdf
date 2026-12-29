@@ -29,6 +29,7 @@ import {
   TOOL_ORDER,
   toolOptions,
 } from '../toolMeta';
+import { DEFAULT_FONT_SIZE, MIN_FONT_SIZE } from '../ink/textSize';
 
 const TOOL_ICONS: Record<ActiveDrawTool, React.ReactNode> = {
   select: <MousePointer2 size={17} />,
@@ -57,7 +58,8 @@ interface ReaderToolDockProps {
   activeTool: ActiveDrawTool;
   drawColor: string;
   strokeWidth: number;
-  typewriterFontSize: number;
+  /** Null: as large as the text of the page. */
+  typewriterFontSize: number | null;
   shortcuts?: KeyboardShortcutsMap;
   canUndo: boolean;
   canRedo: boolean;
@@ -67,7 +69,7 @@ interface ReaderToolDockProps {
   onSelectTool: (tool: ActiveDrawTool) => void;
   onChangeDrawColor: (hex: string) => void;
   onChangeStrokeWidth: (w: number) => void;
-  onChangeTypewriterFontSize: (px: number) => void;
+  onChangeTypewriterFontSize: (size: number | null) => void;
   onUndo: () => void;
   onRedo: () => void;
   onOpenAnnotations: () => void;
@@ -196,15 +198,25 @@ export const ReaderToolDock: React.FC<ReaderToolDockProps> = ({
               <div className="dock-popover-title">
                 {sizeLabel}
                 <span className="dock-popover-value">
-                  {options.size === 'font' ? `${sizeValue}px` : sizeValue.toFixed(1)}
+                  {options.size === 'font' ? (typewriterFontSize ?? 'Theo trang') : strokeWidth.toFixed(1)}
                 </span>
               </div>
               <div className="dock-preset-row">
+                {options.size === 'font' && (
+                  <button
+                    type="button"
+                    className={`pill-btn ${typewriterFontSize === null ? 'active' : ''}`}
+                    title="Bằng cỡ chữ của trang PDF"
+                    onClick={() => onChangeTypewriterFontSize(null)}
+                  >
+                    Theo trang
+                  </button>
+                )}
                 {sizePresets.map((p) => (
                   <button
                     key={p.value}
                     type="button"
-                    className={`pill-btn ${Math.abs(sizeValue - p.value) < 0.2 ? 'active' : ''}`}
+                    className={`pill-btn ${sizeValue !== null && Math.abs(sizeValue - p.value) < 0.2 ? 'active' : ''}`}
                     onClick={() => changeSize(p.value)}
                   >
                     {p.label}
@@ -214,10 +226,10 @@ export const ReaderToolDock: React.FC<ReaderToolDockProps> = ({
               <input
                 type="range"
                 className="dock-range"
-                min={options.size === 'font' ? 10 : 1}
+                min={options.size === 'font' ? MIN_FONT_SIZE : 1}
                 max={options.size === 'font' ? 32 : 10}
                 step={options.size === 'font' ? 1 : 0.5}
-                value={sizeValue}
+                value={sizeValue ?? DEFAULT_FONT_SIZE}
                 aria-label={sizeLabel}
                 onChange={(e) => changeSize(Number(e.target.value))}
               />
@@ -278,7 +290,7 @@ export const ReaderToolDock: React.FC<ReaderToolDockProps> = ({
                 onClick={() => togglePopover('size')}
               >
                 {options.size === 'font' ? (
-                  <span className="dock-size-text">{typewriterFontSize}</span>
+                  <span className="dock-size-text">{typewriterFontSize ?? 'Theo trang'}</span>
                 ) : (
                   <span
                     className="dock-size-dot"

@@ -165,7 +165,7 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
   const [activeTool, setActiveTool] = useState<ActiveDrawTool>('select');
   const [drawColor, setDrawColor] = useState('#1c1917');
   const [strokeWidth, setStrokeWidth] = useState(3.2);
-  const [typewriterFontSize, setTypewriterFontSize] = useState(16);
+  const [typewriterFontSize, setTypewriterFontSize] = useState<number | null>(null);
   const [focusedAnnId, setFocusedAnnId] = useState<string | null>(null);
 
   const allAnnotations = useMemo(() => docs.flatMap((d) => d.annotations), [docs]);
@@ -1050,6 +1050,7 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
     drawColor,
     strokeWidth,
     typewriterFontSize,
+    onChangeTypewriterFontSize: setTypewriterFontSize,
     inputGate,
     onSelectInk: handleSelectInk,
     onCreateInkStroke: inkHistory.createStroke,

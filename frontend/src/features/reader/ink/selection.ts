@@ -1,4 +1,5 @@
 import type { InkPoint, InkStroke } from '../../../types/erd';
+import { MIN_FONT_SIZE } from './textSize.ts';
 
 /** All values are normalized 0..1 of the page or board. `digits` is how many decimals to keep. */
 export interface InkBox {
@@ -19,7 +20,6 @@ export interface InkTransform {
 
 const MAX_STROKE_WIDTH = 80; // server limit
 const MIN_STROKE_WIDTH = 0.3;
-const MIN_FONT_SIZE = 8;
 
 const round = (n: number, digits: number) => +n.toFixed(digits);
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));

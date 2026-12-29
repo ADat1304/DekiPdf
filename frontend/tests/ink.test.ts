@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { bodyTextSize } from '../src/features/reader/ink/textSize.ts';
 import { test } from 'node:test';
 import { erasePoints } from '../src/features/reader/ink/eraseStroke.ts';
 import { InputGate } from '../src/features/reader/ink/inputGate.ts';
@@ -152,7 +153,13 @@ test('resizing scales points and width around the fixed corner, within server li
   assert.equal(marker.stroke_width, 80);
   assert.equal(marker.points_json[1].x, 1);
   const text = transformStroke(pencil(line(0.2), { tool: 'typewriter', stroke_width: 16 }), { ox: 0, oy: 0, k: 0.1, dx: 0, dy: 0 });
-  assert.equal(text.stroke_width, 8);
+  assert.equal(text.stroke_width, 6);
+});
+
+test('typed text takes the size most letters of the page have', () => {
+  assert.equal(bodyTextSize([{ size: 24, length: 20 }, { size: 9.8, length: 60 }, { size: 10.2, length: 70 }, { size: 12, length: 100 }]), 10);
+  assert.equal(bodyTextSize([{ size: 3, length: 50 }]), 6);
+  assert.equal(bodyTextSize([]), 12);
 });
 
 test('ink on a board keeps its precision, where 1 is a million points', () => {

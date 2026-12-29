@@ -16,6 +16,7 @@ import {
   type InkBox,
   type InkTransform,
 } from '../ink/selection';
+import { clampFontSize, DEFAULT_FONT_SIZE } from '../ink/textSize';
 
 interface Size {
   width: number;
@@ -28,7 +29,9 @@ export interface InkTools {
   activeTool: ActiveDrawTool;
   drawColor: string;
   strokeWidth: number;
-  typewriterFontSize: number;
+  /** Null: as large as the text of the page. */
+  typewriterFontSize: number | null;
+  onChangeTypewriterFontSize: (size: number) => void;
   inputGate: InputGate;
   selectedInkIds: string[];
   onSelectInk: (surfaceId: string, pageNumber: number, ids: string[]) => void;
@@ -50,6 +53,8 @@ interface InkLayerProps extends InkTools {
   /** Decimals kept in saved points. */
   digits: number;
   strokes: InkStroke[];
+  /** Size of the text already there, in the same unit as line widths. */
+  getTextSize?: () => number;
   onPlaceNote: (point: InkPoint, clientX: number, clientY: number) => void;
 }
 
@@ -144,12 +149,14 @@ export const InkLayer: React.FC<InkLayerProps> = ({
   drawColor,
   strokeWidth,
   typewriterFontSize,
+  onChangeTypewriterFontSize,
   inputGate,
   selectedInkIds,
   onSelectInk,
   onCreateInkStroke,
   onUpdateInkStroke,
   onChangeInkStrokes,
+  getTextSize,
   onPlaceNote,
 }) => {
   const inputRef = useRef<HTMLDivElement | null>(null);
@@ -186,6 +193,8 @@ export const InkLayer: React.FC<InkLayerProps> = ({
     widthNorm: number;
     isManualWidth: boolean;
     fontSize: number;
+    /** For new text: the size it started with. */
+    initialFontSize?: number;
     color: string;
     text: string;
     editingStrokeId?: string;
@@ -290,11 +299,13 @@ export const InkLayer: React.FC<InkLayerProps> = ({
         return;
       }
       const clampedX = Math.min(pt.x, Math.max(fx(0.01), maxX - fx(0.02) - newTextWidth));
+      const fontSize = typewriterFontSize ?? getTextSize?.() ?? DEFAULT_FONT_SIZE;
       setTypewriterDraft({
         point: { x: round(clampedX), y: pt.y },
         widthNorm: newTextWidth,
         isManualWidth: false,
-        fontSize: typewriterFontSize,
+        fontSize,
+        initialFontSize: fontSize,
         color: drawColor,
         text: '',
       });
@@ -594,6 +605,8 @@ export const InkLayer: React.FC<InkLayerProps> = ({
     }
 
     if (!trimmed) return;
+    // A size that was corrected is the one wanted for the next text too
+    if (draft.fontSize !== draft.initialFontSize) onChangeTypewriterFontSize(draft.fontSize);
     await onCreateInkStroke({
       document_id: surfaceId,
       page_number: pageNumber,
@@ -604,7 +617,7 @@ export const InkLayer: React.FC<InkLayerProps> = ({
       points_json: pointsPayload,
       text_content: trimmed,
     });
-  }, [digits, maxX, onChangeInkStrokes, onCreateInkStroke, onUpdateInkStroke, pageNumber, refWidth, surfaceId, unit.width]);
+  }, [digits, maxX, onChangeInkStrokes, onChangeTypewriterFontSize, onCreateInkStroke, onUpdateInkStroke, pageNumber, refWidth, surfaceId, unit.width]);
 
   // A page is taken away when it scrolls far out of view; what was typed on it must not be lost
   const commitRef = useRef(commitTypewriterDraft);
@@ -722,7 +735,7 @@ export const InkLayer: React.FC<InkLayerProps> = ({
       const maxW = Math.max(fx(0.1), maxX - fx(0.01) - action.startPoint.x);
       const nextW = Math.max(fx(0.1), Math.min(maxW, action.startWidthNorm + dxNorm));
       const scaleRatio = Math.max(0.55, Math.min(2.6, nextW / Math.max(fx(0.08), action.startWidthNorm)));
-      const nextFont = Math.max(10, Math.min(48, Math.round(action.startFontSize * scaleRatio)));
+      const nextFont = clampFontSize(action.startFontSize * scaleRatio);
       setTypewriterDraft((prev) =>
         prev
           ? {
@@ -813,7 +826,7 @@ export const InkLayer: React.FC<InkLayerProps> = ({
       point: anchor,
       widthNorm: drag.widthNorm ?? newTextWidth,
       isManualWidth: drag.widthNorm !== null,
-      fontSize: Math.max(10, Math.min(48, Math.round(drag.stroke.stroke_width || typewriterFontSize))),
+      fontSize: clampFontSize(drag.stroke.stroke_width),
       color: drag.stroke.color || drawColor,
       text: drag.stroke.text_content || '',
       editingStrokeId: drag.stroke.id,
@@ -1017,7 +1030,7 @@ export const InkLayer: React.FC<InkLayerProps> = ({
                       point: baseAnchor,
                       widthNorm: savedWidthNorm ?? newTextWidth,
                       isManualWidth: savedWidthNorm !== null,
-                      fontSize: Math.max(10, Math.min(48, Math.round(item.stroke_width || typewriterFontSize))),
+                      fontSize: clampFontSize(item.stroke_width),
                       color: item.color || drawColor,
                       text: item.text_content || '',
                       editingStrokeId: item.id,
@@ -1063,7 +1076,7 @@ export const InkLayer: React.FC<InkLayerProps> = ({
                   onPointerDown={(e) => e.preventDefault()}
                   onClick={() =>
                     setTypewriterDraft((prev) =>
-                      prev ? { ...prev, fontSize: Math.max(10, prev.fontSize - 2) } : null,
+                      prev ? { ...prev, fontSize: clampFontSize(prev.fontSize - 1) } : null,
                     )
                   }
                 >
@@ -1078,7 +1091,7 @@ export const InkLayer: React.FC<InkLayerProps> = ({
                   onPointerDown={(e) => e.preventDefault()}
                   onClick={() =>
                     setTypewriterDraft((prev) =>
-                      prev ? { ...prev, fontSize: Math.min(48, prev.fontSize + 2) } : null,
+                      prev ? { ...prev, fontSize: clampFontSize(prev.fontSize + 1) } : null,
                     )
                   }
                 >

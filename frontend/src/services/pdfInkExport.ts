@@ -251,7 +251,7 @@ export async function exportPdfWithInkStrokes(
           });
         }
       } else if (stroke.tool === 'typewriter' && stroke.text_content?.trim()) {
-        const fontSizePt = Math.max(8, stroke.stroke_width * widthScale);
+        const fontSizePt = stroke.stroke_width * widthScale;
         const boxWidthPt =
           pts.length >= 2 && pts[1].x > pts[0].x + 0.04
             ? (pts[1].x - pts[0].x) * pageWidth
