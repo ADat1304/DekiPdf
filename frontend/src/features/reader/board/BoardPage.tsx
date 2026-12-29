@@ -436,14 +436,17 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
     onZoom: setView,
   });
 
-  /** Drag the empty space with the mouse to move around. */
+  /** Drag the empty space, or a part of a PDF page without words, with the mouse to move around. */
   const panRef = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
 
   const handlePanStart = (e: React.PointerEvent<HTMLDivElement>) => {
     const container = containerRef.current;
     if (!container || activeTool !== 'select' || e.pointerType !== 'mouse' || e.button !== 0) return;
-    if (e.target !== e.currentTarget) return;
+    const onPage = (e.target as Element).matches('.textLayer, .pdf-canvas, .pdf-page-wrapper');
+    // Ctrl/Cmd + click on a page follows a link
+    if (e.target !== e.currentTarget && (!onPage || e.ctrlKey || e.metaKey)) return;
     e.currentTarget.setPointerCapture(e.pointerId);
+    window.getSelection()?.removeAllRanges();
     panRef.current = {
       x: e.clientX,
       y: e.clientY,
@@ -456,6 +459,13 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
     const pan = panRef.current;
     if (pan) containerRef.current?.scrollTo(pan.left + pan.x - e.clientX, pan.top + pan.y - e.clientY);
   };
+
+  // Words on a page can be selected, so without this the drag would select them as well
+  useEffect(() => {
+    const stopSelecting = (e: Event) => panRef.current && e.preventDefault();
+    document.addEventListener('selectstart', stopSelecting);
+    return () => document.removeEventListener('selectstart', stopSelecting);
+  }, []);
 
   const scrollFrameRef = useRef(0);
   const handleScroll = () => {
