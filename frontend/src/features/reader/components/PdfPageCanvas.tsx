@@ -178,7 +178,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
     };
   }, [pdfDoc, pageNumber, autoOcr]);
 
-  const handleMouseUp = () => {
+  const readSelection = () => {
     if (activeTool !== 'select') return;
     const wrapper = wrapperRef.current;
     if (!wrapper) return;
@@ -215,7 +215,8 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
           '--scale-factor': scale,
         } as React.CSSProperties
       }
-      onMouseUp={handleMouseUp}
+      // Later: a click on selected text only clears the selection after mouseup
+      onMouseUp={() => setTimeout(readSelection)}
     >
       <canvas ref={canvasRef} className="pdf-canvas" />
 
