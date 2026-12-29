@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PDFDocument, PDFName, PDFRawStream, PDFString, decodePDFRawStream } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFString, decodePDFRawStream } from 'pdf-lib';
 import {
   dropPageMap,
   insertPageMap,
@@ -79,6 +79,49 @@ test('a dropped page is gone from the file, even when another page links to it',
   const text = await storedText(out);
   assert.ok(text.includes(hex('page-101')) && !text.includes(hex('page-102')));
   assert.equal((await PDFDocument.load(out)).getPage(0).node.Annots()?.size(), 1);
+});
+
+/** For each link on the first page, the width of the page it opens. */
+async function linkedWidths(bytes: Uint8Array) {
+  const pdf = await PDFDocument.load(bytes);
+  const annots = pdf.getPage(0).node.Annots();
+  return Array.from({ length: annots?.size() ?? 0 }, (_, i) => {
+    const dest = annots!.lookup(i, PDFDict).lookup(PDFName.of('Dest'), PDFArray);
+    return pdf.getPages().find((p) => p.ref === dest.get(0))?.getWidth();
+  });
+}
+
+test('a table of contents still works after pages are dropped, inserted or merged', async () => {
+  const pdf = await makePdf(101, 102, 103, 104);
+  const { context } = pdf;
+  const to = (page: number) => context.obj([pdf.getPage(page - 1).ref, 'XYZ', 0, 400, null]);
+  const link = (extra: object) => context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [0, 0, 9, 9], ...extra });
+  pdf.catalog.set(
+    PDFName.of('Names'),
+    context.obj({ Dests: { Kids: [{ Names: [PDFString.of('sec.3'), { D: to(3) }, PDFString.of('sec.4'), to(4)] }] } }),
+  );
+  pdf.catalog.set(PDFName.of('Dests'), context.obj({ old: to(4) }));
+  pdf.getPage(0).node.set(
+    PDFName.of('Annots'),
+    context.obj([
+      link({ Dest: to(2) }),
+      link({ A: { S: 'GoTo', D: PDFString.of('sec.3') } }),
+      link({ Dest: PDFString.of('sec.4') }),
+      link({ Dest: 'old' }),
+      link({ Dest: PDFString.of('missing') }),
+    ]),
+  );
+  const current = await pdf.save();
+  assert.deepEqual(await linkedWidths(await rebuildPdf(buffer(current), 4, dropPageMap(4, 2))), [103, 104, 104]);
+
+  const part = await readPart(await asFile('b.pdf', await makePdf(201)));
+  const inserted = await rebuildPdf(buffer(current), 4, insertPageMap(4, 1, 1), [part]);
+  assert.deepEqual(await linkedWidths(inserted), [102, 103, 104, 104]);
+
+  const report = await readPart(await asFile('a.pdf', await PDFDocument.load(current)));
+  await mergeParts([report, part]);
+  // The same parts are used again when the first try could not be uploaded
+  assert.deepEqual(await linkedWidths(await mergeParts([report, part])), [102, 103, 104, 104]);
 });
 
 test('locked and broken files are refused by name', async () => {

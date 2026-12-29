@@ -372,6 +372,11 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
     [activeDoc, showPage],
   );
 
+  const handleGoToPage = useCallback(
+    (docId: string, page: number) => showPage(docId, page, undefined, true),
+    [showPage],
+  );
+
   const handleFitAll = useCallback(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -1057,6 +1062,7 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
     onPlaceNoteAt: handlePlaceNoteAt,
     onSelectAnnotation: setFocusedAnnId,
     onUpdateAnnotation: handleUpdateAnnotation,
+    onGoToPage: handleGoToPage,
   };
 
   return (

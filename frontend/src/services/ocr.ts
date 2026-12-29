@@ -45,7 +45,7 @@ async function readPage(page: PDFPageProxy): Promise<TextContent> {
     await page.render({ canvasContext: canvas.getContext('2d')!, viewport: scaled }).promise;
     const worker = await getWorker();
     const { data } = await worker.recognize(canvas, {}, { text: false, blocks: true });
-    return ocrTextContent(data.blocks, scale, (x, y) => viewport.convertToPdfPoint(x, y));
+    return ocrTextContent(data.blocks, scale, viewport.width, (x, y) => viewport.convertToPdfPoint(x, y));
   } finally {
     canvas.width = 0; // Safari holds on to the memory of a canvas otherwise
   }

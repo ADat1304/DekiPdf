@@ -44,6 +44,26 @@ export async function loadPdfFromBuffer(buffer: ArrayBuffer): Promise<LoadedPdfI
   };
 }
 
+/** The page that the link at a point leads to; the point is on the page as shown at scale 1. */
+export async function linkedPageAt(
+  pdf: PDFDocumentProxy,
+  pageNumber: number,
+  x: number,
+  y: number,
+): Promise<number | null> {
+  const page = await pdf.getPage(pageNumber);
+  const [px, py] = page.getViewport({ scale: 1 }).convertToPdfPoint(x, y);
+  const links: { subtype: string; rect: number[]; dest?: string | unknown[] | null }[] = await page.getAnnotations();
+  const link = links.find(
+    ({ subtype, dest, rect: [x1, y1, x2, y2] }) =>
+      subtype === 'Link' && dest && px >= x1 && px <= x2 && py >= y1 && py <= y2,
+  );
+  const dest = typeof link?.dest === 'string' ? await pdf.getDestination(link.dest) : link?.dest;
+  if (!dest) return null;
+  const target = dest[0];
+  return (typeof target === 'number' ? target : await pdf.getPageIndex(target as { num: number; gen: number })) + 1;
+}
+
 /** Size of every page at scale 1, as shown (page rotation applied). */
 export async function loadPageSizes(pdf: PDFDocumentProxy): Promise<{ width: number; height: number }[]> {
   const sizes: { width: number; height: number }[] = [];

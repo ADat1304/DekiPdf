@@ -3,7 +3,7 @@ import { TextLayer, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist';
 import type { AnnotationItem, InkPoint, InkStroke, NormalizedRect } from '../../../types/erd';
 import { usePreferences } from '../../../app/providers/PreferencesProvider';
 import { isScan, ocrPage } from '../../../services/ocr';
-import { computeSelectionRects } from '../../../services/pdfService';
+import { computeSelectionRects, linkedPageAt } from '../../../services/pdfService';
 import type { Box } from '../board/layout';
 import { InkLayer, type InkTools } from './InkLayer';
 
@@ -33,6 +33,7 @@ interface PdfPageCanvasProps extends InkTools {
     point: InkPoint;
     anchorRect: DOMRect;
   }) => void;
+  onGoToPage: (docId: string, page: number) => void;
 }
 
 const COLOR_MAP: Record<string, string> = {
@@ -55,6 +56,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
   onSelectAnnotation,
   onUpdateAnnotation,
   onPlaceNoteAt,
+  onGoToPage,
   ...inkTools
 }) => {
   const { scale, activeTool } = inkTools;
@@ -202,6 +204,16 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
     });
   };
 
+  /** Ctrl/Cmd + click follows a link, as a plain click is for selecting text. A finger has no Ctrl: a tap does. */
+  const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const isTouch = (e.nativeEvent as PointerEvent).pointerType === 'touch';
+    if (activeTool !== 'select' || !(e.ctrlKey || e.metaKey || isTouch)) return;
+    const { left, top } = e.currentTarget.getBoundingClientRect();
+    linkedPageAt(pdfDoc, pageNumber, (e.clientX - left) / scale, (e.clientY - top) / scale)
+      .then((page) => page && onGoToPage(docId, page))
+      .catch((err) => console.error(`Failed to follow a link on page ${pageNumber}:`, err));
+  };
+
   return (
     <div
       data-page-number={pageNumber}
@@ -217,6 +229,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
       }
       // Later: a click on selected text only clears the selection after mouseup
       onMouseUp={() => setTimeout(readSelection)}
+      onClick={handleClick}
     >
       <canvas ref={canvasRef} className="pdf-canvas" />
 
