@@ -21,6 +21,14 @@ test('words keep their place on the page and reach up to the next word', () => {
   assert.deepEqual(items[0].transform.map((n) => Math.round(n * 100) / 100), [10, 0, 0, 10, 10, 342]);
 });
 
+test('a word next to another column ends where it ends', () => {
+  const columns = [{ paragraphs: [{ lines: [line(word('goals', 20, 60), word('(B)', 200, 220), word('reactions', 230, 300))] }] }];
+  const { items } = ocrTextContent(columns, 2, upright);
+  assert.deepEqual(items.map((i) => i.str), ['goals', '(B) ', 'reactions']);
+  assert.deepEqual(items.map((i) => i.width), [20, 15, 35]);
+  assert.deepEqual(items.map((i) => i.hasEOL), [true, false, true]);
+});
+
 test('words follow a page that is shown turned by 90 degrees', () => {
   const { items } = ocrTextContent(blocks, 2, (x, y) => [y, x]);
   assert.deepEqual(items[0].transform.map((n) => Math.round(n * 100) / 100), [0, 10, -10, 0, 58, 10]);

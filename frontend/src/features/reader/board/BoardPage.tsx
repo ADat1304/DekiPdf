@@ -43,6 +43,7 @@ import { InkLayer } from '../components/InkLayer';
 import { PdfToolbar, ZOOM_STEP } from '../components/PdfToolbar';
 import { ReaderToolDock } from '../components/ReaderToolDock';
 import { SelectionPopover, type PendingSelection } from '../components/SelectionPopover';
+import { keepSelectionNearPointer } from '../textSelection';
 import { useInkHistory } from '../hooks/useInkHistory';
 import { useTouchNavigation } from '../hooks/useTouchNavigation';
 import { InputGate } from '../ink/inputGate';
@@ -870,6 +871,8 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
     window.getSelection()?.removeAllRanges();
     closeComposer();
   };
+
+  useEffect(keepSelectionNearPointer, []);
 
   const handleTextSelected = useCallback((sel: Selection) => {
     setPendingSelection(sel);

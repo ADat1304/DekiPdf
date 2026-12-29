@@ -30,7 +30,9 @@ export function ocrTextContent(
     const size = (bbox.y1 - bbox.y0) / scale;
     const baseline = bbox.y1 / scale - size * 0.2;
     return words.map((word, i) => {
-      const next = words[i + 1];
+      const following = words[i + 1];
+      // Two columns are often read as one line: a gap wider than the line is high is not a space
+      const next = following && following.bbox.x0 - word.bbox.x1 <= bbox.y1 - bbox.y0 ? following : undefined;
       const left = word.bbox.x0 / scale;
       const [x, y] = toPdfPoint(left, baseline);
       const [rightX, rightY] = toPdfPoint(left + size, baseline);
