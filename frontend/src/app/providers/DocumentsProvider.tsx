@@ -46,6 +46,8 @@ interface DocumentsContextValue {
   setActiveDocStats: React.Dispatch<React.SetStateAction<ActiveDocStats>>;
   isUploadingPdf: boolean;
   refreshRecentDocs: () => Promise<void>;
+  /** Set while a note page is open: files opened meanwhile are put on it. */
+  addToOpenBoardRef: React.MutableRefObject<((docId: string) => Promise<void>) | null>;
   /** One PDF opens directly; several files or images go through the join dialog. */
   openFiles: (files: File[]) => Promise<void>;
   notebookFiles: File[] | null;
@@ -81,6 +83,8 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   // Handoff cache so freshly uploaded PDF doesn't get downloaded twice when its board opens
   const pendingPdfRef = useRef<PendingLoadedPdf | null>(null);
+
+  const addToOpenBoardRef = useRef<((docId: string) => Promise<void>) | null>(null);
 
   const destroyPendingPdf = useCallback(() => {
     if (pendingPdfRef.current) {
@@ -194,7 +198,13 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const uploadAndOpenPdf = useCallback(
     async (buffer: ArrayBuffer, fileName: string): Promise<boolean> => {
       try {
+        // Read before the upload, so the PDF still goes on this page when the user leaves meanwhile
+        const addToBoard = addToOpenBoardRef.current;
         const savedDoc = await uploadPdf(buffer, fileName);
+        if (addToBoard) {
+          await addToBoard(savedDoc.id);
+          return true;
+        }
         setActiveDoc(savedDoc);
         navigate(`/reader/${savedDoc.id}`, { state: { focusedPage: 1 } });
         return true;
@@ -285,6 +295,7 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setActiveDocStats,
         isUploadingPdf,
         refreshRecentDocs,
+        addToOpenBoardRef,
         openFiles,
         notebookFiles,
         createNotebook,

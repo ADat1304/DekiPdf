@@ -11,6 +11,8 @@ export interface BoardItem {
 export interface Board {
   id: string;
   title: string;
+  /** Made by opening a PDF, not by the user. */
+  is_auto: boolean;
   items: BoardItem[];
   ink_strokes: InkStroke[];
 }

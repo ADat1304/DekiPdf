@@ -106,7 +106,8 @@ export const BoardPage: React.FC = () => {
 const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { setActiveDoc, setActiveDocStats, refreshRecentDocs, openSaveToFolder } = useDocuments();
+  const { setActiveDoc, setActiveDocStats, refreshRecentDocs, openSaveToFolder, addToOpenBoardRef } =
+    useDocuments();
   const { preferences, aiSettings } = usePreferences();
   const { pushToast } = useToast();
   const maxPdfMb = useAuth().backendInfo?.maxPdfMb ?? 0;
@@ -133,6 +134,7 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
     useBoardDocs(addSurface);
 
   const [title, setTitle] = useState<string | null>(null);
+  const [isAuto, setIsAuto] = useState(true);
   /** Page to bring into view as soon as its PDF is loaded. */
   const [goTo, setGoTo] = useState<(PageRef & { fit: boolean }) | null>(null);
   const [active, setActive] = useState<PageRef | null>(null);
@@ -190,6 +192,7 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
       .then((board) => {
         if (cancelled) return;
         setTitle(board.title);
+        setIsAuto(board.is_auto);
         addSurface(boardId, board.ink_strokes);
         const first = board.items.find((i) => i.document_id === focus?.focusDocId) ?? board.items[0];
         if (!first) return;
@@ -583,6 +586,15 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
     setGoTo({ docId, page: 1, fit: false });
   };
 
+  // A page made just to read one PDF is not a note page (BoardList hides it): there, files open on their own
+  const isNotePage = !isAuto || docs.length > 1 || boardStrokes.length > 0;
+  useEffect(() => {
+    addToOpenBoardRef.current = isNotePage ? addToBoard : null;
+    return () => {
+      addToOpenBoardRef.current = null;
+    };
+  });
+
   const removeFromBoard = async (item: BoardDoc) => {
     try {
       // Its last strokes belong to the PDF and must be saved before it goes
@@ -719,6 +731,7 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
     setTitle(next);
     try {
       await renameBoard(boardId, next);
+      setIsAuto(false);
     } catch (err) {
       setTitle(before);
       pushToast('error', err instanceof Error ? err.message : 'Lỗi đổi tên trang ghi chú');

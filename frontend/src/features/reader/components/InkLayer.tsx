@@ -623,6 +623,18 @@ export const InkLayer: React.FC<InkLayerProps> = ({
   const commitRef = useRef(commitTypewriterDraft);
   commitRef.current = commitTypewriterDraft;
   useEffect(() => () => void commitRef.current(), []);
+  // Nor when the tab is reloaded, closed, or dropped by a tablet while another app is open
+  useEffect(() => {
+    const commit = () => void commitRef.current();
+    const onHide = () => document.visibilityState === 'hidden' && commit();
+    // Capture: runs before the board asks whether something is still being saved
+    window.addEventListener('beforeunload', commit, true);
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      window.removeEventListener('beforeunload', commit, true);
+      document.removeEventListener('visibilitychange', onHide);
+    };
+  }, []);
 
   const isTypewriterOpen = Boolean(typewriterDraft);
 

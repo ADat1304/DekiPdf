@@ -306,6 +306,7 @@ class BoardItemOut(BaseModel):
 class BoardOut(BaseModel):
     id: str
     title: str
+    is_auto: bool
     items: list[BoardItemOut]
     ink_strokes: list[InkStrokeOut]
 

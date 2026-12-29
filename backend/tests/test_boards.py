@@ -174,6 +174,7 @@ def test_only_boards_the_app_made_itself_are_marked_auto():
     doc = _upload(c)
     auto, mine = _open(c, doc), _board(c, "Tuần 3")
     _ok(_place(c, mine, doc))
+    assert auto["is_auto"] and not mine["is_auto"]
 
     def marks():
         return {b["id"]: b["is_auto"] for b in _ok(c.get("/api/v1/boards"))}

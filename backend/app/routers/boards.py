@@ -51,6 +51,7 @@ def _board_out(db: Session, board: Board) -> BoardOut:
     return BoardOut(
         id=board.id,
         title=board.title,
+        is_auto=board.is_auto,
         items=[BoardItemOut.model_validate(i) for i in _items(db, board.id).order_by(BoardItem.x, BoardItem.id)],
         ink_strokes=[_stroke_out(s) for s in strokes],
     )
