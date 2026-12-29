@@ -178,6 +178,7 @@
   inset: 0;
   pointer-events: none;
   z-index: 2;
+  mix-blend-mode: multiply; /* like a real highlighter: the letters below stay black */
 }
 
 .pdf-highlight-rect {
@@ -200,7 +201,7 @@
   border-radius: 999px;
   border: 1.5px solid white;
   background: var(--violet);
-  color: white;
+  color: var(--on-primary);
   font-size: 11px;
   cursor: pointer;
   pointer-events: auto;
@@ -385,6 +386,82 @@
   overflow: hidden;
 }
 
+/* The AI's answer, in place of the annotations */
+.ask-ai-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ask-ai-close {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.ask-ai-close:hover {
+  border-color: var(--border-strong);
+  color: var(--text-main);
+}
+
+.ask-ai-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  padding: 14px 16px;
+  overflow-y: auto;
+}
+
+.ask-ai-image {
+  flex-shrink: 0;
+  align-self: flex-start;
+  max-width: 100%;
+  max-height: 180px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.ask-ai-answer,
+.ask-ai-error {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.ask-ai-error {
+  color: var(--danger-text);
+}
+
+.ask-ai-note {
+  margin: 14px 0 0;
+  color: var(--text-light);
+  font-size: 12px;
+}
+
+.ask-ai-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border);
+}
+
+.ask-ai-actions .btn-ghost-sm {
+  text-decoration: none;
+}
+
 .sidebar-header {
   padding: 14px 16px;
   border-bottom: 1px solid var(--border);
@@ -392,6 +469,11 @@
   justify-content: space-between;
   align-items: center;
   gap: 10px;
+}
+
+.sidebar-header > div {
+  flex: 1;
+  min-width: 0;
 }
 
 .sidebar-header h3 {
@@ -607,6 +689,10 @@
 }
 
 .icon-danger-btn {
+  display: inline-grid;
+  place-items: center;
+  min-width: 28px;
+  min-height: 28px;
   border: none;
   background: transparent;
   color: var(--text-light);
@@ -637,7 +723,7 @@
 }
 
 .muted-placeholder {
-  color: #94a3b8;
+  color: var(--text-light);
   font-style: italic;
 }
 

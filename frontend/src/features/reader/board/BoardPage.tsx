@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
-import { StickyNote, X } from 'lucide-react';
 import type {
   ActiveDrawTool,
   AnnotationItem,
@@ -34,16 +33,19 @@ import type { NotebookPart, PageMap } from '../../../services/notebook';
 import { useAuth } from '../../../app/providers/AuthProvider';
 import { useDocuments } from '../../../app/providers/DocumentsProvider';
 import { usePreferences } from '../../../app/providers/PreferencesProvider';
-import { useToast } from '../../../app/providers/ToastProvider';
+import { TOAST_MS, useToast } from '../../../app/providers/ToastProvider';
 import { LoadingSpinner } from '../../../shared/components/ApiLoadingIndicator';
+import { ConfirmDialog } from '../../../shared/components/ConfirmDialog';
 import { matchesShortcut } from '../../../shared/constants/shortcuts';
 import { NotebookModal } from '../../library/NotebookModal';
 import { AnnotationsSidebar } from '../components/AnnotationsSidebar';
+import { AskAiPanel } from '../components/AskAiPanel';
 import { InkLayer } from '../components/InkLayer';
 import { PdfToolbar, ZOOM_STEP } from '../components/PdfToolbar';
 import { ReaderToolDock } from '../components/ReaderToolDock';
 import { SelectionPopover, type PendingSelection } from '../components/SelectionPopover';
 import { keepSelectionNearPointer } from '../textSelection';
+import { useAskAi, type PageRegion } from '../hooks/useAskAi';
 import { useInkHistory } from '../hooks/useInkHistory';
 import { useTouchNavigation } from '../hooks/useTouchNavigation';
 import { InputGate } from '../ink/inputGate';
@@ -71,7 +73,7 @@ const RENDER_MARGIN = 400;
 /** Room the tool dock takes at the bottom of the view. */
 const DOCK_PX = 90;
 const READING_SCALE = 1.25;
-const DRAWING_TOOLS: ActiveDrawTool[] = ['pencil', 'highlighter', 'rectangle', 'eraser', 'lasso'];
+const DRAWING_TOOLS: ActiveDrawTool[] = ['pencil', 'highlighter', 'rectangle', 'eraser', 'lasso', 'ask'];
 const EMPTY_IDS: string[] = [];
 
 interface Selection extends PendingSelection {
@@ -145,7 +147,6 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [insertInto, setInsertInto] = useState<string | null>(null);
   const [pageToDrop, setPageToDrop] = useState<PageRef | null>(null);
-  const [isDroppingPage, setIsDroppingPage] = useState(false);
   const isDialogOpen = isAddOpen || insertInto !== null || pageToDrop !== null;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -539,18 +540,63 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
     [patchDoc, pushToast],
   );
 
+  /** Annotations taken off the screen but not yet deleted on the server: "Hoàn tác" brings them back as they were. */
+  const pendingDeletesRef = useRef(new Map<string, () => Promise<void>>());
+  const flushDeletes = useCallback(
+    () => Promise.all([...pendingDeletesRef.current.values()].map((run) => run())),
+    [],
+  );
+  useEffect(() => {
+    const flush = () => void flushDeletes();
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, [flushDeletes]);
+
   const handleDeleteAnnotation = useCallback(
-    async (id: string) => {
-      try {
-        await deleteAnnotationApi(id);
-        if (activeDocId) {
-          patchDoc(activeDocId, (d) => ({ annotations: d.annotations.filter((a) => a.id !== id) }));
+    (id: string) => {
+      const docId = activeDocId;
+      const list = docsRef.current.find((d) => d.docId === docId)?.annotations ?? [];
+      const index = list.findIndex((a) => a.id === id);
+      if (!docId || index < 0) return;
+
+      const hide = () =>
+        patchDoc(docId, (d) => ({ annotations: d.annotations.filter((a) => a.id !== id) }));
+      const restore = () =>
+        patchDoc(docId, (d) => {
+          const others = d.annotations.filter((a) => a.id !== id);
+          return { annotations: [...others.slice(0, index), list[index], ...others.slice(index)] };
+        });
+      const cancelTimer = () => {
+        window.clearTimeout(timer);
+        pendingDeletesRef.current.delete(id);
+      };
+      const run = async () => {
+        cancelTimer();
+        try {
+          await deleteAnnotationApi(id);
+          hide(); // again: the PDF may have been loaded anew meanwhile
+        } catch (err) {
+          restore();
+          pushToast('error', err instanceof Error ? err.message : 'Lỗi xóa mục đánh dấu');
         }
-      } catch (err) {
-        pushToast('error', err instanceof Error ? err.message : 'Lỗi xóa mục đánh dấu');
-      }
+      };
+      // A little longer than its message is on screen
+      const timer = window.setTimeout(() => void run(), TOAST_MS + 500);
+      pendingDeletesRef.current.set(id, run);
+      hide();
+      pushToast('info', 'Đã xóa mục đánh dấu.', {
+        label: 'Hoàn tác',
+        onClick: () => {
+          if (!pendingDeletesRef.current.has(id)) return;
+          cancelTimer();
+          restore();
+        },
+      });
     },
-    [activeDocId, patchDoc, pushToast],
+    [activeDocId, docsRef, patchDoc, pushToast],
   );
 
   // --- PDFs on the board: add, move, take off ----------------------------------------------------
@@ -674,6 +720,7 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
     const { doc, docId } = item;
     if (!doc) return;
     // Strokes are renumbered on the server, so they must all be there first
+    await flushDeletes();
     if (!(await flushInk())) throw new Error('Có nét vẽ chưa lưu được. Hãy kiểm tra mạng rồi thử lại.');
     const [{ assertFits, rebuildPdf }, rawPdf] = await Promise.all([
       import('../../../services/notebook'),
@@ -710,10 +757,9 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
   };
 
   const handleDropPage = async () => {
-    if (!dropTarget?.doc || !pageToDrop || isDroppingPage) return;
+    if (!dropTarget?.doc || !pageToDrop) return;
     const { page } = pageToDrop;
     const total = dropTarget.doc.total_pages;
-    setIsDroppingPage(true);
     try {
       const { dropPageMap } = await import('../../../services/notebook');
       await changePages(dropTarget, dropPageMap(total, page), Math.min(page, total - 1));
@@ -721,8 +767,6 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
       setPageToDrop(null);
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Không bỏ được trang');
-    } finally {
-      setIsDroppingPage(false);
     }
   };
 
@@ -749,6 +793,7 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
 
     setIsScanning(true);
     try {
+      await flushDeletes(); // the list is loaded again below
       const response = await runFlaggedExtraction({
         documentId: doc.id,
         documentTitle: doc.title,
@@ -917,6 +962,18 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
     [],
   );
 
+  const { state: askState, ask: askAi, retry: retryAsk, close: closeAsk } = useAskAi();
+
+  const handleAskAi = useCallback(
+    (region: PageRegion) => {
+      setActiveTool('select');
+      // Above 1024px the panel is always in view
+      if (window.matchMedia('(max-width: 1024px)').matches) setIsMobileSheetOpen(true);
+      void askAi(region);
+    },
+    [askAi],
+  );
+
   const handleSelectTool = useCallback(
     (tool: ActiveDrawTool) => {
       setActiveTool(tool);
@@ -1077,6 +1134,7 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
     onSelectAnnotation: setFocusedAnnId,
     onUpdateAnnotation: handleUpdateAnnotation,
     onGoToPage: handleGoToPage,
+    onAskAi: handleAskAi,
   };
 
   return (
@@ -1092,7 +1150,12 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
           onFitAll={handleFitAll}
           active={
             activeDoc?.doc
-              ? { title: activeDoc.doc.title, page: activePage, totalPages: activeDoc.doc.total_pages }
+              ? {
+                  title: activeDoc.doc.title,
+                  page: activePage,
+                  totalPages: activeDoc.doc.total_pages,
+                  isOnlyPdf: docs.length === 1,
+                }
               : null
           }
           onJumpToPage={jumpToPage}
@@ -1147,6 +1210,7 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
                   'Note chỉ gắn được trên trang PDF. Dùng công cụ gõ chữ để viết ở khoảng trống.',
                 )
               }
+              onAskRegion={() => pushToast('info', 'Hãy kéo khung bên trong một trang PDF để hỏi AI.')}
             />
             {docs.map((item, i) => (
               <PdfBlock
@@ -1191,7 +1255,10 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
           onChangeTypewriterFontSize={setTypewriterFontSize}
           onUndo={inkHistory.undo}
           onRedo={inkHistory.redo}
-          onOpenAnnotations={() => setIsMobileSheetOpen(true)}
+          onOpenAnnotations={() => {
+            closeAsk();
+            setIsMobileSheetOpen(true);
+          }}
         />
 
         {pendingSelection && (
@@ -1239,45 +1306,17 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
       )}
 
       {pageToDrop !== null && (
-        <dialog
-          open
-          className="modal-backdrop"
-          aria-modal="true"
-          aria-labelledby="drop-page-title"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape' && !isDroppingPage) setPageToDrop(null);
-          }}
+        <ConfirmDialog
+          title={`Bỏ trang ${pageToDrop.page}?`}
+          confirmLabel="Bỏ trang"
+          busyLabel="Đang bỏ trang..."
+          onConfirm={handleDropPage}
+          onCancel={() => setPageToDrop(null)}
         >
-          <div className="modal-card">
-            <div className="modal-header">
-              <h3 id="drop-page-title">Bỏ trang {pageToDrop.page}?</h3>
-            </div>
-            <p className="modal-desc">
-              Trang này có {annotationsByPage.get(pageKey(pageToDrop.docId, pageToDrop.page))?.length ?? 0} mục đánh
-              dấu và {strokesByPage.get(pageKey(pageToDrop.docId, pageToDrop.page))?.length ?? 0} nét vẽ, sẽ bị xóa cùng
-              trang và không hoàn tác được. Flashcard đã tạo từ trang vẫn được giữ.
-            </p>
-            <div className="modal-footer">
-              <button
-                type="button"
-                className="btn-ghost-sm"
-                autoFocus
-                disabled={isDroppingPage}
-                onClick={() => setPageToDrop(null)}
-              >
-                Hủy
-              </button>
-              <button
-                type="button"
-                className="btn-primary-sm"
-                disabled={isDroppingPage}
-                onClick={() => void handleDropPage()}
-              >
-                {isDroppingPage ? 'Đang bỏ trang...' : 'Bỏ trang'}
-              </button>
-            </div>
-          </div>
-        </dialog>
+          Trang này có {annotationsByPage.get(pageKey(pageToDrop.docId, pageToDrop.page))?.length ?? 0} mục đánh
+          dấu và {strokesByPage.get(pageKey(pageToDrop.docId, pageToDrop.page))?.length ?? 0} nét vẽ, sẽ bị xóa cùng
+          trang và không hoàn tác được. Flashcard đã tạo từ trang vẫn được giữ.
+        </ConfirmDialog>
       )}
 
       {isMobileSheetOpen && (
@@ -1291,23 +1330,18 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
 
       <aside className={`annotation-sidebar ${isMobileSheetOpen ? 'is-mobile-open' : ''}`}>
         <div className="mobile-sheet-grabber" aria-hidden="true" />
-        <div className="sidebar-mode-tabs">
-          <div className="sidebar-annotations-title">
-            <StickyNote size={14} />
-            <span>Mục đánh dấu ({annotations.length})</span>
-          </div>
-          <button
-            type="button"
-            className="mobile-sidebar-collapse-btn"
-            aria-label="Ẩn bảng chỉnh sửa"
-            title="Ẩn bảng để tiếp tục đọc và vẽ PDF"
-            onClick={() => setIsMobileSheetOpen(false)}
-          >
-            <X size={16} />
-          </button>
-        </div>
-
-        <div className="sidebar-panel-content">
+        {askState && (
+          <AskAiPanel
+            state={askState}
+            onRetry={retryAsk}
+            onClose={() => {
+              closeAsk();
+              setIsMobileSheetOpen(false);
+            }}
+          />
+        )}
+        {/* Hidden, not removed: a note being typed in it must not be lost */}
+        <div className="sidebar-panel-content" style={askState ? { display: 'none' } : undefined}>
           <AnnotationsSidebar
             annotations={annotations}
             focusedAnnId={focusedAnnId}
@@ -1319,6 +1353,7 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
             onDeleteAnnotation={handleDeleteAnnotation}
             onCreateQuickNote={activeDoc?.doc ? handleCreateQuickNote : undefined}
             onScanFlagged={handleScanFlagged}
+            onClose={() => setIsMobileSheetOpen(false)}
           />
         </div>
       </aside>

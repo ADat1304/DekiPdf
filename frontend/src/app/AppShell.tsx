@@ -3,7 +3,6 @@ import { matchPath, Outlet, useLocation, useNavigate } from 'react-router';
 import {
   ArrowLeft,
   BookOpen,
-  FileText,
   Flame,
   GraduationCap,
   Home,
@@ -31,9 +30,10 @@ export const AppShell: React.FC = () => {
   const navigate = useNavigate();
   const goBackOrFallback = useGoBack();
 
-  const { currentUser, backendInfo, logout } = useAuth();
+  const { currentUser, logout } = useAuth();
   const {
     recentDocs,
+    docsStatus,
     activeDoc,
     activeDocStats,
     isUploadingPdf,
@@ -61,12 +61,13 @@ export const AppShell: React.FC = () => {
   const hasSelectedPdf = Boolean(activeDoc && !isManualDeckDoc(activeDoc));
   const deckCardCount = recentDocs.reduce((sum, d) => sum + d.deck_card_count, 0);
 
-  // Only show the sub-header Back bar on child routes of top-level sections (/dashboard, /library, /study)
+  // Only show the sub-header Back bar on child routes of top-level sections (/dashboard, /library, /study).
+  // The reader has its back button in its own toolbar, to leave more room for the page.
   const parentRoute = (() => {
     const p = location.pathname;
     if (p === '/dashboard' || p === '/library' || p === '/study' || p === '/settings') return null;
+    if (isReaderRoute) return null;
     if (p.startsWith('/study/')) return '/study';
-    if (isReaderRoute) return '/library';
     const reviewMatch = matchPath('/review/:docId', p);
     if (reviewMatch?.params.docId) {
       return isManualDeckDoc(activeDoc) ? '/library' : `/reader/${reviewMatch.params.docId}`;
@@ -129,15 +130,8 @@ export const AppShell: React.FC = () => {
           )}
           <div className="brand-block">
             <BrandMark />
-            <div>
-              <div className="brand-title">
-                <BrandWordmark />
-              </div>
-              <div className="brand-sub">
-                {backendInfo
-                  ? `DB: ${backendInfo.db.toUpperCase()} · Storage: ${backendInfo.storage === 'r2' ? 'Cloudflare R2' : 'Local'}`
-                  : 'PDF English Flashcard Studio'}
-              </div>
+            <div className="brand-title">
+              <BrandWordmark />
             </div>
           </div>
 
@@ -183,28 +177,23 @@ export const AppShell: React.FC = () => {
                       <GraduationCap size={15} /> Học Flashcard
                     </>
                   ),
-                  badge: deckCardCount,
+                  badge: docsStatus === 'ready' ? deckCardCount : undefined,
                 },
               ]}
             />
           </nav>
 
           <div className="header-actions">
-            {activeDoc && (
-              <>
-                <button
-                  type="button"
-                  className="btn-ghost-sm header-docs-btn"
-                  onClick={() => void handleGoHome()}
-                  aria-label="Quay về danh sách tài liệu"
-                  title="Quay về danh sách tài liệu đã lưu"
-                >
-                  <Home size={14} /> <span className="header-docs-label">Tài liệu</span>
-                </button>
-                <span className="active-doc-pill" title={activeDoc.file_name}>
-                  <FileText size={14} /> {activeDoc.title}
-                </span>
-              </>
+            {activeDoc && !isReaderRoute && (
+              <button
+                type="button"
+                className="btn-ghost-sm header-docs-btn"
+                onClick={() => void handleGoHome()}
+                aria-label="Quay về danh sách tài liệu"
+                title="Quay về danh sách tài liệu đã lưu"
+              >
+                <Home size={14} /> <span className="header-docs-label">Tài liệu</span>
+              </button>
             )}
             <input
               ref={fileInputRef}
@@ -217,10 +206,13 @@ export const AppShell: React.FC = () => {
             <button
               type="button"
               className="btn-secondary-sm header-upload-btn"
+              title="Mở PDF hoặc ảnh từ máy"
+              aria-label={isUploadingPdf ? 'Đang xử lý...' : 'Mở PDF'}
               onClick={() => fileInputRef.current?.click()}
               disabled={isUploadingPdf}
             >
-              <Upload size={14} /> {isUploadingPdf ? 'Đang xử lý...' : 'Mở PDF'}
+              <Upload size={14} />
+              <span className="header-upload-label">{isUploadingPdf ? 'Đang xử lý...' : 'Mở PDF'}</span>
             </button>
             <ThemeToggleButton />
             <button
@@ -254,7 +246,7 @@ export const AppShell: React.FC = () => {
       )}
 
       {!isStudyLearnMode && parentRoute && (
-        <div className={`sub-back-bar ${isReaderRoute ? 'is-reader-route' : ''}`}>
+        <div className="sub-back-bar">
           <button
             type="button"
             className="sub-back-btn"

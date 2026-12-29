@@ -42,7 +42,8 @@ export async function updateAnnotationApi(
 }
 
 export async function deleteAnnotationApi(annId: string): Promise<void> {
-  const res = await authFetch(`/api/v1/annotations/${annId}`, { method: 'DELETE' });
+  // keepalive: also sent when the tab is being closed
+  const res = await authFetch(`/api/v1/annotations/${annId}`, { method: 'DELETE', keepalive: true });
   if (!res.ok) throw new Error(await parseError(res, 'Lỗi xóa mục đánh dấu'));
 }
 

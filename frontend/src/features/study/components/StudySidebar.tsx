@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { matchPath, useLocation, useNavigate } from 'react-router';
 import {
   BookOpen,
@@ -8,13 +8,12 @@ import {
   Folder,
   FolderPlus,
   Home,
-  Layers,
   Plus,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import type { DocumentSummary, VocabFile, VocabFolder, VocabFolderWithProgress } from '../../../types/erd';
+import type { DocumentSummary, VocabFolderWithProgress } from '../../../types/erd';
 import {
   createVocabFileApi,
   createVocabFolderApi,
@@ -23,9 +22,16 @@ import {
   importVocabFileZipApi,
 } from '../../../shared/api';
 import { useToast } from '../../../app/providers/ToastProvider';
+import { ConfirmDialog } from '../../../shared/components/ConfirmDialog';
+import type { StudyLoadStatus } from '../studyContext';
+
+type PendingDelete =
+  | { kind: 'folder'; folder: VocabFolderWithProgress }
+  | { kind: 'file'; file: VocabFolderWithProgress['files'][number] };
 
 interface StudySidebarProps {
   folders: VocabFolderWithProgress[];
+  status: StudyLoadStatus;
   expandedFolders: Record<string, boolean>;
   onToggleFolder: (folderId: string) => void;
   onExpandFolder: (folderId: string) => void;
@@ -37,6 +43,7 @@ interface StudySidebarProps {
 
 export const StudySidebar: React.FC<StudySidebarProps> = ({
   folders,
+  status,
   expandedFolders,
   onToggleFolder,
   onExpandFolder,
@@ -58,12 +65,18 @@ export const StudySidebar: React.FC<StudySidebarProps> = ({
   const zipInputRef = useRef<HTMLInputElement | null>(null);
   const zipFolderIdRef = useRef('');
   const [isImportingZip, setIsImportingZip] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
+
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (mobileOpen) closeBtnRef.current?.focus();
+  }, [mobileOpen]);
 
   const fileMatch = matchPath('/study/file/:fileId', location.pathname);
   const activeFileId = fileMatch?.params.fileId ?? null;
 
   const go = (path: string) => {
-    onCloseMobile();
+    if (mobileOpen) onCloseMobile();
     navigate(path);
   };
 
@@ -81,17 +94,24 @@ export const StudySidebar: React.FC<StudySidebarProps> = ({
     }
   };
 
-  const handleDeleteFolder = async (folder: VocabFolder, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const handleConfirmDelete = async () => {
+    if (!pendingDelete) return;
     try {
-      await deleteVocabFolderApi(folder.id);
-      if (activeFileId && folder.files.some((f) => f.id === activeFileId)) {
-        go('/study');
+      if (pendingDelete.kind === 'folder') {
+        const { folder } = pendingDelete;
+        await deleteVocabFolderApi(folder.id);
+        if (folder.files.some((f) => f.id === activeFileId)) go('/study');
+        pushToast('info', `Đã xóa thư mục "${folder.name}".`);
+      } else {
+        const { file } = pendingDelete;
+        await deleteVocabFileApi(file.id);
+        if (activeFileId === file.id) go('/study');
+        pushToast('info', `Đã xóa bộ thẻ "${file.name}".`);
       }
+      setPendingDelete(null);
       await onRefreshFolders();
-      pushToast('info', `Đã xóa thư mục "${folder.name}".`);
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Lỗi xóa thư mục');
+      pushToast('error', err instanceof Error ? err.message : 'Lỗi xóa, hãy thử lại');
     }
   };
 
@@ -131,25 +151,12 @@ export const StudySidebar: React.FC<StudySidebarProps> = ({
     }
   };
 
-  const handleDeleteFile = async (file: VocabFile, e: React.MouseEvent) => {
-    e.stopPropagation();
-    try {
-      await deleteVocabFileApi(file.id);
-      if (activeFileId === file.id) {
-        go('/study');
-      }
-      await onRefreshFolders();
-      pushToast('info', `Đã xóa file "${file.name}".`);
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Lỗi xóa file từ vựng');
-    }
-  };
-
   return (
     <aside className={`vocab-explorer-sidebar ${mobileOpen ? 'open' : ''}`}>
       <div className="explorer-header">
         <h3>Thư mục từ vựng</h3>
         <button
+          ref={closeBtnRef}
           type="button"
           className="btn-icon mobile-drawer-close-btn"
           aria-label="Đóng thư mục"
@@ -182,9 +189,8 @@ export const StudySidebar: React.FC<StudySidebarProps> = ({
             className={`explorer-item ${location.pathname === '/study/create' ? 'active' : ''}`}
             onClick={() => go('/study/create')}
           >
-            <Layers size={15} />
-            <span className="explorer-item-name">Thẻ ghi nhớ</span>
-            <Plus size={13} className="explorer-item-trailing" />
+            <Plus size={15} />
+            <span className="explorer-item-name">Tạo bộ thẻ</span>
           </button>
         </div>
 
@@ -195,11 +201,19 @@ export const StudySidebar: React.FC<StudySidebarProps> = ({
           hidden
           onChange={(e) => void handleImportZip(e)}
         />
-        <div className="explorer-section-label">THƯ MỤC ({folders.length})</div>
+        <div className="explorer-section-label">Thư mục{status === 'ready' && ` (${folders.length})`}</div>
         {folders.length === 0 ? (
           <div className="explorer-empty">
-            Chưa có thư mục nào. Bấm <strong>+ Thư mục</strong> để chia chủ đề học (VD: TOEIC,
-            IELTS...).
+            {status === 'loading' ? (
+              'Đang tải...'
+            ) : status === 'error' ? (
+              'Chưa tải được thư mục.'
+            ) : (
+              <>
+                Chưa có thư mục nào. Bấm <strong>Tạo thư mục</strong> để chia chủ đề học (VD: TOEIC,
+                IELTS...).
+              </>
+            )}
           </div>
         ) : (
           folders.map((folder) => {
@@ -256,7 +270,7 @@ export const StudySidebar: React.FC<StudySidebarProps> = ({
                       className="tiny-icon-btn danger"
                       aria-label={`Xóa thư mục ${folder.name}`}
                       title="Xóa thư mục"
-                      onClick={(e) => void handleDeleteFolder(folder, e)}
+                      onClick={() => setPendingDelete({ kind: 'folder', folder })}
                     >
                       <Trash2 size={12} />
                     </button>
@@ -332,7 +346,7 @@ export const StudySidebar: React.FC<StudySidebarProps> = ({
                             className="tiny-icon-btn danger"
                             aria-label={`Xóa file ${vf.name}`}
                             title="Xóa file từ vựng"
-                            onClick={(e) => void handleDeleteFile(vf, e)}
+                            onClick={() => setPendingDelete({ kind: 'file', file: vf })}
                           >
                             <Trash2 size={11} />
                           </button>
@@ -384,6 +398,37 @@ export const StudySidebar: React.FC<StudySidebarProps> = ({
           )}
         </div>
       </div>
+
+      {pendingDelete && (
+        <ConfirmDialog
+          title={pendingDelete.kind === 'folder' ? 'Xóa thư mục này?' : 'Xóa bộ thẻ này?'}
+          confirmLabel={pendingDelete.kind === 'folder' ? 'Xóa thư mục' : 'Xóa bộ thẻ'}
+          busyLabel="Đang xóa..."
+          onConfirm={handleConfirmDelete}
+          onCancel={() => setPendingDelete(null)}
+        >
+          {pendingDelete.kind === 'file' || pendingDelete.folder.files.length > 0 ? (
+            <>
+              {pendingDelete.kind === 'folder' ? (
+                <>
+                  Thư mục <strong>{pendingDelete.folder.name}</strong> và{' '}
+                  {pendingDelete.folder.files.length} bộ thẻ bên trong
+                </>
+              ) : (
+                <>
+                  Bộ thẻ <strong>{pendingDelete.file.name}</strong>
+                </>
+              )}{' '}
+              sẽ bị xóa cùng lịch ôn và lịch sử học, không lấy lại được. Các từ vẫn còn trong tài
+              liệu gốc hoặc &quot;Bộ thẻ tự tạo&quot; ở trang Đọc PDF.
+            </>
+          ) : (
+            <>
+              Thư mục <strong>{pendingDelete.folder.name}</strong> đang trống.
+            </>
+          )}
+        </ConfirmDialog>
+      )}
     </aside>
   );
 };

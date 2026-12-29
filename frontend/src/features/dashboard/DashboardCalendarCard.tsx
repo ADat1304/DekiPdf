@@ -1,13 +1,18 @@
 import React, { useMemo } from 'react';
-import { Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
-import type { DashboardCalendar, DashboardCalendarDay } from '../../types/erd';
+import { Check, ChevronLeft, ChevronRight, CornerUpRight, RefreshCw } from 'lucide-react';
+import type {
+  DashboardCalendar,
+  DashboardCalendarDay,
+  DashboardCalendarDayStatus,
+} from '../../types/erd';
 
 interface DashboardCalendarCardProps {
   calendar: DashboardCalendar | null;
   month: string; // YYYY-MM
   todayDate: string;
   selectedDate: string;
-  isLoading: boolean;
+  hasError: boolean;
+  onRetry: () => void;
   onSelectDate: (isoDate: string) => void;
   onChangeMonth: (nextMonth: string) => void;
   onJumpToday: () => void;
@@ -39,25 +44,46 @@ function describeDay(day: DashboardCalendarDay): string {
   if (day.checked_in) return `${label}: Đã check-in (${day.completed_count} bài xong)`;
   if (day.rescheduled_count > 0) return `${label}: ${day.rescheduled_count} bài đã dời sang ngày sau`;
   if (day.scheduled_count > 0) return `${label}: ${day.scheduled_count} bài theo lịch`;
-  if (day.projected_count > 0) return `${label}: ${day.projected_count} bài dự kiến ôn (SRS)`;
+  if (day.projected_count > 0) return `${label}: ${day.projected_count} bài dự kiến ôn`;
   if (day.completed_count > 0) return `${label}: ${day.completed_count} bài đã hoàn thành`;
   return `${label}: Nghỉ ôn`;
 }
+
+/** One shape per status, so the calendar reads without telling the colors apart. */
+const DayMark: React.FC<{ status: DashboardCalendarDayStatus }> = ({ status }) => {
+  if (status === 'rest') return null;
+  return (
+    <span className={`dash-cal-mark is-${status}`} aria-hidden="true">
+      {status === 'checked_in' || status === 'completed' ? (
+        <Check size={11} strokeWidth={3.2} />
+      ) : status === 'missed' ? (
+        <CornerUpRight size={11} strokeWidth={3} />
+      ) : null}
+    </span>
+  );
+};
 
 export const DashboardCalendarCard: React.FC<DashboardCalendarCardProps> = ({
   calendar,
   month,
   todayDate,
   selectedDate,
-  isLoading,
+  hasError,
+  onRetry,
   onSelectDate,
   onChangeMonth,
   onJumpToday,
 }) => {
-  const leadingBlanks = useMemo(() => {
-    const firstDay = calendar?.days[0]?.date ?? `${month}-01`;
-    return getMondayWeekdayIndex(firstDay);
-  }, [calendar?.days, month]);
+  // The answer for another month is not this month's: show bare days until the right one is here
+  const loadedDays = calendar?.month === month ? calendar.days : null;
+  const dates = useMemo(() => {
+    const [y, m] = month.split('-').map(Number);
+    return Array.from(
+      { length: new Date(y, m, 0).getDate() },
+      (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`,
+    );
+  }, [month]);
+  const leadingBlanks = getMondayWeekdayIndex(dates[0]);
 
   const todayMonth = todayDate.slice(0, 7);
   const showTodayBtn = month !== todayMonth || selectedDate !== todayDate;
@@ -65,12 +91,9 @@ export const DashboardCalendarCard: React.FC<DashboardCalendarCardProps> = ({
   return (
     <section className="dash-section-card dash-cal-card" aria-labelledby="dash-cal-heading">
       <div className="dash-section-header">
-        <div className="dash-cal-title-wrap">
-          <Calendar size={16} className="dash-header-icon" aria-hidden="true" />
-          <h2 id="dash-cal-heading" className="dash-section-title">
-            Lịch học theo ngày
-          </h2>
-        </div>
+        <h2 id="dash-cal-heading" className="dash-section-title">
+          Lịch học
+        </h2>
 
         <div className="dash-cal-nav">
           {showTodayBtn && (
@@ -104,48 +127,57 @@ export const DashboardCalendarCard: React.FC<DashboardCalendarCardProps> = ({
         ))}
       </div>
 
-      <div className={`dash-cal-grid ${isLoading ? 'is-loading' : ''}`} role="grid">
-        {Array.from({ length: leadingBlanks }).map((_, idx) => (
-          <span key={`blank-${idx}`} className="dash-cal-blank" aria-hidden="true" />
-        ))}
+      {hasError && !loadedDays ? (
+        <div className="dash-empty-inline" role="alert">
+          <p>Chưa tải được lịch của tháng này.</p>
+          <button type="button" className="btn-secondary-sm" onClick={onRetry}>
+            <RefreshCw size={14} aria-hidden="true" /> Thử lại
+          </button>
+        </div>
+      ) : (
+        <div className={`dash-cal-grid ${loadedDays ? '' : 'is-loading'}`} aria-busy={!loadedDays}>
+          {Array.from({ length: leadingBlanks }).map((_, idx) => (
+            <span key={`blank-${idx}`} className="dash-cal-blank" aria-hidden="true" />
+          ))}
 
-        {(calendar?.days ?? []).map((day) => {
-          const dayNum = Number(day.date.split('-')[2]);
-          const isSelected = day.date === selectedDate;
-          return (
-            <button
-              key={day.date}
-              type="button"
-              className={`dash-cal-cell is-${day.day_status} ${day.is_today ? 'is-today' : ''} ${
-                isSelected ? 'is-selected' : ''
-              }`}
-              aria-pressed={isSelected}
-              title={describeDay(day)}
-              onClick={() => onSelectDate(day.date)}
-            >
-              <span className="dash-cal-day-num">{dayNum}</span>
-              <span className="dash-cal-dots" aria-hidden="true">
-                {day.day_status !== 'rest' && (
-                  <span className={`dash-cal-dot is-${day.day_status}`} />
-                )}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+          {dates.map((date, idx) => {
+            const day = loadedDays?.[idx];
+            const status = day?.day_status ?? 'rest';
+            const isSelected = date === selectedDate;
+            return (
+              <button
+                key={date}
+                type="button"
+                className={`dash-cal-cell is-${status} ${date === todayDate ? 'is-today' : ''} ${
+                  isSelected ? 'is-selected' : ''
+                }`}
+                aria-pressed={isSelected}
+                aria-label={day ? describeDay(day) : undefined}
+                title={day ? describeDay(day) : undefined}
+                onClick={() => onSelectDate(date)}
+              >
+                <span className="dash-cal-day-num">{idx + 1}</span>
+                <span className="dash-cal-dots">
+                  <DayMark status={status} />
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
-      <div className="dash-cal-legend" aria-label="Chú thích lịch">
+      <div className="dash-cal-legend" aria-hidden="true">
         <span>
-          <i className="dash-cal-dot is-checked_in" /> Đã xong
+          <DayMark status="checked_in" /> Đã xong
         </span>
         <span>
-          <i className="dash-cal-dot is-missed" /> Đã dời
+          <DayMark status="missed" /> Đã dời
         </span>
         <span>
-          <i className="dash-cal-dot is-scheduled" /> Theo lịch
+          <DayMark status="scheduled" /> Theo lịch
         </span>
         <span>
-          <i className="dash-cal-dot is-projected" /> Dự kiến SRS
+          <DayMark status="projected" /> Dự kiến
         </span>
       </div>
     </section>

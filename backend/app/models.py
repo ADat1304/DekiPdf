@@ -57,6 +57,8 @@ class User(Base):
     notify_morning_time = Column(String(5), nullable=False, default="08:00", server_default="08:00")
     notify_evening_time = Column(String(5), nullable=False, default="21:00", server_default="21:00")
     timezone = Column(String(64), nullable=False, default="Asia/Ho_Chi_Minh", server_default="Asia/Ho_Chi_Minh")
+    # How the AI should explain a question; null = the default prompt
+    explain_prompt = Column(Text, nullable=True)
 
     documents = relationship(
         "PdfDocument",

@@ -79,6 +79,7 @@
   font-weight: 700;
   padding: 2px 10px;
   border-radius: 999px;
+  white-space: nowrap;
 }
 
 .mastery-pill.new {
@@ -92,8 +93,8 @@
 }
 
 .mastery-pill.mastered {
-  background: var(--emerald-soft);
-  color: var(--emerald);
+  background: var(--success-bg);
+  color: var(--success-text);
 }
 
 .progress-track {
@@ -111,9 +112,9 @@
   transition: transform 0.25s ease;
 }
 
-/* 3D Flip Card */
+/* 3D Flip Card: one face turns away, then the other turns in. The face at rest has no transform,
+   as text in a 3D layer is blurred on screens with a fractional pixel ratio (many phones). */
 .flashcard-scene {
-  perspective: 1200px;
   width: 100%;
   min-height: 360px;
   cursor: pointer;
@@ -124,19 +125,13 @@
   position: relative;
   width: 100%;
   min-height: 360px;
-  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
-  transform-style: preserve-3d;
-}
-
-.flashcard-scene.is-flipped .flashcard-inner {
-  transform: rotateY(180deg);
+  perspective: 1200px;
 }
 
 .flashcard-face {
   position: absolute;
   inset: 0;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
+  transition: transform 0.22s ease-out 0.16s;
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: 18px;
@@ -147,8 +142,18 @@
   justify-content: space-between;
 }
 
+.flashcard-scene.is-flipped .flashcard-front,
+.flashcard-scene:not(.is-flipped) .flashcard-back {
+  visibility: hidden;
+  transform: rotateY(90deg);
+  transition: transform 0.16s ease-in, visibility 0s 0.16s;
+}
+
+.flashcard-scene:not(.is-flipped) .flashcard-back {
+  transform: rotateY(-90deg);
+}
+
 .flashcard-back {
-  transform: rotateY(180deg);
   background: var(--flashcard-back-bg);
   border-color: var(--warning-border);
 }
@@ -163,7 +168,6 @@
 .face-label {
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.6px;
   color: var(--text-light);
 }
 
@@ -249,15 +253,6 @@
   border-radius: 999px;
 }
 
-.audio-source-tag {
-  font-size: 10.5px;
-  font-weight: 600;
-  color: var(--emerald);
-  background: var(--emerald-soft);
-  padding: 2px 7px;
-  border-radius: 999px;
-}
-
 .card-context-wrap {
   margin-top: 4px;
   max-width: 92%;
@@ -323,9 +318,8 @@
   position: absolute;
   top: 6px;
   left: 8px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
-  opacity: 0.65;
 }
 
 .srs-btn strong {
@@ -334,7 +328,7 @@
 
 .srs-btn small {
   font-size: 11px;
-  color: var(--text-light);
+  color: var(--text-muted);
 }
 
 .srs-btn.again {
@@ -636,8 +630,11 @@
   border-radius: 8px;
 }
 
-.explorer-inline-form input,
 .explorer-inline-form select {
+  width: 100%;
+}
+
+.explorer-inline-form input {
   width: 100%;
   padding: 6px 8px;
   border: 1px solid var(--border-strong);
@@ -719,7 +716,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 6px;
+  padding: 0 6px;
   border-radius: 8px;
   cursor: pointer;
   user-select: none;
@@ -758,8 +755,8 @@
   border: none;
   background: transparent;
   color: var(--text-light);
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: 5px;
   display: grid;
   place-items: center;
@@ -794,7 +791,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px;
+  padding: 0 8px;
   border-radius: 7px;
   border: 1px solid transparent;
   cursor: pointer;
@@ -841,6 +838,11 @@
   flex-wrap: wrap;
 }
 
+.vocab-banner-info {
+  flex: 1 1 170px;
+  min-width: 0;
+}
+
 .vocab-breadcrumb {
   display: flex;
   align-items: center;
@@ -850,86 +852,93 @@
   margin-bottom: 4px;
 }
 
+.vocab-breadcrumb svg {
+  flex-shrink: 0;
+}
+
+.vocab-breadcrumb span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .vocab-breadcrumb strong {
   color: var(--text-main);
 }
 
-.vocab-banner-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.excel-export-menu {
+.deck-transfer {
   position: relative;
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
-.excel-export-dropdown {
+.deck-transfer-panel {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  min-width: 265px;
+  width: min(310px, calc(100vw - 32px));
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   border-radius: 10px;
   box-shadow: var(--shadow-md);
-  padding: 5px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  padding: 8px;
   z-index: 40;
 }
 
-.excel-export-option {
+.deck-transfer-panel h3 {
+  margin: 4px 8px 6px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.deck-transfer-option + h3 {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.deck-transfer-pdf {
   display: flex;
-  flex-direction: column;
+  gap: 6px;
+  padding: 0 8px 6px;
+}
+
+.deck-transfer-pdf select {
+  flex: 1;
+  min-width: 0;
+}
+
+.deck-transfer-option {
+  display: flex;
   align-items: flex-start;
-  gap: 2px;
+  gap: 9px;
   width: 100%;
   border: none;
   background: transparent;
   color: var(--text-main);
-  padding: 8px 10px;
+  padding: 9px 8px;
   border-radius: 7px;
   text-align: left;
-  font-family: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
 }
 
-.excel-export-option strong {
-  font-size: 12.5px;
-  font-weight: 600;
+.deck-transfer-option svg {
+  flex-shrink: 0;
+  margin-top: 2px;
 }
 
-.excel-export-option small {
-  font-size: 11px;
-  color: var(--text-light);
-  line-height: 1.35;
+.deck-transfer-option small {
+  display: block;
+  margin-top: 1px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-muted);
 }
 
-.excel-export-option:hover:not(:disabled),
-.excel-export-option:focus-visible:not(:disabled) {
+.deck-transfer-option:hover:not(:disabled) {
   background: var(--bg-subtle);
-}
-
-.excel-export-option:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.import-pdf-inline {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.import-pdf-inline select {
-  padding: 5px 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: 7px;
-  font-size: 12.5px;
-  max-width: 210px;
 }
 
 .mode-toggle-group {

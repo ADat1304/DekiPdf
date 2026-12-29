@@ -6,14 +6,14 @@
   --border-strong: #525660;
   --text-main: #d9dadc;
   --text-muted: #a6a9b2;
-  --text-light: #878b95;
+  --text-light: #9ea2ac;
   --primary: #ffc93c;
   --primary-hover: #f0b724;
   --primary-soft: rgba(255, 201, 60, 0.14);
   --on-primary: #1e2024;
   --brand: #ffffff;
   --violet: #b794f4;
-  --violet-soft: rgba(183, 148, 244, 0.14);
+  --violet-soft: rgba(183, 148, 244, 0.12);
   --amber: #ffc93c;
   --amber-soft: rgba(255, 201, 60, 0.14);
   --emerald: #4ade80;
@@ -41,7 +41,7 @@
   --shadow-md: 0 12px 28px rgba(0, 0, 0, 0.42);
   --radius: 10px;
   --sidebar-width: 340px;
-  --content-max: 100%;
+  --content-max: 1080px;
   --font-ui: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
   --font-serif: Georgia, 'Times New Roman', serif;
   /* Lucian UX/UI Prompt theme tokens mapped to DekiPdf palette */
@@ -79,13 +79,13 @@
   --text-light: #646873;
   --primary: #b45309;
   --primary-hover: #92400e;
-  --primary-soft: rgba(180, 83, 9, 0.11);
+  --primary-soft: rgba(180, 83, 9, 0.08);
   --on-primary: #ffffff;
   --brand: #1e2024;
   --violet: #6d28d9;
   --violet-soft: rgba(109, 40, 217, 0.1);
   --amber: #b45309;
-  --amber-soft: rgba(180, 83, 9, 0.11);
+  --amber-soft: rgba(180, 83, 9, 0.08);
   --emerald: #15803d;
   --emerald-soft: rgba(21, 128, 61, 0.11);
   --danger: #dc2626;
@@ -366,6 +366,84 @@ select {
   color: var(--text-main);
 }
 
+/* Every dropdown looks the same; screens only set its width. */
+select {
+  appearance: none;
+  max-width: 100%;
+  padding: 7px 32px 7px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-surface)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23858a94' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+    no-repeat right 10px center / 14px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+select:hover:not(:disabled) {
+  border-color: var(--text-light);
+}
+
+select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Browsers without this keep the system's own list. */
+@supports (appearance: base-select) {
+  select,
+  ::picker(select) {
+    appearance: base-select;
+  }
+
+  /* Overflow cannot be hidden here, so a long choice wraps instead of running out of the box. */
+  select {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  select::picker-icon {
+    display: none;
+  }
+
+  ::picker(select) {
+    margin-block: 6px;
+    max-width: max(anchor-size(width), 320px);
+    max-height: 320px;
+    padding: 6px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--bg-surface);
+    color: var(--text-main);
+    box-shadow: var(--shadow-md);
+  }
+
+  option {
+    min-height: 36px;
+    padding: 8px 10px;
+    border-radius: 7px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+
+  option:hover,
+  option:focus-visible {
+    background: var(--bg-subtle);
+  }
+
+  option:checked {
+    color: var(--primary);
+    font-weight: 600;
+  }
+}
+
 button:focus-visible,
 a:focus-visible,
 input:focus-visible,
@@ -397,6 +475,7 @@ textarea:focus-visible,
 }
 
 .brand-block {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -412,17 +491,11 @@ textarea:focus-visible,
 .brand-wordmark {
   display: block;
   height: 1em;
-  margin-bottom: 4px;
   color: var(--brand);
 }
 
 .brand-title {
-  font-size: 15px;
-}
-
-.brand-sub {
-  font-size: 11px;
-  color: var(--text-light);
+  font-size: 17px;
 }
 
 .main-tabs {
@@ -460,26 +533,11 @@ textarea:focus-visible,
 }
 
 .header-actions {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 10px;
-}
-
-.active-doc-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-muted);
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  padding: 5px 10px;
-  border-radius: 999px;
 }
 
 /* Main Area */
@@ -553,85 +611,115 @@ textarea:focus-visible,
   cursor: pointer;
 }
 
+/* The library: two plain lists, no box around every row */
 .recent-docs-card {
   width: 100%;
-  max-width: 720px;
+  max-width: var(--content-max);
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: 14px;
-  padding: 20px 24px;
+  padding: 18px 8px 8px;
 }
 
-.recent-docs-card h3 {
-  margin: 0 0 4px;
+.recent-docs-card h2 {
+  margin: 0;
+  padding: 0 14px;
   font-size: 15px;
 }
 
 .recent-hint {
-  margin: 0 0 14px;
-  font-size: 12.5px;
-  color: var(--text-light);
-}
-
-.recent-docs-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.recent-doc-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-subtle);
-  flex-wrap: wrap;
-}
-
-.recent-doc-info {
-  min-width: 240px;
-  flex: 1;
-}
-
-.recent-doc-title-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 2px;
-}
-
-.storage-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 7px;
-  border-radius: 999px;
-}
-
-.storage-badge.r2 {
-  background: var(--info-bg);
-  color: var(--info-text);
-}
-
-.storage-badge.local {
-  background: var(--bg-subtle);
+  margin: 6px 0 0;
+  padding: 0 14px 12px;
+  font-size: 13px;
   color: var(--text-muted);
 }
 
-.recent-doc-actions {
+.recent-docs-error {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin: 10px 6px 6px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--danger);
+  background: var(--danger-soft);
+  font-size: 13px;
+}
+
+.recent-docs-error p {
+  flex: 1 1 260px;
+  margin: 0;
+}
+
+.recent-docs-list {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recent-doc-item {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.recent-doc-item:hover {
+  background: var(--bg-subtle);
+}
+
+.recent-doc-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.recent-doc-link {
+  color: var(--text-main);
+  font-size: 14.5px;
+  font-weight: 600;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+/* The whole row opens the document; the buttons lie above this */
+.recent-doc-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.recent-doc-link:focus-visible {
+  outline: none;
+}
+
+.recent-doc-link:focus-visible::after {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.recent-doc-item:hover .recent-doc-link {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.recent-doc-actions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .recent-doc-meta {
-  font-size: 12px;
-  color: var(--text-light);
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .hash-chip {

@@ -1,9 +1,12 @@
 import { useOutletContext } from 'react-router';
-import type { DocumentSummary, StudyOverview, VocabFolderWithProgress } from '../../types/erd';
+import type { DocumentSummary, VocabFolderWithProgress } from '../../types/erd';
+
+/** 'error' only while nothing has loaded yet; a failed refresh keeps what is shown. */
+export type StudyLoadStatus = 'loading' | 'ready' | 'error';
 
 export interface StudyOutletContext {
-  overview: StudyOverview | null;
   folders: VocabFolderWithProgress[];
+  status: StudyLoadStatus;
   pdfDocsForImport: DocumentSummary[];
   refreshFolders: () => Promise<void>;
 }

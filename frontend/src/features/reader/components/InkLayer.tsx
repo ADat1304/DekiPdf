@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, GripVertical, Minus, Plus, Trash2 } from 'lucide-react';
-import type { ActiveDrawTool, InkPoint, InkStroke } from '../../../types/erd';
+import type { ActiveDrawTool, InkPoint, InkStroke, NormalizedRect } from '../../../types/erd';
 import { newStrokeId, type CreateInkPayload, type InkStrokePatch } from '../hooks/useInkHistory';
 import { erasePoints } from '../ink/eraseStroke';
 import type { InputGate } from '../ink/inputGate';
@@ -56,6 +56,8 @@ interface InkLayerProps extends InkTools {
   /** Size of the text already there, in the same unit as line widths. */
   getTextSize?: () => number;
   onPlaceNote: (point: InkPoint, clientX: number, clientY: number) => void;
+  /** A box was drawn around something to ask the AI about. */
+  onAskRegion: (rect: NormalizedRect) => void;
 }
 
 function buildSmoothSvgPath(points: InkPoint[], width: number, height: number): string {
@@ -158,6 +160,7 @@ export const InkLayer: React.FC<InkLayerProps> = ({
   onChangeInkStrokes,
   getTextSize,
   onPlaceNote,
+  onAskRegion,
 }) => {
   const inputRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<HTMLDivElement | null>(null);
@@ -270,7 +273,7 @@ export const InkLayer: React.FC<InkLayerProps> = ({
 
     if (activeTool === 'pencil' || activeTool === 'highlighter') {
       setDraftPoints([pt]);
-    } else if (activeTool === 'rectangle') {
+    } else if (activeTool === 'rectangle' || activeTool === 'ask') {
       setDraftRect({ start: pt, end: pt });
     } else if (activeTool === 'eraser') {
       erasedRef.current = new Map();
@@ -493,7 +496,7 @@ export const InkLayer: React.FC<InkLayerProps> = ({
       const last = prev[prev.length - 1];
       if (last && pxDistance(pt, last) < 1.7 * strokeScale) return;
       setDraftPoints([...prev, pt]);
-    } else if (activeTool === 'rectangle') {
+    } else if (activeTool === 'rectangle' || activeTool === 'ask') {
       if (draftRectRef.current) setDraftRect({ ...draftRectRef.current, end: pt });
     }
   };
@@ -574,6 +577,20 @@ export const InkLayer: React.FC<InkLayerProps> = ({
           points_json: [rect.start, rect.end],
         });
       }
+    } else if (activeTool === 'ask') {
+      const rect = draftRectRef.current;
+      setDraftRect(null);
+      if (!rect) return;
+      const width = Math.abs(rect.end.x - rect.start.x);
+      const height = Math.abs(rect.end.y - rect.start.y);
+      // A tap or a slip of the hand must not cost a question
+      if (width < fx(0.02) || height < fy(0.02)) return;
+      onAskRegion({
+        x: Math.min(rect.start.x, rect.end.x),
+        y: Math.min(rect.start.y, rect.end.y),
+        width,
+        height,
+      });
     }
   };
 
@@ -912,7 +929,7 @@ export const InkLayer: React.FC<InkLayerProps> = ({
             />
           )}
 
-          {draftRect && activeTool === 'rectangle' && (
+          {draftRect && (activeTool === 'rectangle' || activeTool === 'ask') && (
             <rect
               x={Math.min(draftRect.start.x, draftRect.end.x) * unit.width}
               y={Math.min(draftRect.start.y, draftRect.end.y) * unit.height}

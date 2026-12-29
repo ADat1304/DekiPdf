@@ -81,6 +81,12 @@ export async function authFetch(input: string, init?: RequestInit): Promise<Resp
       }
     }
     return res;
+  } catch (err) {
+    // fetch says only "Failed to fetch" when the server cannot be reached
+    if (err instanceof TypeError) {
+      throw new Error('Không kết nối được máy chủ. Hãy kiểm tra mạng rồi thử lại.');
+    }
+    throw err;
   } finally {
     pendingApiCount = Math.max(0, pendingApiCount - 1);
     notifyPendingListeners();

@@ -10,10 +10,12 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
+import { useSearchParams } from 'react-router';
 import type { AiProvider } from '../../types/erd';
 import { useAuth } from '../../app/providers/AuthProvider';
 import { usePreferences, type AppTheme } from '../../app/providers/PreferencesProvider';
 import { useToast } from '../../app/providers/ToastProvider';
+import { fetchExplainPrompt, updateExplainPrompt, type ExplainPrompt } from '../../shared/api';
 import { useGoBack } from '../../shared/hooks/useGoBack';
 import { isOneSignalEnabled } from '../../shared/services/oneSignal';
 import { NotificationSettingsSection } from './NotificationSettingsSection';
@@ -49,8 +51,8 @@ const ALL_SETTINGS_NAV_ITEMS: Array<{
   },
   {
     id: 'ai',
-    label: 'AI Trích xuất thẻ',
-    desc: 'Provider, model & API key',
+    label: 'AI',
+    desc: 'Provider, API key & prompt',
     icon: <KeyRound size={16} />,
   },
   {
@@ -77,7 +79,10 @@ export const SettingsPage: React.FC = () => {
   const { pushToast } = useToast();
   const goBackOrFallback = useGoBack();
 
-  const [activeSection, setActiveSection] = useState<SettingsSectionId>('general');
+  const [searchParams] = useSearchParams();
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>(
+    () => SETTINGS_NAV_ITEMS.find((item) => item.id === searchParams.get('section'))?.id ?? 'general',
+  );
   const [ctrlWheelZoom, setCtrlWheelZoom] = useState(preferences.ctrlWheelZoom);
   const [autoOcrOnUpload, setAutoOcrOnUpload] = useState(preferences.autoOcrOnUpload);
   const [flashcardFront, setFlashcardFront] = useState<'en' | 'vi'>(preferences.flashcardFront);
@@ -92,6 +97,30 @@ export const SettingsPage: React.FC = () => {
   const [preserveEditedOnRescan, setPreserveEditedOnRescan] = useState(
     aiSettings.preserveEditedOnRescan,
   );
+
+  /** As saved on the server; null until loaded. */
+  const [savedPrompt, setSavedPrompt] = useState<ExplainPrompt | null>(null);
+  const [promptError, setPromptError] = useState<string | null>(null);
+  const [explainPrompt, setExplainPrompt] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+
+  const needsPrompt = activeSection === 'ai' && savedPrompt === null && promptError === null;
+  useEffect(() => {
+    if (!needsPrompt) return;
+    let cancelled = false;
+    fetchExplainPrompt()
+      .then((loaded) => {
+        if (cancelled) return;
+        setSavedPrompt(loaded);
+        setExplainPrompt(loaded.prompt);
+      })
+      .catch((err) => {
+        if (!cancelled) setPromptError(err instanceof Error ? err.message : 'Lỗi tải prompt');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [needsPrompt]);
 
   // Stop shortcut recording if switching away from shortcuts tab
   useEffect(() => {
@@ -161,8 +190,20 @@ export const SettingsPage: React.FC = () => {
     pushToast('info', 'Đã đặt lại toàn bộ phím tắt về mặc định (bấm Lưu cài đặt để áp dụng).');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
+    if (savedPrompt && explainPrompt !== savedPrompt.prompt) {
+      setIsSaving(true);
+      try {
+        await updateExplainPrompt(explainPrompt);
+      } catch (err) {
+        pushToast('error', err instanceof Error ? err.message : 'Lỗi lưu prompt');
+        return; // stay here, so the text is not lost
+      } finally {
+        setIsSaving(false);
+      }
+    }
     saveSettings(
       { provider, apiKey, aiModel, preserveEditedOnRescan },
       { ctrlWheelZoom, autoOcrOnUpload, flashcardFront, shortcuts },
@@ -219,7 +260,7 @@ export const SettingsPage: React.FC = () => {
       </aside>
 
       <div className="settings-main">
-        <form className="settings-main-inner" onSubmit={handleSubmit}>
+        <form className="settings-main-inner" onSubmit={(e) => void handleSubmit(e)}>
           <div className="settings-pane-body" role="tabpanel">
             {activeSection === 'general' && (
               <section className="settings-section-card">
@@ -392,7 +433,7 @@ export const SettingsPage: React.FC = () => {
                 <div className="settings-section-head">
                   <KeyRound size={16} />
                   <div>
-                    <h2>AI Trích xuất &amp; Chuẩn hóa Flashcard</h2>
+                    <h2>AI tạo flashcard &amp; giải thích câu hỏi</h2>
                     <p>
                       Mặc định Backend đang cấu hình provider:{' '}
                       <strong>{backendDefaultProvider}</strong>.
@@ -439,6 +480,45 @@ export const SettingsPage: React.FC = () => {
                       value={apiKey}
                       onChange={(e) => setApiKey(e.target.value)}
                     />
+                  </div>
+
+                  <div className="form-field settings-field-full">
+                    <label htmlFor="settings-explain-prompt">Prompt cho Hỏi AI (chỉ áp dụng cho bạn)</label>
+                    {promptError ? (
+                      <p className="settings-prompt-error" role="alert">
+                        {promptError}{' '}
+                        <button type="button" className="btn-ghost-sm" onClick={() => setPromptError(null)}>
+                          Thử lại
+                        </button>
+                      </p>
+                    ) : (
+                      <>
+                        <textarea
+                          id="settings-explain-prompt"
+                          className="settings-prompt-input"
+                          rows={10}
+                          maxLength={4000}
+                          disabled={!savedPrompt}
+                          placeholder={savedPrompt ? 'Để trống để dùng prompt mặc định' : 'Đang tải...'}
+                          aria-describedby="settings-explain-prompt-help"
+                          value={explainPrompt}
+                          onChange={(e) => setExplainPrompt(e.target.value)}
+                        />
+                        <div className="settings-prompt-foot">
+                          <span id="settings-explain-prompt-help">
+                            Viết cách bạn muốn AI giải thích khi khoanh một câu hỏi trên trang PDF.
+                          </span>
+                          <button
+                            type="button"
+                            className="btn-ghost-sm"
+                            disabled={!savedPrompt || explainPrompt === savedPrompt.default_prompt}
+                            onClick={() => savedPrompt && setExplainPrompt(savedPrompt.default_prompt)}
+                          >
+                            <RotateCcw size={13} /> Mặc định
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -505,8 +585,8 @@ export const SettingsPage: React.FC = () => {
             >
               Hủy
             </button>
-            <button type="submit" className="btn-primary-sm">
-              <Save size={14} /> Lưu cài đặt
+            <button type="submit" className="btn-primary-sm" disabled={isSaving}>
+              <Save size={14} /> {isSaving ? 'Đang lưu...' : 'Lưu cài đặt'}
             </button>
           </div>
         </form>

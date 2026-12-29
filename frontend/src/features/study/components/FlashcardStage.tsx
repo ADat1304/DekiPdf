@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -14,6 +14,7 @@ import type {
   StudyRating,
   StudySummary,
 } from '../../../types/erd';
+import { inertIf } from '../../../shared/utils/keyboard';
 
 export const MASTERY_LABELS: Record<string, string> = {
   new: 'Thẻ mới',
@@ -33,7 +34,6 @@ interface FlashcardStageProps {
   isSubmitting: boolean;
   roundFinished: boolean;
   easyIds: string[];
-  remainingCount: number;
   reviewTurns: number;
   learnProgressPct: number;
   canGoPrev: boolean;
@@ -64,7 +64,6 @@ export const FlashcardStage: React.FC<FlashcardStageProps> = ({
   isSubmitting,
   roundFinished,
   easyIds,
-  remainingCount,
   reviewTurns,
   learnProgressPct,
   canGoPrev,
@@ -82,6 +81,20 @@ export const FlashcardStage: React.FC<FlashcardStageProps> = ({
   onExitLearnMode,
   onJumpToPdfPage,
 }) => {
+  const frontTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const backTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const flippedFromCardRef = useRef(false);
+  const flipFromCard = () => {
+    flippedFromCardRef.current = true;
+    onToggleFlip();
+  };
+  // The face turned away cannot hold the focus: hand it to the side now showing
+  useEffect(() => {
+    if (!flippedFromCardRef.current) return;
+    flippedFromCardRef.current = false;
+    (isFlipped ? backTriggerRef : frontTriggerRef).current?.focus({ preventScroll: true });
+  }, [isFlipped]);
+
   if (roundFinished) {
     return (
       <div className="study-summary-card">
@@ -164,9 +177,6 @@ export const FlashcardStage: React.FC<FlashcardStageProps> = ({
       {(pronInfo?.ipa_uk || pronInfo?.ipa_us) && (
         <span className="ipa-pill">{pronInfo.ipa_uk || pronInfo.ipa_us}</span>
       )}
-      {pronInfo?.source === 'dictionaryapi' && (
-        <span className="audio-source-tag">Audio chuẩn</span>
-      )}
     </div>
   );
 
@@ -176,7 +186,7 @@ export const FlashcardStage: React.FC<FlashcardStageProps> = ({
         <div className="study-progress-meta">
           {isLearnMode ? (
             <span>
-              Tiến độ đạt “Dễ”: <strong>{easyIds.length}</strong> / {deck.length} ({progressPct}%)
+              Đạt “Dễ”: <strong>{easyIds.length}</strong> / {deck.length} ({progressPct}%)
             </span>
           ) : (
             <span>
@@ -188,7 +198,7 @@ export const FlashcardStage: React.FC<FlashcardStageProps> = ({
           </span>
           {isLearnMode && (
             <span className="round-mini-stats">
-              Còn lại: <strong>{remainingCount}</strong> · Lượt ôn: <strong>{reviewTurns}</strong>
+              Lượt ôn: <strong>{reviewTurns}</strong>
             </span>
           )}
         </div>
@@ -201,15 +211,12 @@ export const FlashcardStage: React.FC<FlashcardStageProps> = ({
         className={`flashcard-scene ${isLearnMode ? 'focus-learn-card' : 'preview-compact'} ${isFlipped ? 'is-flipped' : ''}`}
       >
         <div className="flashcard-inner">
-          <div className="flashcard-face flashcard-front">
+          <div className="flashcard-face flashcard-front" {...inertIf(isFlipped)}>
             <div className="card-face-header">
               <span className="face-label">
-                {reverseDirection ? 'ĐỊNH NGHĨA (Mặt trước)' : 'THUẬT NGỮ (Mặt trước)'}
+                {reverseDirection ? 'Định nghĩa' : 'Thuật ngữ'}
               </span>
               <div className="card-face-meta">
-                <span className={`type-badge ${currentCard.source_type}`}>
-                  {currentCard.source_type}
-                </span>
                 {currentCard.page_number !== null && (
                   <button
                     type="button"
@@ -226,10 +233,11 @@ export const FlashcardStage: React.FC<FlashcardStageProps> = ({
 
             <div className="card-main-content">
               <button
+                ref={frontTriggerRef}
                 type="button"
                 className="flashcard-flip-trigger"
-                aria-label="Lật thẻ xem đáp án"
-                onClick={onToggleFlip}
+                aria-label={`${reverseDirection ? currentCard.definition : currentCard.term}. Lật xem đáp án`}
+                onClick={flipFromCard}
               >
                 <div className="card-primary-text">
                   {reverseDirection ? currentCard.definition : currentCard.term}
@@ -239,14 +247,17 @@ export const FlashcardStage: React.FC<FlashcardStageProps> = ({
             </div>
 
             <div className="card-face-footer">
-              Nhấn <strong>Space</strong> hoặc chạm vào từ để lật xem đáp án
+              <span className="key-hint">
+                Nhấn <strong>Space</strong> hoặc bấm vào từ để xem đáp án
+              </span>
+              <span className="touch-hint">Chạm vào từ để xem đáp án</span>
             </div>
           </div>
 
-          <div className="flashcard-face flashcard-back">
+          <div className="flashcard-face flashcard-back" {...inertIf(!isFlipped)}>
             <div className="card-face-header">
               <span className="face-label">
-                {reverseDirection ? 'THUẬT NGỮ (Đáp án)' : 'ĐỊNH NGHĨA (Đáp án)'}
+                {reverseDirection ? 'Đáp án: thuật ngữ' : 'Đáp án: định nghĩa'}
               </span>
               <div className="card-face-meta">
                 {currentCard.page_number !== null && (
@@ -265,10 +276,11 @@ export const FlashcardStage: React.FC<FlashcardStageProps> = ({
 
             <div className="card-main-content">
               <button
+                ref={backTriggerRef}
                 type="button"
                 className="flashcard-flip-trigger"
-                aria-label="Lật lại mặt trước"
-                onClick={onToggleFlip}
+                aria-label={`${reverseDirection ? currentCard.term : currentCard.definition}. Lật lại mặt trước`}
+                onClick={flipFromCard}
               >
                 <div className="card-answer-text">
                   {reverseDirection ? currentCard.term : currentCard.definition}
@@ -293,11 +305,18 @@ export const FlashcardStage: React.FC<FlashcardStageProps> = ({
             <div className="card-face-footer">
               {isLearnMode ? (
                 <>
-                  Chọn mức độ ghi nhớ bên dưới (phím tắt <strong>1 – 4</strong>)
+                  Chọn mức độ ghi nhớ bên dưới
+                  <span className="key-hint">
+                    {' '}
+                    (phím <strong>1 – 4</strong>)
+                  </span>
                 </>
               ) : (
                 <>
-                  Nhấn <strong>Space</strong> hoặc chạm vào thẻ để lật lại
+                  <span className="key-hint">
+                    Nhấn <strong>Space</strong> hoặc bấm vào nghĩa để lật lại
+                  </span>
+                  <span className="touch-hint">Chạm vào nghĩa để lật lại</span>
                 </>
               )}
             </div>
@@ -360,7 +379,8 @@ export const FlashcardStage: React.FC<FlashcardStageProps> = ({
                 <ArrowLeft size={14} /> Thẻ trước
               </button>
               <button type="button" className="btn-secondary-sm" onClick={onToggleFlip}>
-                {isFlipped ? 'Xem mặt trước (Space)' : 'Lật xem đáp án (Space)'}
+                {isFlipped ? 'Xem mặt trước' : 'Xem đáp án'}
+                <span className="key-hint"> (Space)</span>
               </button>
               <button
                 type="button"
@@ -383,7 +403,8 @@ export const FlashcardStage: React.FC<FlashcardStageProps> = ({
               <ArrowLeft size={15} /> Thẻ trước
             </button>
             <button type="button" className="btn-secondary-sm" onClick={onToggleFlip}>
-              {isFlipped ? 'Lật mặt trước (Space)' : 'Lật xem đáp án (Space)'}
+              {isFlipped ? 'Xem mặt trước' : 'Xem đáp án'}
+              <span className="key-hint"> (Space)</span>
             </button>
             <button
               type="button"

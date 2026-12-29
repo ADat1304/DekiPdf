@@ -1,10 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Folder, Plus, Search, X } from 'lucide-react';
 import type { VocabFolder } from '../../types/erd';
 import { listVocabFoldersApi } from '../../shared/api';
 
 interface AddDailyDeckModalProps {
-  open: boolean;
   todayDate: string;
   targetDate?: string;
   onlyUnstarted?: boolean;
@@ -22,7 +21,6 @@ function formatShortDate(iso: string | null | undefined): string {
 }
 
 export const AddDailyDeckModal: React.FC<AddDailyDeckModalProps> = ({
-  open,
   todayDate,
   targetDate,
   onlyUnstarted = false,
@@ -39,11 +37,9 @@ export const AddDailyDeckModal: React.FC<AddDailyDeckModalProps> = ({
   const [query, setQuery] = useState('');
 
   useEffect(() => {
-    if (!open) return;
     let cancelled = false;
     setIsLoading(true);
     setError(null);
-    setQuery('');
     void listVocabFoldersApi()
       .then((data) => {
         if (!cancelled) setFolders(data);
@@ -57,16 +53,15 @@ export const AddDailyDeckModal: React.FC<AddDailyDeckModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, []);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  // showModal keeps Tab inside; closing before unmount gives the focus back to the page
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
 
   const existingSet = useMemo(() => new Set(existingDeckIds), [existingDeckIds]);
 
@@ -94,22 +89,18 @@ export const AddDailyDeckModal: React.FC<AddDailyDeckModalProps> = ({
       .filter((g) => g.files.length > 0);
   }, [existingSet, folders, onlyUnstarted, query]);
 
-  if (!open) return null;
-
   return (
-    <div className="dash-modal-backdrop">
-      <button
-        type="button"
-        className="dash-modal-scrim"
-        aria-label="Đóng cửa sổ"
-        onClick={onClose}
-      />
-      <div
-        className="dash-modal-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="add-daily-deck-title"
-      >
+    <dialog
+      ref={dialogRef}
+      className="dash-modal-backdrop"
+      aria-labelledby="add-daily-deck-title"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+    >
+      <div className="dash-modal-scrim" aria-hidden="true" onClick={onClose} />
+      <div className="dash-modal-dialog">
         <div className="dash-modal-header">
           <h2 id="add-daily-deck-title">
             {isFutureTarget
@@ -191,6 +182,6 @@ export const AddDailyDeckModal: React.FC<AddDailyDeckModalProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 };

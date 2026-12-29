@@ -238,7 +238,8 @@
 }
 
 .dash-week-cell.is-future {
-  opacity: 0.55;
+  background: transparent;
+  border-color: var(--border);
 }
 
 .dash-week-label {
@@ -367,12 +368,6 @@
   color: var(--text-muted);
 }
 
-.dash-header-icon {
-  color: var(--text-muted);
-  flex-shrink: 0;
-  margin-top: 2px;
-}
-
 .dash-count-badge {
   padding: 3px 9px;
   border-radius: 999px;
@@ -447,10 +442,6 @@
   background: var(--bg-surface);
 }
 
-.dash-deck-row.is-locked {
-  opacity: 0.72;
-}
-
 .dash-step-num {
   width: 30px;
   height: 30px;
@@ -508,7 +499,7 @@
 }
 
 .dash-stage-pill.is-synthesis {
-  background: var(--violet-soft);
+  background: var(--bg-surface);
   color: var(--violet);
 }
 
@@ -578,8 +569,9 @@
   outline-offset: 2px;
 }
 
-.dash-locked-btn {
-  opacity: 0.75;
+.dash-locked-btn:disabled {
+  opacity: 1;
+  color: var(--text-muted);
   cursor: not-allowed;
 }
 
@@ -587,6 +579,7 @@
 .dash-secondary-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  align-items: start;
   gap: 18px;
 }
 
@@ -597,6 +590,10 @@
   color: var(--text-muted);
   font-size: 13px;
   text-align: center;
+}
+
+.dash-empty-inline p {
+  margin: 0 0 10px;
 }
 
 .dash-error-inline {
@@ -744,10 +741,21 @@
 }
 
 /* Add Daily Deck Modal */
+.dash-modal-backdrop::backdrop {
+  background: none; /* the scrim draws it */
+}
+
 .dash-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 80;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: none;
+  background: none;
+  color: inherit;
   display: grid;
   place-items: center;
   padding: 16px;
@@ -756,8 +764,6 @@
 .dash-modal-scrim {
   position: absolute;
   inset: 0;
-  border: none;
-  padding: 0;
   background: rgba(15, 23, 42, 0.56);
   cursor: pointer;
 }
@@ -1189,7 +1195,6 @@ button.dash-week-cell.is-selected {
 
 .dash-stage-pill.is-projected {
   border-style: dashed;
-  opacity: 0.85;
 }
 
 .dash-day-detail-header {
@@ -1257,12 +1262,6 @@ button.dash-week-cell.is-selected {
 }
 
 /* Monthly Calendar Card */
-.dash-cal-title-wrap {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-
 .dash-cal-nav {
   display: flex;
   align-items: center;
@@ -1273,6 +1272,7 @@ button.dash-week-cell.is-selected {
   font-size: 11.5px;
   padding: 4px 8px;
   margin-right: 4px;
+  white-space: nowrap;
 }
 
 .dash-cal-nav-btn {
@@ -1351,12 +1351,7 @@ button.dash-week-cell.is-selected {
 .dash-cal-cell.is-rest {
   background: transparent;
   border-color: var(--border);
-  opacity: 0.78;
-}
-
-.dash-cal-cell.is-rest.is-selected,
-.dash-cal-cell.is-rest.is-today {
-  opacity: 1;
+  color: var(--text-muted);
 }
 
 .dash-cal-day-num {
@@ -1367,34 +1362,36 @@ button.dash-week-cell.is-selected {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 6px;
+  height: 11px;
 }
 
-.dash-cal-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
+.dash-cal-mark {
+  display: inline-grid;
+  place-items: center;
+  color: var(--primary);
+}
+
+.dash-cal-mark.is-checked_in,
+.dash-cal-mark.is-completed {
+  color: var(--emerald);
+}
+
+.dash-cal-mark.is-missed {
+  color: var(--warning-text);
+}
+
+.dash-cal-mark.is-scheduled,
+.dash-cal-mark.is-today_pending,
+.dash-cal-mark.is-projected {
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid currentColor;
   border-radius: 50%;
+  background: currentColor;
 }
 
-.dash-cal-dot.is-checked_in,
-.dash-cal-dot.is-completed {
-  background: var(--emerald);
-}
-
-.dash-cal-dot.is-missed {
-  background: #f59e0b;
-}
-
-.dash-cal-dot.is-scheduled,
-.dash-cal-dot.is-today_pending {
-  background: var(--primary);
-}
-
-.dash-cal-dot.is-projected {
+.dash-cal-mark.is-projected {
   background: transparent;
-  border: 1.5px solid var(--primary);
-  opacity: 0.75;
 }
 
 .dash-cal-legend {
@@ -1431,7 +1428,6 @@ button.dash-week-cell.is-selected {
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
-  margin-left: 6px;
   transition: border-color 0.14s ease, transform 0.12s ease;
 }
 

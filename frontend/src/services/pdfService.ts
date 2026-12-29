@@ -44,6 +44,31 @@ export async function loadPdfFromBuffer(buffer: ArrayBuffer): Promise<LoadedPdfI
   };
 }
 
+/** Picture of part of a page as a data URL. Drawn anew from the PDF, so it is sharp at any zoom. */
+export async function captureRegion(
+  pdf: PDFDocumentProxy,
+  pageNumber: number,
+  rect: NormalizedRect,
+): Promise<string> {
+  const page = await pdf.getPage(pageNumber);
+  const full = page.getViewport({ scale: 1 });
+  const width = rect.width * full.width;
+  const height = rect.height * full.height;
+  const scale = Math.min(2.5, 2000 / Math.max(width, height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil(width * scale);
+  canvas.height = Math.ceil(height * scale);
+  const canvasContext = canvas.getContext('2d');
+  if (!canvasContext) throw new Error('Không chụp được vùng này.');
+  const viewport = page.getViewport({
+    scale,
+    offsetX: -rect.x * full.width * scale,
+    offsetY: -rect.y * full.height * scale,
+  });
+  await page.render({ canvasContext, viewport }).promise;
+  return canvas.toDataURL('image/jpeg', 0.9);
+}
+
 /** The page that the link at a point leads to; the point is on the page as shown at scale 1. */
 export async function linkedPageAt(
   pdf: PDFDocumentProxy,

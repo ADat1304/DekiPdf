@@ -145,7 +145,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: 220px;
+  max-width: min(340px, 24vw);
   padding: 5px 8px;
   border: 0;
   border-radius: 6px;
@@ -255,4 +255,6 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  padding-right: 14px;
+  white-space: nowrap;
 }

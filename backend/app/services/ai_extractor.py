@@ -7,6 +7,7 @@ import httpx
 
 from app.config import Settings
 from app.schemas import (
+    ExplainRequest,
     ExtractionRequest,
     ExtractionResponse,
     FlaggedAnnotationIn,
@@ -206,7 +207,7 @@ async def _call_gemini(
     return _parse_ai_cards(content, req.items)
 
 
-def _resolve_provider(req: ExtractionRequest, settings: Settings) -> tuple[str, str, str]:
+def _resolve_provider(req: ExtractionRequest | ExplainRequest, settings: Settings) -> tuple[str, str, str]:
     """Returns (provider, api_key, model_name)."""
     requested_provider = (req.provider or settings.ai_provider or "auto").lower()
 

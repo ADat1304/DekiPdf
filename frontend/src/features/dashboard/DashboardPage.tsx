@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import {
   AlertTriangle,
@@ -36,6 +36,14 @@ function formatShortDate(iso: string): string {
   return `${parts[2]}/${parts[1]}`;
 }
 
+const WEEK_STATUS_LABELS: Record<DashboardToday['week_days'][number]['status'], string> = {
+  checked_in: 'đã check-in',
+  missed: 'bỏ lỡ',
+  today_pending: 'hôm nay, chưa check-in',
+  future: 'sắp tới',
+  rest: 'nghỉ ôn',
+};
+
 export const DashboardPage: React.FC = () => {
   const navigate = useNavigate();
   const { pushToast } = useToast();
@@ -47,25 +55,29 @@ export const DashboardPage: React.FC = () => {
   const [calendar, setCalendar] = useState<DashboardCalendar | null>(null);
   const [dayDetail, setDayDetail] = useState<DashboardDayDetail | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [isCalendarLoading, setIsCalendarLoading] = useState(false);
-  const [isDayLoading, setIsDayLoading] = useState(false);
+  const [failedMonth, setFailedMonth] = useState<string | null>(null);
+  const [failedDay, setFailedDay] = useState<string | null>(null);
   const [isMutating, setIsMutating] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [showAllForgotten, setShowAllForgotten] = useState(false);
 
+  // A slow answer for a day or month the user has left must not replace the one on screen
+  const shownMonthRef = useRef(calendarMonth);
+  shownMonthRef.current = calendarMonth;
+  const shownDayRef = useRef(selectedDate);
+  shownDayRef.current = selectedDate;
+
   const loadCalendar = useCallback(
     async (month: string, refToday: string) => {
-      setIsCalendarLoading(true);
+      setFailedMonth(null);
       try {
         const res = await fetchDashboardCalendar(month, refToday);
-        setCalendar(res);
-      } catch (err) {
-        pushToast('error', err instanceof Error ? err.message : 'Không tải được lịch học theo tháng');
-      } finally {
-        setIsCalendarLoading(false);
+        setCalendar((prev) => (month === shownMonthRef.current ? res : prev));
+      } catch {
+        setFailedMonth(month);
       }
     },
-    [pushToast],
+    [],
   );
 
   const loadDayDetail = useCallback(
@@ -74,17 +86,15 @@ export const DashboardPage: React.FC = () => {
         setDayDetail(null);
         return;
       }
-      setIsDayLoading(true);
+      setFailedDay(null);
       try {
         const res = await fetchDashboardDay(targetDate, refToday);
-        setDayDetail(res);
-      } catch (err) {
-        pushToast('error', err instanceof Error ? err.message : 'Không tải được chi tiết ngày đã chọn');
-      } finally {
-        setIsDayLoading(false);
+        setDayDetail((prev) => (targetDate === shownDayRef.current ? res : prev));
+      } catch {
+        setFailedDay(targetDate);
       }
     },
-    [pushToast],
+    [],
   );
 
   const loadDashboard = useCallback(
@@ -242,9 +252,10 @@ export const DashboardPage: React.FC = () => {
 
   const streakTier = getStreakTier(data.current_streak);
   const isViewingToday = selectedDate === todayDate;
+  const shownDay = dayDetail?.date === selectedDate ? dayDetail : null;
   const modalExistingIds = isViewingToday
     ? data.decks.map((d) => d.vocab_file_id)
-    : (dayDetail?.items ?? []).map((item) => item.vocab_file_id);
+    : (shownDay?.items ?? []).map((item) => item.vocab_file_id);
 
   return (
     <div className="dash-page">
@@ -287,16 +298,16 @@ export const DashboardPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="dash-week-strip" role="list" aria-label="Tiến độ check-in trong tuần">
+          <div className="dash-week-strip" role="group" aria-label="Tiến độ check-in trong tuần">
             {data.week_days.map((day) => {
               const isSelected = day.date === selectedDate;
               return (
                 <button
                   key={day.date}
                   type="button"
-                  role="listitem"
                   aria-pressed={isSelected}
                   className={`dash-week-cell is-${day.status} ${isSelected ? 'is-selected' : ''}`}
+                  aria-label={`${day.label} ${formatShortDate(day.date)}: ${WEEK_STATUS_LABELS[day.status]}`}
                   title={`Xem chi tiết ${day.label} (${formatShortDate(day.date)})`}
                   onClick={() => handleSelectDate(day.date)}
                 >
@@ -346,9 +357,11 @@ export const DashboardPage: React.FC = () => {
         {/* Primary Roadmap: Today interactive OR Selected Past/Future Day Detail */}
         {!isViewingToday ? (
           <DashboardDayDetailPanel
-            detail={dayDetail}
+            detail={shownDay}
             selectedDate={selectedDate}
-            isLoading={isDayLoading}
+            todayDate={todayDate}
+            hasError={failedDay === selectedDate && !shownDay}
+            onRetry={() => void loadDayDetail(selectedDate, todayDate)}
             isMutating={isMutating}
             onBackToToday={handleJumpToday}
             onOpenScheduleModal={() => setIsAddModalOpen(true)}
@@ -575,7 +588,7 @@ export const DashboardPage: React.FC = () => {
 
             {data.forgotten_today.length === 0 ? (
               <div className="dash-empty-inline">
-                Hôm nay chưa có từ nào bị bấm Quên hoặc Khó — giữ phong độ nhé!
+                Hôm nay chưa có từ nào bị chấm Quên hoặc Khó.
               </div>
             ) : (
               <>
@@ -624,7 +637,8 @@ export const DashboardPage: React.FC = () => {
             month={calendarMonth}
             todayDate={todayDate}
             selectedDate={selectedDate}
-            isLoading={isCalendarLoading}
+            hasError={failedMonth === calendarMonth}
+            onRetry={() => void loadCalendar(calendarMonth, todayDate)}
             onSelectDate={handleSelectDate}
             onChangeMonth={setCalendarMonth}
             onJumpToday={handleJumpToday}
@@ -632,16 +646,17 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      <AddDailyDeckModal
-        open={isAddModalOpen}
-        todayDate={todayDate}
-        targetDate={selectedDate}
-        onlyUnstarted={!isViewingToday && selectedDate > todayDate}
-        existingDeckIds={modalExistingIds}
-        isSubmitting={isMutating}
-        onClose={() => setIsAddModalOpen(false)}
-        onAddDeck={handleAddDeck}
-      />
+      {isAddModalOpen && (
+        <AddDailyDeckModal
+          todayDate={todayDate}
+          targetDate={selectedDate}
+          onlyUnstarted={!isViewingToday && selectedDate > todayDate}
+          existingDeckIds={modalExistingIds}
+          isSubmitting={isMutating}
+          onClose={() => setIsAddModalOpen(false)}
+          onAddDeck={handleAddDeck}
+        />
+      )}
     </div>
   );
 };

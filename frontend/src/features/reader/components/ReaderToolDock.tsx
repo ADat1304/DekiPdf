@@ -7,6 +7,7 @@ import {
   MousePointer2,
   Pencil,
   Redo2,
+  Sparkles,
   Square,
   StickyNote,
   Type,
@@ -40,6 +41,7 @@ const TOOL_ICONS: Record<ActiveDrawTool, React.ReactNode> = {
   rectangle: <Square size={17} />,
   typewriter: <Type size={17} />,
   note: <StickyNote size={17} />,
+  ask: <Sparkles size={17} />,
 };
 
 const TOOL_SHORTCUT_IDS: Partial<Record<ActiveDrawTool, ShortcutActionId>> = {

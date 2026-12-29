@@ -1,30 +1,23 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import {
   ArrowLeft,
   BookOpen,
   Calendar,
-  ChevronDown,
-  Download,
   Folder,
   Layers,
   List,
   Play,
   Plus,
+  RefreshCw,
   Shuffle,
   Trash2,
-  Upload,
 } from 'lucide-react';
-import type { StudyFilter, VocabFile, VocabFolder } from '../../../types/erd';
+import type { StudyCard, StudyFilter, VocabFile, VocabFolder } from '../../../types/erd';
 import {
-  exportVocabFileExcelApi,
-  exportVocabFileZipApi,
   fetchDashboardToday,
   getLocalDateIso,
-  importExcelToVocabFileApi,
-  importPdfToVocabFileApi,
   removeCardFromVocabFileApi,
-  type VocabExcelExportMode,
 } from '../../../shared/api';
 import { isManualDeckDoc, useDocuments } from '../../../app/providers/DocumentsProvider';
 import { usePreferences } from '../../../app/providers/PreferencesProvider';
@@ -33,8 +26,10 @@ import { useStudyContext } from '../studyContext';
 import { usePronunciation } from '../hooks/usePronunciation';
 import { useStudyDeck, type ActiveDeckTarget } from '../hooks/useStudyDeck';
 import { AddCardsPanel } from '../components/AddCardsPanel';
+import { DeckTransferMenu } from '../components/DeckTransferMenu';
 import { DeckRoadmapPanel } from '../components/DeckRoadmapPanel';
 import { FlashcardStage, MASTERY_LABELS } from '../components/FlashcardStage';
+import { ConfirmDialog } from '../../../shared/components/ConfirmDialog';
 import { SlidingPillTabs } from '../../../shared/components/SlidingPillTabs';
 
 type ViewMode = 'flip' | 'list' | 'roadmap';
@@ -91,31 +86,7 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
     [searchParams, setSearchParams],
   );
   const [showAddForm, setShowAddForm] = useState(false);
-  const [importDocChoice, setImportDocChoice] = useState('');
-  const [isImportingExcel, setIsImportingExcel] = useState(false);
-  const [isExportingExcel, setIsExportingExcel] = useState(false);
-  const [isExportingZip, setIsExportingZip] = useState(false);
-  const [exportMenuOpen, setExportMenuOpen] = useState(false);
-  const excelInputRef = useRef<HTMLInputElement | null>(null);
-  const exportMenuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!exportMenuOpen) return;
-    const onPointerDown = (ev: MouseEvent) => {
-      if (exportMenuRef.current && !exportMenuRef.current.contains(ev.target as Node)) {
-        setExportMenuOpen(false);
-      }
-    };
-    const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') setExportMenuOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [exportMenuOpen]);
+  const [cardToRemove, setCardToRemove] = useState<StudyCard | null>(null);
 
   const target: ActiveDeckTarget = useMemo(() => {
     if (kind === 'vocab_file' && fileId) return { kind: 'vocab_file', id: fileId };
@@ -232,80 +203,14 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
       ? recentDocs.find((d) => d.id === target.id)?.title || 'Tài liệu hiện tại'
       : 'Bộ thẻ tự tạo';
 
-  const handleExportExcel = async (mode: VocabExcelExportMode) => {
-    if (!activeVocabFileInfo || isExportingExcel) return;
-    setExportMenuOpen(false);
-    setIsExportingExcel(true);
+  const handleRemoveCardFromFile = async () => {
+    if (target.kind !== 'vocab_file' || !cardToRemove) return;
     try {
-      await exportVocabFileExcelApi(activeVocabFileInfo.file.id, activeVocabFileInfo.file.name, mode);
-      pushToast(
-        'success',
-        mode === 'template'
-          ? `Đã xuất file mẫu Excel cho bộ thẻ "${activeVocabFileInfo.file.name}".`
-          : `Đã xuất file Excel "${activeVocabFileInfo.file.name}.xlsx" kèm danh sách từ.`,
-      );
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Lỗi xuất file Excel');
-    } finally {
-      setIsExportingExcel(false);
-    }
-  };
-
-  const handleExportZip = async () => {
-    if (!activeVocabFileInfo) return;
-    setIsExportingZip(true);
-    try {
-      await exportVocabFileZipApi(activeVocabFileInfo.file.id, activeVocabFileInfo.file.name);
-      pushToast('success', `Đã xuất bộ thẻ "${activeVocabFileInfo.file.name}" kèm tiến độ học.`);
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Lỗi xuất bộ thẻ');
-    } finally {
-      setIsExportingZip(false);
-    }
-  };
-
-  const handleImportExcelChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !activeVocabFileInfo || isImportingExcel) return;
-
-    setIsImportingExcel(true);
-    try {
-      const res = await importExcelToVocabFileApi(activeVocabFileInfo.file.id, file);
+      await removeCardFromVocabFileApi(target.id, cardToRemove.id);
+      setCardToRemove(null);
       await refreshFolders();
       await study.loadDeck();
-      const skipNote = res.skipped_count > 0 ? ` (bỏ qua ${res.skipped_count} dòng trùng/thiếu)` : '';
-      pushToast('success', `Đã nhập ${res.imported_count} thẻ từ Excel${skipNote}.`);
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Lỗi nhập từ vựng từ Excel');
-    } finally {
-      setIsImportingExcel(false);
-    }
-  };
-
-  const handleImportFromPdf = async () => {
-    if (!activeVocabFileInfo || !importDocChoice) return;
-    try {
-      const res = await importPdfToVocabFileApi(activeVocabFileInfo.file.id, importDocChoice);
-      setImportDocChoice('');
-      await refreshFolders();
-      await study.loadDeck();
-      pushToast(
-        'success',
-        `Đã import ${res.imported_count} thẻ từ PDF vào "${activeVocabFileInfo.file.name}".`,
-      );
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Lỗi import từ PDF');
-    }
-  };
-
-  const handleRemoveCardFromFile = async (cardId: string) => {
-    if (target.kind !== 'vocab_file') return;
-    try {
-      await removeCardFromVocabFileApi(target.id, cardId);
-      await refreshFolders();
-      await study.loadDeck();
-      pushToast('info', 'Đã xóa thẻ khỏi file.');
+      pushToast('info', 'Đã xóa thẻ khỏi bộ.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Lỗi xóa thẻ');
     }
@@ -348,11 +253,6 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
           </button>
           <div className="focus-learn-title-group">
             <strong className="focus-learn-title">{activeDeckTitle}</strong>
-            {study.deck.length > 0 && !study.roundFinished && (
-              <span className="focus-learn-counter">
-                Đạt “Dễ”: {study.easyIds.length} / {study.deck.length} ({study.learnProgressPct}%)
-              </span>
-            )}
           </div>
           <button
             type="button"
@@ -368,118 +268,34 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
         <>
           {activeVocabFileInfo && (
             <div className="vocab-file-banner">
-              <div>
+              <div className="vocab-banner-info">
                 <div className="vocab-breadcrumb">
-                  <Folder size={13} /> {activeVocabFileInfo.folder.name} /{' '}
-                  <strong>{activeVocabFileInfo.file.name}</strong>
+                  <Folder size={13} aria-hidden="true" />
+                  <span>
+                    {activeVocabFileInfo.folder.name} / <strong>{activeVocabFileInfo.file.name}</strong>
+                  </span>
                 </div>
-                <div className="vocab-sync-meta">
-                  {bannerSrsLabel && (
-                    <button
-                      type="button"
-                      className="deck-banner-srs-pill"
-                      onClick={() => handleChangeViewMode('roadmap')}
-                      title="Xem lộ trình & lịch sử học của bộ thẻ này"
-                    >
-                      <Calendar size={11} aria-hidden="true" /> {bannerSrsLabel}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="vocab-banner-actions">
-                {pdfDocsForImport.length > 0 && (
-                  <div className="import-pdf-inline">
-                    <select
-                      value={importDocChoice}
-                      onChange={(e) => setImportDocChoice(e.target.value)}
-                    >
-                      <option value="">Import thẻ từ PDF...</option>
-                      {pdfDocsForImport.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.title} ({d.draft_count} thẻ)
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      className="btn-secondary-sm"
-                      disabled={!importDocChoice}
-                      onClick={() => void handleImportFromPdf()}
-                    >
-                      Import
-                    </button>
-                  </div>
-                )}
-                <input
-                  ref={excelInputRef}
-                  type="file"
-                  accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                  hidden
-                  onChange={(e) => void handleImportExcelChange(e)}
-                />
-                <button
-                  type="button"
-                  className="btn-secondary-sm"
-                  disabled={isExportingZip}
-                  onClick={() => void handleExportZip()}
-                  title="Tải bộ thẻ này về máy kèm tiến độ học. Nhập lại bằng nút .zip cạnh tên thư mục"
-                >
-                  <Download size={14} />
-                  {isExportingZip ? 'Đang xuất...' : 'Xuất .zip'}
-                </button>
-                <div ref={exportMenuRef} className="excel-export-menu">
+                {bannerSrsLabel && (
                   <button
                     type="button"
-                    className="btn-secondary-sm"
-                    disabled={isExportingExcel}
-                    aria-haspopup="menu"
-                    aria-expanded={exportMenuOpen}
-                    onClick={() => setExportMenuOpen((v) => !v)}
+                    className="deck-banner-srs-pill"
+                    onClick={() => handleChangeViewMode('roadmap')}
+                    title="Xem lộ trình & lịch sử học của bộ thẻ này"
                   >
-                    <Download size={14} />
-                    {isExportingExcel ? 'Đang xuất...' : 'Xuất Excel'}
-                    <ChevronDown size={13} />
+                    <Calendar size={11} aria-hidden="true" /> {bannerSrsLabel}
                   </button>
-                  {exportMenuOpen && (
-                    <div className="excel-export-dropdown" role="menu">
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="excel-export-option"
-                        disabled={study.summary.total === 0}
-                        onClick={() => void handleExportExcel('with_cards')}
-                      >
-                        <strong>Xuất kèm danh sách từ ({study.summary.total} thẻ)</strong>
-                        <small>
-                          {study.summary.total > 0
-                            ? 'Gồm tên bộ thẻ, đầu mục và toàn bộ từ hiện có'
-                            : 'Bộ thẻ này chưa có từ nào — hãy dùng mẫu trống bên dưới'}
-                        </small>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="excel-export-option"
-                        onClick={() => void handleExportExcel('template')}
-                      >
-                        <strong>Xuất file mẫu trống (.xlsx)</strong>
-                        <small>Gồm tên bộ thẻ và đầu mục Term / Definition để nhập từ mới</small>
-                      </button>
-                    </div>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  className="btn-secondary-sm"
-                  disabled={isImportingExcel}
-                  onClick={() => excelInputRef.current?.click()}
-                  title="Nhập thêm thẻ từ vựng từ file Excel (.xlsx) gồm 2 cột Term và Definition"
-                >
-                  <Upload size={14} />
-                  {isImportingExcel ? 'Đang nhập...' : 'Nhập Excel'}
-                </button>
+                )}
               </div>
+
+              <DeckTransferMenu
+                file={activeVocabFileInfo.file}
+                totalCards={study.summary.total}
+                pdfDocs={pdfDocsForImport}
+                onImported={async () => {
+                  await refreshFolders();
+                  await study.loadDeck();
+                }}
+              />
             </div>
           )}
 
@@ -537,7 +353,7 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
                           id: 'roadmap' as const,
                           label: (
                             <>
-                              <Calendar size={13} /> Lộ trình &amp; Lịch sử
+                              <Calendar size={13} /> Lộ trình
                             </>
                           ),
                         },
@@ -551,7 +367,7 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
                 className="btn-secondary-sm"
                 onClick={() => setShowAddForm((v) => !v)}
               >
-                <Plus size={14} /> Tạo thẻ bổ sung
+                <Plus size={14} /> Thêm thẻ
               </button>
 
               <button
@@ -591,18 +407,33 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
         />
       ) : study.isLoading ? (
         <div className="study-empty-card">Đang tải bộ thẻ ôn tập...</div>
+      ) : study.loadError ? (
+        <div className="study-empty-card" role="alert">
+          <h3>Chưa tải được bộ thẻ</h3>
+          <p>{study.loadError}</p>
+          <button
+            type="button"
+            className="btn-primary-sm"
+            onClick={() => {
+              void refreshFolders();
+              void study.loadDeck();
+            }}
+          >
+            <RefreshCw size={14} aria-hidden="true" /> Thử lại
+          </button>
+        </div>
       ) : study.deck.length === 0 ? (
         <div className="study-empty-card">
           <BookOpen size={28} className="study-empty-icon" />
           <h3>
             {study.summary.total === 0
               ? 'Chưa có thẻ từ vựng nào trong mục này'
-              : 'Tuyệt vời! Bạn đã ôn xong hết các thẻ trong mục lọc này'}
+              : 'Không có thẻ nào trong mục lọc này'}
           </h3>
           <p>
             {study.summary.total === 0
-              ? 'Bấm "+ Tạo thẻ bổ sung" để thêm từ vựng mới, hoặc import thẻ từ PDF.'
-              : 'Chuyển sang bộ lọc "Tất cả" để ôn tập thêm.'}
+              ? 'Bấm "Thêm thẻ" để nhập từ mới, hoặc "Nhập / Xuất" để lấy thẻ từ PDF, Excel.'
+              : 'Chọn "Tất cả" để xem toàn bộ thẻ.'}
           </p>
           <div className="hero-cta-row">
             {!isLearnMode && (
@@ -611,7 +442,7 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
                 className="btn-primary-sm"
                 onClick={() => setShowAddForm(true)}
               >
-                <Plus size={14} /> Tạo thẻ mới ngay
+                <Plus size={14} /> Thêm thẻ
               </button>
             )}
             {study.summary.total > 0 && filter !== 'all' ? (
@@ -672,8 +503,9 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
                       <button
                         type="button"
                         className="icon-danger-btn"
-                        title="Xóa thẻ khỏi file này"
-                        onClick={() => void handleRemoveCardFromFile(card.id)}
+                        title="Xóa thẻ khỏi bộ này"
+                        aria-label={`Xóa thẻ ${card.term}`}
+                        onClick={() => setCardToRemove(card)}
                       >
                         <Trash2 size={14} />
                       </button>
@@ -697,7 +529,6 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
           isSubmitting={study.isSubmitting}
           roundFinished={study.roundFinished}
           easyIds={study.easyIds}
-          remainingCount={study.remainingCount}
           reviewTurns={study.reviewTurns}
           learnProgressPct={study.learnProgressPct}
           canGoPrev={study.canGoPrev}
@@ -715,6 +546,18 @@ export const DeckPage: React.FC<DeckPageProps> = ({ kind, isLearnMode = false })
           onExitLearnMode={() => navigate(exitLearnUrl)}
           onJumpToPdfPage={handleJumpToPdfPage}
         />
+      )}
+
+      {cardToRemove && (
+        <ConfirmDialog
+          title="Xóa thẻ này?"
+          confirmLabel="Xóa thẻ"
+          busyLabel="Đang xóa..."
+          onConfirm={handleRemoveCardFromFile}
+          onCancel={() => setCardToRemove(null)}
+        >
+          Thẻ <strong>{cardToRemove.term}</strong> sẽ bị xóa khỏi bộ thẻ này.
+        </ConfirmDialog>
       )}
     </>
   );

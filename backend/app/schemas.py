@@ -863,3 +863,26 @@ class NotificationSettingsOut(BaseModel):
     evening_time: str
     timezone: str
     push_configured: bool
+
+
+class ExplainRequest(BaseModel):
+    """A picture of a question, as a data URL."""
+
+    image: str = Field(max_length=6_000_000, pattern=r"^data:image/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$")
+    provider: Literal["auto", "openai", "gemini", "heuristic"] | None = None
+    api_key: str | None = None
+    ai_model: str | None = None
+
+
+class ExplainResponse(BaseModel):
+    text: str
+    ai_model: str
+
+
+class ExplainPromptIn(BaseModel):
+    prompt: str = Field(max_length=4000)
+
+
+class ExplainPromptOut(BaseModel):
+    prompt: str
+    default_prompt: str

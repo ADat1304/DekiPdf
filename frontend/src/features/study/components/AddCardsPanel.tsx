@@ -138,7 +138,7 @@ export const AddCardsPanel: React.FC<AddCardsPanelProps> = ({
         <h4>
           <Plus size={15} /> Thêm thẻ vào: <span>{destinationLabel}</span>
         </h4>
-        <button type="button" className="btn-icon" onClick={onClose}>
+        <button type="button" className="btn-icon" aria-label="Đóng" onClick={onClose}>
           <X size={15} />
         </button>
       </div>
@@ -200,21 +200,10 @@ export const AddCardsPanel: React.FC<AddCardsPanelProps> = ({
         ))}
 
         {isLastDraftComplete && !isCreating && (
-          <div
-            role="button"
-            tabIndex={0}
-            className="study-add-more-bar"
-            onClick={appendRow}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                appendRow();
-              }
-            }}
-          >
+          <button type="button" className="study-add-more-bar" onClick={appendRow}>
             <Plus size={15} />
             <span>Thêm</span>
-          </div>
+          </button>
         )}
       </div>
 

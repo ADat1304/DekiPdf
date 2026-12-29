@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, FilePlus2, Maximize, Pencil, ZoomIn, ZoomOut } from 'lucide-react';
+import { Link } from 'react-router';
+import { ArrowLeft, ChevronLeft, ChevronRight, FilePlus2, Maximize, Pencil, ZoomIn, ZoomOut } from 'lucide-react';
 import { MAX_SCALE, MIN_SCALE } from '../board/layout';
 
 interface PdfToolbarProps {
@@ -11,7 +12,7 @@ interface PdfToolbarProps {
   onResetScale: () => void;
   onFitAll: () => void;
   /** The PDF being read; null when the board has none. */
-  active: { title: string; page: number; totalPages: number } | null;
+  active: { title: string; page: number; totalPages: number; isOnlyPdf: boolean } | null;
   onJumpToPage: (pageNum: number) => void;
 }
 
@@ -51,6 +52,9 @@ export const PdfToolbar: React.FC<PdfToolbarProps> = ({
   return (
     <div className="pdf-toolbar" role="toolbar" aria-label="Công cụ trang ghi chú">
       <div className="toolbar-group toolbar-group-title">
+        <Link to="/library" className="btn-icon toolbar-back-btn" aria-label="Về thư viện" title="Về thư viện">
+          <ArrowLeft size={16} />
+        </Link>
         {titleDraft === null ? (
           <button
             type="button"
@@ -77,7 +81,7 @@ export const PdfToolbar: React.FC<PdfToolbarProps> = ({
             }}
           />
         )}
-        <button type="button" className="btn-primary-sm board-add-btn" title="Thêm PDF vào trang này" aria-label="Thêm PDF" onClick={onAddPdf}>
+        <button type="button" className="btn-secondary-sm board-add-btn" title="Thêm PDF vào trang này" aria-label="Thêm PDF" onClick={onAddPdf}>
           <FilePlus2 size={14} /> <span className="toolbar-action-label">Thêm PDF</span>
         </button>
       </div>
@@ -127,9 +131,12 @@ export const PdfToolbar: React.FC<PdfToolbarProps> = ({
 
       {active && (
         <div className="toolbar-group toolbar-group-page">
-          <span className="toolbar-label toolbar-doc-name" title={active.title}>
-            {active.title}
-          </span>
+          {/* With several PDFs side by side, say which one the page number is about */}
+          {!active.isOnlyPdf && (
+            <span className="toolbar-label toolbar-doc-name" title={active.title}>
+              {active.title}
+            </span>
+          )}
           <button
             type="button"
             className="btn-icon toolbar-nav-btn"

@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { FileText, Plus, Search } from 'lucide-react';
 import { getLocalDateIso } from '../../../shared/api';
+import { StudyLoadState } from '../components/StudyLoadState';
 import { useStudyContext } from '../studyContext';
 
 function formatShortIsoDate(iso: string | null | undefined): string {
@@ -13,7 +14,7 @@ function formatShortIsoDate(iso: string | null | undefined): string {
 
 export const StudyLibraryPage: React.FC = () => {
   const navigate = useNavigate();
-  const { folders } = useStudyContext();
+  const { folders, status, refreshFolders } = useStudyContext();
   const [searchQuery, setSearchQuery] = useState('');
 
   const todayIso = useMemo(() => getLocalDateIso(), []);
@@ -24,7 +25,7 @@ export const StudyLibraryPage: React.FC = () => {
         .flatMap((folder) =>
           folder.files.map((vf) => {
             const isFutureDate = Boolean(vf.next_review_date && vf.next_review_date > todayIso);
-            const isFutureSrs = isFutureDate && (vf.srs_stage ?? 0) >= 1;
+            const isFutureSrs = isFutureDate && (vf.srs_stage ?? 0) >= 1 && vf.card_count > 0;
             const isDueToday = Boolean(vf.next_review_date && vf.next_review_date <= todayIso);
             const easyToday = vf.easy_today_count ?? 0;
             const displayPct = isFutureSrs ? 100 : (vf.daily_progress_pct ?? 0);
@@ -92,7 +93,7 @@ export const StudyLibraryPage: React.FC = () => {
       <div className="study-home-header">
         <div>
           <h2>Thư viện của bạn</h2>
-          <p>{allDecksByDate.length} bộ thẻ ghi nhớ — sắp xếp theo ngày tạo mới nhất.</p>
+          {allDecksByDate.length > 0 && <p>{allDecksByDate.length} bộ thẻ, mới tạo xếp trước</p>}
         </div>
         <div className="study-home-actions">
           <button
@@ -100,7 +101,7 @@ export const StudyLibraryPage: React.FC = () => {
             className="btn-primary-sm"
             onClick={() => navigate('/study/create')}
           >
-            <Plus size={14} /> Tạo bộ thẻ ghi nhớ
+            <Plus size={14} /> Tạo bộ thẻ
           </button>
         </div>
       </div>
@@ -118,11 +119,13 @@ export const StudyLibraryPage: React.FC = () => {
         </div>
       </div>
 
-      {grouped.length === 0 ? (
+      {status !== 'ready' ? (
+        <StudyLoadState status={status} onRetry={refreshFolders} />
+      ) : grouped.length === 0 ? (
         <div className="study-home-empty">
           {q
             ? `Không tìm thấy bộ thẻ nào khớp "${searchQuery}".`
-            : 'Chưa có bộ thẻ ghi nhớ nào. Bấm "Thẻ ghi nhớ" ở sidebar trái hoặc "Lưu vào thư mục" khi đọc PDF để tạo.'}
+            : 'Chưa có bộ thẻ nào. Bấm "Tạo bộ thẻ" ở trên, hoặc "Lưu vào thư mục" khi đọc PDF.'}
         </div>
       ) : (
         <div className="study-library-timeline">
@@ -131,11 +134,10 @@ export const StudyLibraryPage: React.FC = () => {
               <div className="study-library-date-label">{group.dateLabel}</div>
               <div className="study-library-deck-list">
                 {group.items.map((item) => (
-                  <button
+                  <Link
                     key={item.id}
-                    type="button"
                     className="study-library-deck-row"
-                    onClick={() => navigate(`/study/file/${item.id}`)}
+                    to={`/study/file/${item.id}`}
                   >
                     <span className="study-recent-icon-box" aria-hidden="true">
                       <FileText size={18} />
@@ -146,14 +148,16 @@ export const StudyLibraryPage: React.FC = () => {
                         {item.cardCount} thẻ · {item.folderName} ·{' '}
                         {item.isFutureSrs
                           ? 'Đã hoàn thành đợt gần nhất'
-                          : `${item.easyToday}/${item.cardCount} Dễ hôm nay`}
+                          : item.cardCount === 0
+                            ? 'Chưa có thẻ nào'
+                            : `${item.easyToday}/${item.cardCount} Dễ hôm nay`}
                       </span>
                     </span>
                     <span className="study-library-deck-right">
                       <span className="study-due-badge">{item.statusBadge}</span>
                       <span className="study-progress-pct">{item.progressPct}%</span>
                     </span>
-                  </button>
+                  </Link>
                 ))}
               </div>
             </div>

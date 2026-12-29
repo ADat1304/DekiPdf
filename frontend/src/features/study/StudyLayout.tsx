@@ -1,23 +1,26 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router';
 import { Folder } from 'lucide-react';
-import type { StudyOverview, VocabFolderWithProgress } from '../../types/erd';
+import type { VocabFolderWithProgress } from '../../types/erd';
 import { fetchStudyOverview, getLocalDateIso } from '../../shared/api';
+import { inertIf } from '../../shared/utils/keyboard';
 import { isStudyLearnPath } from '../../shared/utils/studyRoutes';
 import { isManualDeckDoc, useDocuments } from '../../app/providers/DocumentsProvider';
 import { useToast } from '../../app/providers/ToastProvider';
 import { StudySidebar } from './components/StudySidebar';
-import type { StudyOutletContext } from './studyContext';
+import type { StudyLoadStatus, StudyOutletContext } from './studyContext';
 
 export const StudyLayout: React.FC = () => {
   const location = useLocation();
   const { recentDocs, refreshRecentDocs } = useDocuments();
   const { pushToast } = useToast();
 
-  const [overview, setOverview] = useState<StudyOverview | null>(null);
+  const [status, setStatus] = useState<StudyLoadStatus>('loading');
+  const hasLoadedRef = useRef(false);
   const [folders, setFolders] = useState<VocabFolderWithProgress[]>([]);
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const drawerToggleRef = useRef<HTMLButtonElement | null>(null);
 
   const isLearnMode = useMemo(() => isStudyLearnPath(location.pathname), [location.pathname]);
 
@@ -25,8 +28,9 @@ export const StudyLayout: React.FC = () => {
     void refreshRecentDocs(); // the header badge counts the cards in decks
     try {
       const data = await fetchStudyOverview(getLocalDateIso());
-      setOverview(data);
       setFolders(data.folders);
+      setStatus('ready');
+      hasLoadedRef.current = true;
       setExpandedFolders((prev) => {
         const next = { ...prev };
         for (const f of data.folders) {
@@ -35,19 +39,36 @@ export const StudyLayout: React.FC = () => {
         return next;
       });
     } catch (err) {
+      if (!hasLoadedRef.current) {
+        setStatus('error'); // the page says so, with a retry button
+        return;
+      }
       pushToast('error', err instanceof Error ? err.message : 'Lỗi tải tổng quan học tập');
     }
   }, [pushToast, refreshRecentDocs]);
 
+  const isHome = location.pathname === '/study';
+  const hasStartedRef = useRef(false);
   useEffect(() => {
+    if (hasStartedRef.current && !isHome) return;
+    hasStartedRef.current = true;
     void refreshFolders();
-  }, [refreshFolders]);
+  }, [isHome, refreshFolders]);
+
+  const closeDrawer = useCallback(() => {
+    setMobileDrawerOpen(false);
+    // The button sits behind the drawer until this render is done
+    requestAnimationFrame(() => drawerToggleRef.current?.focus());
+  }, []);
 
   useEffect(() => {
-    if (location.pathname === '/study') {
-      void refreshFolders();
-    }
-  }, [location.pathname, refreshFolders]);
+    if (!mobileDrawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) closeDrawer();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [closeDrawer, mobileDrawerOpen]);
 
   const pdfDocsForImport = useMemo(
     () => recentDocs.filter((d) => !isManualDeckDoc(d)),
@@ -55,8 +76,8 @@ export const StudyLayout: React.FC = () => {
   );
 
   const outletContext = useMemo<StudyOutletContext>(
-    () => ({ overview, folders, pdfDocsForImport, refreshFolders }),
-    [folders, overview, pdfDocsForImport, refreshFolders],
+    () => ({ folders, status, pdfDocsForImport, refreshFolders }),
+    [folders, pdfDocsForImport, refreshFolders, status],
   );
 
   return (
@@ -66,13 +87,14 @@ export const StudyLayout: React.FC = () => {
           type="button"
           className="mobile-drawer-backdrop"
           aria-label="Đóng danh sách thư mục"
-          onClick={() => setMobileDrawerOpen(false)}
+          onClick={closeDrawer}
         />
       )}
 
       {!isLearnMode && (
         <StudySidebar
           folders={folders}
+          status={status}
           expandedFolders={expandedFolders}
           onToggleFolder={(folderId) =>
             setExpandedFolders((prev) => ({
@@ -85,20 +107,24 @@ export const StudyLayout: React.FC = () => {
           }
           pdfDocsForImport={pdfDocsForImport}
           mobileOpen={mobileDrawerOpen}
-          onCloseMobile={() => setMobileDrawerOpen(false)}
+          onCloseMobile={closeDrawer}
           onRefreshFolders={refreshFolders}
         />
       )}
 
-      <section className={isLearnMode ? 'focus-learn-screen' : 'study-screen'}>
+      <section
+        className={isLearnMode ? 'focus-learn-screen' : 'study-screen'}
+        {...inertIf(mobileDrawerOpen && !isLearnMode)}
+      >
         {!isLearnMode && (
           <div className="mobile-study-bar">
             <button
+              ref={drawerToggleRef}
               type="button"
               className="btn-secondary-sm mobile-drawer-toggle-btn"
               onClick={() => setMobileDrawerOpen(true)}
             >
-              <Folder size={14} /> Thư mục &amp; Menu
+              <Folder size={14} /> Thư mục
             </button>
           </div>
         )}

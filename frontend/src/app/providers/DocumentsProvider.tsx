@@ -36,8 +36,12 @@ export interface SaveToFolderTarget {
   draftCount: number;
 }
 
+/** `error` only while nothing was ever loaded; a failed refresh keeps the list it had. */
+export type DocsStatus = 'loading' | 'ready' | 'error';
+
 interface DocumentsContextValue {
   recentDocs: DocumentSummary[];
+  docsStatus: DocsStatus;
   presets: ExportPreset[];
   setPresets: React.Dispatch<React.SetStateAction<ExportPreset[]>>;
   activeDoc: PdfDocument | null;
@@ -72,6 +76,7 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const { pushToast } = useToast();
 
   const [recentDocs, setRecentDocs] = useState<DocumentSummary[]>([]);
+  const [docsStatus, setDocsStatus] = useState<DocsStatus>('loading');
   const [presets, setPresets] = useState<ExportPreset[]>(DEFAULT_PRESETS);
   const [activeDoc, setActiveDoc] = useState<PdfDocument | null>(null);
   const [activeDocStats, setActiveDocStats] = useState<ActiveDocStats>({
@@ -97,14 +102,16 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     try {
       const docs = await listDocuments();
       setRecentDocs(docs);
+      setDocsStatus('ready');
     } catch {
-      // ignore transient boot error
+      setDocsStatus((prev) => (prev === 'ready' ? prev : 'error'));
     }
   }, []);
 
   useEffect(() => {
     if (!currentUser) {
       setRecentDocs([]);
+      setDocsStatus('loading');
       setActiveDoc(null);
       setActiveDocStats({ flaggedCount: 0 });
       setSaveToFolderTarget(null);
@@ -117,11 +124,16 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     async function loadUserData() {
       const [loadedPresets, docs] = await Promise.all([
         listPresetsApi().catch(() => DEFAULT_PRESETS),
-        listDocuments().catch(() => [] as DocumentSummary[]),
+        listDocuments().catch(() => null),
       ]);
       if (!active) return;
       setPresets(loadedPresets.length > 0 ? loadedPresets : DEFAULT_PRESETS);
-      setRecentDocs(docs);
+      if (docs) {
+        setRecentDocs(docs);
+        setDocsStatus('ready');
+      } else {
+        setDocsStatus((prev) => (prev === 'ready' ? prev : 'error'));
+      }
     }
     void loadUserData();
     return () => {
@@ -287,6 +299,7 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     <DocumentsContext.Provider
       value={{
         recentDocs,
+        docsStatus,
         presets,
         setPresets,
         activeDoc,

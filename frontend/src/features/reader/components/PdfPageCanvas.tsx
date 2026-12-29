@@ -5,6 +5,7 @@ import { usePreferences } from '../../../app/providers/PreferencesProvider';
 import { isScan, ocrPage } from '../../../services/ocr';
 import { computeSelectionRects, linkedPageAt } from '../../../services/pdfService';
 import type { Box } from '../board/layout';
+import type { PageRegion } from '../hooks/useAskAi';
 import { bodyTextSize } from '../ink/textSize';
 import { InkLayer, type InkTools } from './InkLayer';
 
@@ -35,6 +36,7 @@ interface PdfPageCanvasProps extends InkTools {
     anchorRect: DOMRect;
   }) => void;
   onGoToPage: (docId: string, page: number) => void;
+  onAskAi: (region: PageRegion) => void;
 }
 
 const COLOR_MAP: Record<string, string> = {
@@ -58,6 +60,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
   onUpdateAnnotation,
   onPlaceNoteAt,
   onGoToPage,
+  onAskAi,
   ...inkTools
 }) => {
   const { scale, activeTool } = inkTools;
@@ -288,6 +291,7 @@ const PdfPageCanvasInner: React.FC<PdfPageCanvasProps> = ({
         digits={4}
         strokes={pageStrokes}
         getTextSize={getTextSize}
+        onAskRegion={(rect) => onAskAi({ pdfDoc, pageNumber, rect })}
         onPlaceNote={(pt, clientX, clientY) => {
           const clamp = (n: number) => +Math.max(0.02, Math.min(0.96, n)).toFixed(4);
           onPlaceNoteAt({

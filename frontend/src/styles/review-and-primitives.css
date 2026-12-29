@@ -188,10 +188,11 @@
 .page-jump-pill {
   border: 1px solid var(--border);
   background: var(--bg-subtle);
-  color: var(--primary);
-  font-size: 11px;
+  color: var(--text-main);
+  font-size: 11.5px;
   font-weight: 600;
-  padding: 1px 6px;
+  min-height: 24px;
+  padding: 1px 8px;
   border-radius: 5px;
   cursor: pointer;
 }
@@ -249,7 +250,6 @@
   color: var(--text-muted);
 }
 
-.form-field select,
 .form-field input[type='text'],
 .form-field input[type='password'] {
   padding: 7px 10px;
@@ -463,6 +463,17 @@
   border-color: var(--border);
 }
 
+.btn-danger-sm {
+  padding: 6px 12px;
+  border: none;
+  border-radius: 8px;
+  background: var(--danger);
+  color: var(--on-primary);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
 .btn-icon {
   border: 1px solid var(--border);
   background: var(--bg-surface);
@@ -510,6 +521,10 @@ button:disabled {
 }
 
 /* Modal */
+.modal-backdrop::backdrop {
+  background: none; /* it draws its own */
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -569,8 +584,13 @@ button:disabled {
 /* Toasts */
 .toast-container {
   position: fixed;
-  right: 18px;
-  bottom: 18px;
+  /* The browser gives a popover its own box: undo all but the position */
+  inset: auto 18px 18px auto;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  overflow: visible;
   z-index: 120;
   display: flex;
   flex-direction: column;
@@ -585,6 +605,23 @@ button:disabled {
   font-weight: 500;
   box-shadow: var(--shadow-md);
   color: white;
+}
+
+.toast-action {
+  margin-left: 12px;
+  padding: 4px 6px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.toast-action:focus-visible {
+  outline-color: currentColor;
 }
 
 .toast-success {

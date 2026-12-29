@@ -8,6 +8,7 @@ import {
   getLocalDateIso,
 } from '../../shared/api';
 import { useToast } from '../../app/providers/ToastProvider';
+import { keyBelongsToFocus } from '../../shared/utils/keyboard';
 import { usePronunciation } from '../study/hooks/usePronunciation';
 import { getStreakTier, StreakFlame } from './StreakFlame';
 
@@ -89,8 +90,7 @@ export const DailySynthesisPage: React.FC = () => {
   useEffect(() => {
     if (isLoading || completedResult || !currentCard) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (keyBelongsToFocus(e)) return;
       if (e.code === 'Space') {
         e.preventDefault();
         setIsRevealed((r) => !r);
@@ -116,13 +116,13 @@ export const DailySynthesisPage: React.FC = () => {
             className="btn-secondary-sm"
             onClick={() => navigate('/dashboard')}
           >
-            <ArrowLeft size={14} aria-hidden="true" /> Về Tổng quan
+            <ArrowLeft size={14} aria-hidden="true" /> Thoát
           </button>
           <div className="focus-learn-title-group">
             <strong className="focus-learn-title">Tổng hợp cuối buổi</strong>
             {cards.length > 0 && !completedResult && (
               <span className="focus-learn-counter">
-                Từ {index + 1} / {cards.length} · Nhắc lại 1 lượt
+                Từ {index + 1} / {cards.length}
               </span>
             )}
           </div>

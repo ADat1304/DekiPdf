@@ -10,6 +10,7 @@
 - **Thư viện PDF:** upload, nhận diện file trùng, tự đọc chữ (OCR) trên trang scan ảnh ngay trong trình duyệt.
 - **Trang ghi chú:** một trang lớn, zoom 10–250%, đặt tối đa 10 PDF cạnh nhau và viết ở khoảng trống xung quanh. Trên PDF: highlight, ghi chú, cắm cờ, vẽ tay, gõ chữ và xuất PDF kèm nét vẽ.
 - **AI tạo flashcard:** gửi các mục đã cắm cờ sang Gemini hoặc OpenAI để chuẩn hóa thành cặp từ và nghĩa. Có bộ heuristic dự phòng khi không có API key.
+- **Hỏi AI:** khoanh một câu hỏi trên trang PDF, AI giải thích đáp án. Mỗi người tự sửa prompt trong Cài đặt.
 - **Review và xuất thẻ:** sửa thẻ, xuất ra Quizlet, Anki, CSV, Excel.
 - **Học flashcard:** đánh giá Quên / Khó / Tốt / Dễ theo SM-2, phát âm UK/US kèm IPA, thư mục từ vựng, nhập/xuất Excel.
 - **Tổng quan hằng ngày:** chuỗi ngày học, lịch tháng, lộ trình ôn 1 → 3 → 7 → 14 → 30 → 60 ngày, tự dời lịch khi bỏ lỡ.
@@ -36,7 +37,7 @@ backend/
     main.py            tạo app, middleware, gắn router, vòng nhắc học
     config.py          đọc biến môi trường (Settings)
     models.py          các bảng SQLAlchemy
-    routers/           endpoint: auth, boards, documents, flashcards, study, dashboard, vocab, notifications
+    routers/           endpoint: ai, auth, boards, documents, flashcards, study, dashboard, vocab, notifications
     services/          xử lý nghiệp vụ (AI, lưu trữ, SRS, dashboard, thông báo...)
     migrations/        Alembic, tự chạy khi app khởi động
   tests/               pytest
@@ -100,7 +101,7 @@ Danh sách đầy đủ, kèm giải thích, có trong `backend/.env.example` v�
 | `DATABASE_URL` | Chuỗi kết nối MySQL đầy đủ, ưu tiên hơn bộ biến `DB_*` |
 | `AUTH_SECRET_KEY` | Khóa ký JWT, tối thiểu 32 ký tự ngẫu nhiên |
 | `CORS_ORIGINS` | Các domain frontend được phép gọi API, cách nhau bằng dấu phẩy, không có `/` ở cuối |
-| `AI_PROVIDER`, `GEMINI_API_KEY`, `OPENAI_API_KEY` | AI dùng để tạo flashcard |
+| `AI_PROVIDER`, `GEMINI_API_KEY`, `OPENAI_API_KEY` | AI dùng để tạo flashcard và giải thích câu hỏi |
 | `STORAGE_MODE` | `auto`, `r2` hoặc `local`. `auto` dùng R2 nếu đã điền đủ biến `R2_*`, nếu không thì lưu trên ổ đĩa |
 | `R2_ENDPOINT_URL`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Nơi lưu file PDF trên Cloudflare R2 |
 | `MAX_USER_STORAGE_MB` | Tổng dung lượng PDF mỗi người dùng trên R2, mặc định 200, `0` là không giới hạn |

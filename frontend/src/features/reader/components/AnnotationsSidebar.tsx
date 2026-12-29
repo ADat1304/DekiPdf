@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Flag, Layers, Plus, Search, StickyNote, Trash2 } from 'lucide-react';
+import { CheckCircle2, Flag, Layers, Plus, Search, StickyNote, Trash2, X } from 'lucide-react';
 import type { AnnotationItem } from '../../../types/erd';
 
 type FilterTab = 'all' | 'flagged' | 'highlight' | 'note';
@@ -12,7 +12,7 @@ interface AnnotationsSidebarProps {
   totalPages?: number;
   onFocusAnnotation: (id: string, pageNumber: number) => void;
   onUpdateAnnotation: (id: string, patch: Partial<AnnotationItem>) => Promise<void>;
-  onDeleteAnnotation: (id: string) => Promise<void>;
+  onDeleteAnnotation: (id: string) => void;
   onCreateQuickNote?: (payload: {
     pageNumber: number;
     title: string;
@@ -20,6 +20,8 @@ interface AnnotationsSidebarProps {
     isFlagged: boolean;
   }) => Promise<void>;
   onScanFlagged: () => Promise<void>;
+  /** Closes the panel where it opens over the page (phones and tablets). */
+  onClose: () => void;
 }
 
 export const AnnotationsSidebar: React.FC<AnnotationsSidebarProps> = ({
@@ -33,6 +35,7 @@ export const AnnotationsSidebar: React.FC<AnnotationsSidebarProps> = ({
   onDeleteAnnotation,
   onCreateQuickNote,
   onScanFlagged,
+  onClose,
 }) => {
   const [filterTab, setFilterTab] = useState<FilterTab>('all');
   const [searchTerm, setSearchTerm] = useState('');
@@ -116,6 +119,15 @@ export const AnnotationsSidebar: React.FC<AnnotationsSidebarProps> = ({
         >
           <Layers size={15} />
           {isScanning ? 'Đang quét AI...' : `Quét AI (${flaggedCount})`}
+        </button>
+        <button
+          type="button"
+          className="mobile-sidebar-collapse-btn"
+          aria-label="Đóng bảng đánh dấu"
+          title="Đóng bảng để đọc tiếp"
+          onClick={onClose}
+        >
+          <X size={16} />
         </button>
       </div>
 
@@ -230,7 +242,21 @@ export const AnnotationsSidebar: React.FC<AnnotationsSidebarProps> = ({
       </div>
 
       <div className="annotation-list">
-        {filteredAnnotations.length === 0 ? (
+        {filteredAnnotations.length === 0 && annotations.length > 0 ? (
+          <div className="empty-state-sm">
+            <p>Không có mục đánh dấu nào khớp.</p>
+            <button
+              type="button"
+              className="btn-secondary-sm"
+              onClick={() => {
+                setFilterTab('all');
+                setSearchTerm('');
+              }}
+            >
+              Xem tất cả ({annotations.length})
+            </button>
+          </div>
+        ) : filteredAnnotations.length === 0 ? (
           <div className="empty-state-sm">
             Bôi đen từ/cụm từ trên trang PDF để tạo <strong>Highlight</strong> hoặc{' '}
             <strong>Note</strong>, sau đó bật cờ để quét AI.
@@ -286,7 +312,7 @@ export const AnnotationsSidebar: React.FC<AnnotationsSidebarProps> = ({
                       className="icon-danger-btn"
                       aria-label="Xóa mục đánh dấu"
                       title="Xóa mục đánh dấu"
-                      onClick={() => void onDeleteAnnotation(ann.id)}
+                      onClick={() => onDeleteAnnotation(ann.id)}
                     >
                       <Trash2 size={14} />
                     </button>

@@ -291,6 +291,37 @@
   }
 }
 
+/* Phones: tools in a row of their own, so that none is hidden behind a sideways scroll */
+@media (max-width: 560px) {
+  .reader-tool-dock-wrap {
+    width: calc(100% - 24px);
+  }
+
+  .reader-tool-dock {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .dock-tools {
+    flex: 1 0 100%;
+    justify-content: space-between;
+    overflow: visible;
+    mask-image: none;
+  }
+
+  .dock-tools .dock-btn {
+    flex: 1 1 0;
+    min-width: 32px;
+  }
+
+  .dock-group.dock-tools + .dock-group {
+    margin-left: 0;
+    padding-left: 0;
+    border-left: 0;
+  }
+}
+
 /* Very narrow phones: smaller gaps so more tools fit */
 @media (max-width: 420px) {
   .reader-tool-dock {
@@ -316,15 +347,6 @@
 }
 
 /* Sidebar header now that it only holds annotations */
-.sidebar-annotations-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-main);
-  font-size: 13px;
-  font-weight: 700;
-}
-
 /* Top toolbar "⋯" menu */
 .toolbar-more {
   position: relative;

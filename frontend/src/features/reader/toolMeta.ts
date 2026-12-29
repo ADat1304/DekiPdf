@@ -9,6 +9,7 @@ export const TOOL_LABELS: Record<ActiveDrawTool, string> = {
   rectangle: 'Khung',
   typewriter: 'Gõ chữ',
   note: 'Ghim Note',
+  ask: 'Hỏi AI',
 };
 
 export const TOOL_ORDER: ActiveDrawTool[] = [
@@ -20,12 +21,14 @@ export const TOOL_ORDER: ActiveDrawTool[] = [
   'rectangle',
   'typewriter',
   'note',
+  'ask',
 ];
 
 export const TOOL_HINTS: Partial<Record<ActiveDrawTool, string>> = {
   note: 'Nhấn vào bất kỳ vị trí nào trên trang PDF để ghim Note mà không cần bôi đen chữ.',
   typewriter: 'Nhấn vào vị trí bất kỳ trên trang PDF để gõ chữ, hoặc nhấn vào chữ đã viết để sửa.',
   eraser: 'Kéo qua nét vẽ để tẩy phần chạm vào. Khung và chữ đã gõ được xóa cả khối.',
+  ask: 'Kéo khung quanh câu hỏi. Ảnh vùng đó được gửi cho AI để giải thích.',
   lasso: 'Vẽ một vòng quanh các nét để chọn. Kéo cụm đã chọn để di chuyển, kéo góc để đổi cỡ.',
 };
 

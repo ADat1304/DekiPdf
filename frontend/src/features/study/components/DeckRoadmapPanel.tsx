@@ -7,7 +7,6 @@ import {
   Play,
   Plus,
   RefreshCw,
-  Sparkles,
 } from 'lucide-react';
 import type { DeckRoadmap } from '../../../types/erd';
 import {
@@ -245,7 +244,7 @@ export const DeckRoadmapPanel: React.FC<DeckRoadmapPanelProps> = ({
                 className="deck-tl-item is-upcoming"
               >
                 <div className="deck-tl-node" aria-hidden="true">
-                  <Sparkles size={12} />
+                  <Calendar size={12} />
                 </div>
                 <div className="deck-tl-content">
                   <div className="deck-tl-top">

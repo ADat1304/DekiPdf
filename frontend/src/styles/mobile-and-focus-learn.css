@@ -45,6 +45,29 @@
   }
 }
 
+/* Small laptops and tablets: the header drops its extras before anything is cut off */
+@media (max-width: 1140px) {
+  .user-account-pill,
+  .header-docs-label,
+  .toolbar-action-label {
+    display: none;
+  }
+}
+
+@media (max-width: 360px) {
+  .header-upload-label {
+    display: none;
+  }
+}
+
+@media (min-width: 769px) and (max-width: 960px) {
+  .top-navbar .brand-title,
+  .top-navbar .main-tabs svg,
+  .header-upload-label {
+    display: none;
+  }
+}
+
 @media (max-width: 768px) {
   .top-navbar {
     height: 48px;
@@ -53,7 +76,6 @@
   }
 
   .top-navbar.is-reader-route .brand-block,
-  .top-navbar.is-reader-route .header-docs-btn,
   .top-navbar.is-reader-route .header-upload-btn,
   .top-navbar.is-reader-route .header-logout-btn {
     display: none;
@@ -83,9 +105,8 @@
     min-width: 0;
   }
 
-  .brand-sub,
+  .toolbar-back-btn,
   .main-tabs,
-  .active-doc-pill,
   .user-account-name,
   .user-account-pill,
   .header-settings-btn,
@@ -95,10 +116,6 @@
 
   .brand-title {
     font-size: 15.5px;
-  }
-
-  .brand-title .brand-wordmark {
-    margin-bottom: 0;
   }
 
   .brand-logo {
@@ -132,10 +149,6 @@
 
   .sub-back-bar {
     padding: 4px 12px;
-  }
-
-  .sub-back-bar.is-reader-route {
-    display: none;
   }
 
   /* Bottom Tab Bar */
@@ -225,11 +238,14 @@
     border-bottom: none;
     box-shadow: var(--shadow-md);
     transform: translateX(-105%);
-    transition: transform 0.22s ease;
+    visibility: hidden; /* out of Tab order while closed */
+    transition: transform 0.22s ease, visibility 0.22s;
   }
 
   .vocab-explorer-sidebar.open {
     transform: translateX(0);
+    visibility: visible;
+    transition: transform 0.22s ease;
   }
 
   .mobile-drawer-close-btn {
@@ -276,12 +292,12 @@
   }
 
   .vocab-file-banner {
-    flex-direction: column;
-    align-items: stretch;
+    align-items: flex-start;
   }
 
-  .vocab-banner-actions {
-    flex-wrap: wrap;
+  .tiny-icon-btn {
+    width: 36px;
+    height: 36px;
   }
 
   /* Flashcard & SRS Rating 2x2 Thumb Grid */
@@ -334,28 +350,28 @@
     gap: 12px;
   }
 
-  .workspace-home-title h1 {
+  .workspace-home-header h1 {
     font-size: 20px;
   }
 
   .recent-doc-item {
     flex-direction: column;
     align-items: stretch;
-    gap: 10px;
-    padding: 12px;
+    padding: 12px 14px 6px;
   }
 
   .recent-doc-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
+    margin-left: -9px; /* the button text lines up with the title */
   }
 
-  .recent-doc-actions .btn-primary-sm,
-  .recent-doc-actions .btn-secondary-sm {
-    min-height: 38px;
-    flex: 1 1 auto;
-    justify-content: center;
+  .recent-doc-actions .btn-ghost-sm,
+  .recent-doc-actions .icon-danger-btn {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .recent-doc-actions .icon-danger-btn {
+    margin-left: auto;
   }
 
   /* Review & Tables */
@@ -452,18 +468,8 @@
     gap: 12px;
   }
 
-  .sidebar-mode-tabs {
-    padding: 6px 10px 8px;
-  }
-
-  .sidebar-mode-tab {
-    padding: 6px 8px;
-    font-size: 12.5px;
-  }
-
   .sidebar-header {
     padding: 10px 12px;
-    flex-wrap: wrap;
   }
 
   /* Auth & Inputs (prevent iOS Safari auto-zoom on focus) */
@@ -474,7 +480,11 @@
   .auth-input-wrap input,
   .form-field input,
   .form-field textarea,
-  .form-field select {
+  select,
+  .study-search-bar input,
+  .study-create-row input,
+  .explorer-inline-form input,
+  .dash-modal-search input {
     font-size: 16px;
   }
 
@@ -656,5 +666,37 @@
 
   .flashcard-scene.focus-learn-card .flashcard-inner {
     min-height: 260px;
+  }
+
+  /* No card around the controls: the room goes to the filters and the flashcard */
+  .study-screen .study-topbar {
+    padding: 0;
+    border: none;
+    background: none;
+    gap: 8px;
+  }
+
+  .study-toolbar-actions .u039-tabs {
+    order: -1; /* a row of its own, so the buttons share the next one */
+  }
+
+  .study-screen .study-topbar .u039-sm .u039-tab {
+    gap: 4px;
+    padding: 0 6px;
+  }
+}
+
+/* Hints about keys help nobody without a keyboard */
+.touch-hint {
+  display: none;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .key-hint {
+    display: none;
+  }
+
+  .touch-hint {
+    display: inline;
   }
 }

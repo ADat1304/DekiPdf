@@ -8,7 +8,7 @@ from app.config import validate_production_settings
 from app.database import engine, init_db_with_retry
 from app.services.notification_service import reminder_loop, should_start_reminder_loop
 from app.deps import logger, settings
-from app.routers import auth, boards, documents, flashcards, study, dashboard, vocab, notifications
+from app.routers import ai, auth, boards, documents, flashcards, study, dashboard, vocab, notifications
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -65,6 +65,7 @@ def health_check() -> dict[str, object]:
 app.include_router(documents.router)
 app.include_router(boards.router)
 app.include_router(flashcards.router)
+app.include_router(ai.router)
 app.include_router(study.router)
 app.include_router(dashboard.router)
 app.include_router(vocab.router)

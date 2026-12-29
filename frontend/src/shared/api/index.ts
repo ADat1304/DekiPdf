@@ -1,5 +1,6 @@
 export * from './client';
 export * from './authApi';
+export * from './aiApi';
 export * from './documentsApi';
 export * from './annotationsApi';
 export * from './flashcardsApi';

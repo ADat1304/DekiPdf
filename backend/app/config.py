@@ -60,6 +60,7 @@ class Settings(BaseSettings):
     auth_rate_limit_per_minute: int = 15
     daily_upload_limit: int = 20
     daily_ai_extract_limit: int = 30
+    daily_ai_explain_limit: int = 30
     daily_translate_limit: int = 120
 
     model_config = SettingsConfigDict(

@@ -67,6 +67,7 @@ interface PdfBlockProps {
     | 'onSelectAnnotation'
     | 'onUpdateAnnotation'
     | 'onGoToPage'
+    | 'onAskAi'
   >;
   onActivate: (docId: string, page: number | null) => void;
   actions: BlockActions;

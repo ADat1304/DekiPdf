@@ -7,6 +7,7 @@ import {
   logStudySession,
   submitCardReview,
 } from '../../../shared/api';
+import { keyBelongsToFocus } from '../../../shared/utils/keyboard';
 import {
   applyLearnRating,
   initLearnSession,
@@ -56,6 +57,7 @@ export function useStudyDeck({
   const [isFlipped, setIsFlipped] = useState(false);
   const [showContext, setShowContext] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [roundFinished, setRoundFinished] = useState(false);
 
@@ -89,6 +91,7 @@ export function useStudyDeck({
 
   const loadDeck = useCallback(async () => {
     setIsLoading(true);
+    setLoadError(null);
     try {
       const data =
         targetKind === 'vocab_file'
@@ -99,7 +102,7 @@ export function useStudyDeck({
       setCurrentIndex(0);
       startLearnSession(data.cards, false);
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Lỗi tải bộ thẻ ôn tập');
+      setLoadError(err instanceof Error ? err.message : 'Lỗi tải bộ thẻ ôn tập');
       setDeck([]);
       setLearnQueue([]);
       setActiveLearnCardId(null);
@@ -107,7 +110,7 @@ export function useStudyDeck({
     } finally {
       setIsLoading(false);
     }
-  }, [dailyDate, filter, isDailyMode, onError, startLearnSession, targetId, targetKind]);
+  }, [dailyDate, filter, isDailyMode, startLearnSession, targetId, targetKind]);
 
   useEffect(() => {
     void loadDeck();
@@ -300,8 +303,7 @@ export function useStudyDeck({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (keyBelongsToFocus(e)) return;
       if (!isFlipActive || !currentCard || roundFinished) return;
 
       if (e.code === 'Space') {
@@ -342,10 +344,10 @@ export function useStudyDeck({
     showContext,
     setShowContext,
     isLoading,
+    loadError,
     isSubmitting,
     roundFinished,
     easyIds,
-    remainingCount: learnQueue.length,
     reviewTurns,
     learnProgressPct,
     canGoPrev,

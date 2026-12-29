@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   ArrowLeft,
+  Calendar,
   CalendarClock,
   Check,
   CheckCircle2,
@@ -8,7 +9,7 @@ import {
   ExternalLink,
   Layers,
   Plus,
-  Sparkles,
+  RefreshCw,
   Trash2,
 } from 'lucide-react';
 import type { DashboardDayDetail as DashboardDayDetailData, DayScheduleItem } from '../../types/erd';
@@ -16,7 +17,9 @@ import type { DashboardDayDetail as DashboardDayDetailData, DayScheduleItem } fr
 interface DashboardDayDetailProps {
   detail: DashboardDayDetailData | null;
   selectedDate: string;
-  isLoading: boolean;
+  todayDate: string;
+  hasError: boolean;
+  onRetry: () => void;
   isMutating: boolean;
   onBackToToday: () => void;
   onOpenScheduleModal: () => void;
@@ -57,8 +60,8 @@ function renderStatusSubtitle(item: DayScheduleItem): React.ReactNode {
   if (item.is_projected || item.status === 'projected') {
     return (
       <span className="dash-day-sub is-projected">
-        <Sparkles size={12} aria-hidden="true" />
-        Dự kiến theo chu kỳ SRS · {item.total_cards} thẻ
+        <Calendar size={12} aria-hidden="true" />
+        Dự kiến ôn · {item.total_cards} thẻ
       </span>
     );
   }
@@ -74,14 +77,16 @@ function renderStatusSubtitle(item: DayScheduleItem): React.ReactNode {
 export const DashboardDayDetail: React.FC<DashboardDayDetailProps> = ({
   detail,
   selectedDate,
-  isLoading,
+  todayDate,
+  hasError,
+  onRetry,
   isMutating,
   onBackToToday,
   onOpenScheduleModal,
   onDeleteSchedule,
   onOpenDeckRoadmap,
 }) => {
-  const isFuture = detail?.relation === 'future';
+  const isFuture = selectedDate > todayDate;
   const heading = isFuture
     ? `Kế hoạch ngày ${formatFullDate(selectedDate)}`
     : `Lịch sử ngày ${formatFullDate(selectedDate)}`;
@@ -127,9 +132,16 @@ export const DashboardDayDetail: React.FC<DashboardDayDetailProps> = ({
         )}
       </div>
 
-      {isLoading && !detail ? (
+      {hasError ? (
+        <div className="dash-empty-inline" role="alert">
+          <p>Chưa tải được ngày {formatShortDate(selectedDate)}.</p>
+          <button type="button" className="btn-secondary-sm" onClick={onRetry}>
+            <RefreshCw size={14} aria-hidden="true" /> Thử lại
+          </button>
+        </div>
+      ) : !detail ? (
         <div className="dash-empty-inline">Đang tải chi tiết ngày {formatShortDate(selectedDate)}...</div>
-      ) : !detail || detail.items.length === 0 ? (
+      ) : detail.items.length === 0 ? (
         <div className="dash-empty-roadmap">
           <Layers size={24} aria-hidden="true" />
           <h3>
@@ -168,7 +180,7 @@ export const DashboardDayDetail: React.FC<DashboardDayDetailProps> = ({
                 ) : item.status === 'rescheduled' ? (
                   <CornerUpRight size={13} />
                 ) : item.is_projected ? (
-                  <Sparkles size={13} />
+                  <Calendar size={13} />
                 ) : (
                   idx + 1
                 )}
