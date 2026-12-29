@@ -17,7 +17,9 @@ from app.models import (
     PdfInkStroke,
     User,
     utcnow,
+    VocabFile,
     VocabFileCard,
+    VocabFolder,
 )
 from app.schemas import (
     AnnotationCreateIn,
@@ -227,6 +229,20 @@ def get_document_workspace(
         .order_by(FlashcardDraft.sort_order.asc())
         .all()
     )
+    # By word, not by card: it may be in a deck through another page, another PDF or typed by hand
+    decks_by_word: dict[str, set[str]] = {}
+    for term, deck_name in (
+        db.query(FlashcardDraft.term, VocabFile.name)
+        .join(VocabFileCard, VocabFileCard.card_id == FlashcardDraft.id)
+        .join(VocabFile, VocabFile.id == VocabFileCard.vocab_file_id)
+        .join(VocabFolder, VocabFolder.id == VocabFile.folder_id)
+        .filter(
+            VocabFolder.user_id == current_user.id,
+            FlashcardDraft.review_status != "superseded",
+            func.lower(FlashcardDraft.term).in_({d.term.lower() for d in drafts}),
+        )
+    ):
+        decks_by_word.setdefault(term.lower(), set()).add(deck_name)
     latest_batch = (
         db.query(ExtractionBatch)
         .filter(ExtractionBatch.document_id == doc_id)
@@ -243,7 +259,12 @@ def get_document_workspace(
     return DocumentWorkspaceOut(
         document=PdfDocumentOut.model_validate(doc),
         annotations=[AnnotationOut.model_validate(a) for a in annotations],
-        drafts=[FlashcardDraftOut.model_validate(d) for d in drafts],
+        drafts=[
+            FlashcardDraftOut.model_validate(d).model_copy(
+                update={"deck_names": sorted(decks_by_word.get(d.term.lower(), ()))}
+            )
+            for d in drafts
+        ],
         latest_batch=latest_batch,
         ink_strokes=[InkStrokeOut.model_validate(s) for s in ink_strokes],
     )

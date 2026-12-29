@@ -34,6 +34,7 @@ export interface ActiveDocStats {
 export interface SaveToFolderTarget {
   doc: PdfDocument;
   draftCount: number;
+  onSaved?: () => void;
 }
 
 /** `error` only while nothing was ever loaded; a failed refresh keeps the list it had. */
@@ -64,7 +65,7 @@ interface DocumentsContextValue {
   consumePendingPdf: (docId: string) => PendingLoadedPdf | null;
   clearActiveDoc: () => void;
   saveToFolderTarget: SaveToFolderTarget | null;
-  openSaveToFolder: (doc: PdfDocument, draftCount: number) => void;
+  openSaveToFolder: (doc: PdfDocument, draftCount: number, onSaved?: () => void) => void;
   closeSaveToFolder: () => void;
 }
 
@@ -287,8 +288,8 @@ export const DocumentsProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [activeDoc?.id, clearActiveDoc, navigate, pushToast, refreshRecentDocs],
   );
 
-  const openSaveToFolder = useCallback((doc: PdfDocument, draftCount: number) => {
-    setSaveToFolderTarget({ doc, draftCount });
+  const openSaveToFolder = useCallback((doc: PdfDocument, draftCount: number, onSaved?: () => void) => {
+    setSaveToFolderTarget({ doc, draftCount, onSaved });
   }, []);
 
   const closeSaveToFolder = useCallback(() => {

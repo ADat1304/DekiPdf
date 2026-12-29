@@ -67,6 +67,12 @@
   gap: 8px;
 }
 
+@media (min-width: 1025px) {
+  .review-export-btn {
+    display: none !important; /* the settings are always in view */
+  }
+}
+
 .manual-card-form {
   background: var(--bg-surface);
   border: 1px solid #bfdbfe;
@@ -676,9 +682,43 @@ button:disabled {
     pointer-events: auto;
   }
 
+  .review-export-grid {
+    position: relative;
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  /* A sheet over the table, opened by "Xuất file" */
   .export-sidebar {
+    display: none;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-height: 88%;
+    z-index: 30;
     border-left: none;
     border-top: 1px solid var(--border);
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.36);
+  }
+
+  .export-sidebar.is-mobile-open {
+    display: flex;
+  }
+
+  /* The sheet scrolls instead of squeezing the preview flat */
+  .export-sidebar > * {
+    flex-shrink: 0;
+  }
+
+  .review-header-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .export-panel-header .selected-counter {
+    margin-left: auto;
+    margin-right: 10px;
   }
 
   .vocab-explorer-sidebar {

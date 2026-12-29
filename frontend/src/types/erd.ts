@@ -201,6 +201,8 @@ export interface AnnotationItem {
   anchor_json: AnchorJson;
   color: string | null;
   is_flagged: boolean;
+  /** Its flashcard is in a deck */
+  in_deck: boolean;
   last_extracted_at: string | null;
   created_at: string;
   updated_at: string;
@@ -232,6 +234,8 @@ export interface FlashcardDraft {
   sort_order: number;
   created_at: string;
   updated_at: string;
+  /** Decks that already have this word */
+  deck_names: string[];
 }
 
 export interface ExportPreset {

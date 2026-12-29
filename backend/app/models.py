@@ -17,9 +17,10 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    exists,
     false,
 )
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import column_property, relationship
 
 from app.database import Base
 
@@ -468,6 +469,19 @@ class VocabFileCard(Base):
     added_at = Column(DateTime, nullable=False, default=utcnow)
 
     vocab_file = relationship("VocabFile", back_populates="card_links")
+
+
+# Worked out on every read, so it follows cards taken out of a deck and deleted decks
+AnnotationItem.in_deck = column_property(
+    exists()
+    .where(
+        FlashcardDraft.annotation_id == AnnotationItem.id,
+        FlashcardDraft.review_status != "superseded",
+        VocabFileCard.card_id == FlashcardDraft.id,
+        VocabFile.id == VocabFileCard.vocab_file_id,  # a database without cascades keeps links of deleted decks
+    )
+    .correlate_except(FlashcardDraft, VocabFileCard, VocabFile)
+)
 
 
 class DailyStudyPlan(Base):

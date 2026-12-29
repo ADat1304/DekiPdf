@@ -44,6 +44,7 @@ import { InkLayer } from '../components/InkLayer';
 import { PdfToolbar, ZOOM_STEP } from '../components/PdfToolbar';
 import { ReaderToolDock } from '../components/ReaderToolDock';
 import { SelectionPopover, type PendingSelection } from '../components/SelectionPopover';
+import { needsScan } from '../needsScan';
 import { keepSelectionNearPointer } from '../textSelection';
 import { useAskAi, type PageRegion } from '../hooks/useAskAi';
 import { useInkHistory } from '../hooks/useInkHistory';
@@ -703,7 +704,7 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
           triggerPdfDownload(bytes, name);
           pushToast('success', `Đã xuất file "${name}" kèm ${summary}.`);
         }),
-      onSaveToFolder: () => doc && openSaveToFolder(doc, item.draftCount),
+      onSaveToFolder: () => doc && openSaveToFolder(doc, item.draftCount, () => void markInDeck(docId)),
       onInsertPages: () => setInsertInto(docId),
       onDropPage: (page) => setPageToDrop({ docId, page }),
       onClearPageInk: (page) => {
@@ -792,12 +793,29 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
     }
   };
 
+  /** Only `in_deck`: the rest of the list may hold deletes that can still be undone. */
+  const markInDeck = async (docId: string) => {
+    try {
+      const { annotations: saved } = await fetchDocumentWorkspace(docId);
+      const inDeck = new Set(saved.filter((a) => a.in_deck).map((a) => a.id));
+      patchDoc(docId, (d) => ({
+        annotations: d.annotations.map((a) => ({ ...a, in_deck: inDeck.has(a.id) })),
+      }));
+    } catch (err) {
+      console.error('Failed to refresh which notes have a card in a deck:', err);
+    }
+  };
+
   const handleScanFlagged = async () => {
     const doc = activeDoc?.doc;
     if (!doc) return;
-    const flaggedItems = annotations.filter((a) => a.is_flagged);
-    if (flaggedItems.length === 0) {
-      pushToast('info', 'Hãy cắm cờ ít nhất 1 Highlight hoặc Note trước khi quét AI.');
+    const itemsToScan = annotations.filter(needsScan);
+    if (itemsToScan.length === 0 && activeDoc.draftCount > 0) {
+      navigate(`/review/${doc.id}`);
+      return;
+    }
+    if (itemsToScan.length === 0) {
+      pushToast('info', 'Không có Highlight hoặc Note mới nào được cắm cờ để quét AI.');
       return;
     }
 
@@ -807,7 +825,7 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
       const response = await runFlaggedExtraction({
         documentId: doc.id,
         documentTitle: doc.title,
-        items: flaggedItems,
+        items: itemsToScan,
         provider: aiSettings.provider,
         apiKey: aiSettings.apiKey,
         aiModel: aiSettings.aiModel,
@@ -1356,6 +1374,7 @@ const Board: React.FC<{ boardId: string }> = ({ boardId }) => {
             annotations={annotations}
             focusedAnnId={focusedAnnId}
             isScanning={isScanning}
+            cardCount={activeDoc?.draftCount ?? 0}
             currentPageNumber={activePage}
             totalPages={activeDoc?.doc?.total_pages ?? 1}
             onFocusAnnotation={handleFocusAnnotationFromSidebar}

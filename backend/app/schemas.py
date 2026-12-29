@@ -156,6 +156,7 @@ class AnnotationOut(BaseModel):
     anchor_json: dict[str, Any]
     color: str | None = None
     is_flagged: bool
+    in_deck: bool
     last_extracted_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
@@ -191,6 +192,8 @@ class FlashcardDraftOut(BaseModel):
     sort_order: int
     created_at: datetime
     updated_at: datetime
+    # Decks of the user that already have this word; only filled in for a document's list of cards
+    deck_names: list[str] = []
 
 
 class ManualFlashcardCreateIn(BaseModel):

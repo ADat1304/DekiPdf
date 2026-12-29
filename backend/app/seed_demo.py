@@ -220,6 +220,7 @@ def _add_document(db: Session, user: User, data: dict, created: datetime) -> tup
             is_flagged=flagged,
             last_extracted_at=None if flagged else created,
             created_at=created,
+            updated_at=created,
         )
         db.add(ann)
         db.flush()

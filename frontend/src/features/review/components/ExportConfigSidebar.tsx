@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Check, Copy, Download } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Check, Copy, Download, X } from 'lucide-react';
 import type { EscapeStrategy, ExportFormat, ExportPreset, FlashcardDraft } from '../../../types/erd';
 import {
   buildDelimitedPreview,
@@ -28,6 +28,9 @@ interface ExportConfigSidebarProps {
   presets: ExportPreset[];
   activePreset: ExportPreset;
   isExporting: boolean;
+  /** Phones and tablets only: there it is a sheet over the table. Wide screens always show it. */
+  isOpen: boolean;
+  onClose: () => void;
   onSelectPreset: (presetId: string) => Promise<void>;
   onUpdateActivePreset: (patch: Partial<ExportPreset>, debounced?: boolean) => void;
   onFlushPresetUpdate: () => void;
@@ -40,6 +43,8 @@ export const ExportConfigSidebar: React.FC<ExportConfigSidebarProps> = ({
   presets,
   activePreset,
   isExporting,
+  isOpen,
+  onClose,
   onSelectPreset,
   onUpdateActivePreset,
   onFlushPresetUpdate,
@@ -67,6 +72,13 @@ export const ExportConfigSidebar: React.FC<ExportConfigSidebarProps> = ({
     return buildDelimitedPreview(selectedDrafts.slice(0, 8), activePreset);
   }, [selectedDrafts, activePreset]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   const handleCopyQuizlet = async () => {
     if (selectedDrafts.length === 0) return;
     const text = buildDelimitedPreview(selectedDrafts, activePreset);
@@ -76,10 +88,22 @@ export const ExportConfigSidebar: React.FC<ExportConfigSidebarProps> = ({
   };
 
   return (
-    <aside className="export-sidebar">
+    <aside
+      id="export-sidebar"
+      aria-label="Cấu hình xuất file"
+      className={`export-sidebar ${isOpen ? 'is-mobile-open' : ''}`}
+    >
       <div className="export-panel-header">
         <h3>Cấu hình Xuất File</h3>
         <span className="selected-counter">{selectedDrafts.length} thẻ được chọn</span>
+        <button
+          type="button"
+          className="mobile-sidebar-collapse-btn"
+          aria-label="Đóng cấu hình xuất file"
+          onClick={onClose}
+        >
+          <X size={16} />
+        </button>
       </div>
 
       <div className="form-field">

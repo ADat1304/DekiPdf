@@ -44,6 +44,8 @@ export const ReviewPage: React.FC = () => {
   const [latestBatch, setLatestBatch] = useState<ExtractionBatch | null>(null);
   const [drafts, setDrafts] = useState<FlashcardDraft[]>([]);
   const [flaggedCount, setFlaggedCount] = useState(0);
+  const [isExportOpen, setIsExportOpen] = useState(false);
+  const closeExport = useCallback(() => setIsExportOpen(false), []);
   const [isLoading, setIsLoading] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
 
@@ -152,6 +154,17 @@ export const ReviewPage: React.FC = () => {
     [debouncedDraftSync, pushToast, refreshRecentDocs],
   );
 
+  /** Only the deck names: the cards on screen may have edits that are not saved yet. */
+  const refreshDeckNames = useCallback(async (id: string) => {
+    try {
+      const { drafts: saved } = await fetchDocumentWorkspace(id);
+      const names = new Map(saved.map((d) => [d.id, d.deck_names]));
+      setDrafts((prev) => prev.map((d) => ({ ...d, deck_names: names.get(d.id) ?? d.deck_names })));
+    } catch (err) {
+      console.error('Failed to refresh which decks have each word:', err);
+    }
+  }, []);
+
   const handleAddManualDraft = useCallback(
     async (term: string, definition: string, pageNumber: number | null) => {
       if (!doc) return;
@@ -162,12 +175,13 @@ export const ReviewPage: React.FC = () => {
           page_number: pageNumber,
         });
         setDrafts((prev) => [...prev, created]);
+        void refreshDeckNames(doc.id);
         void refreshRecentDocs();
       } catch (err) {
         pushToast('error', err instanceof Error ? err.message : 'Lỗi thêm thẻ thủ công');
       }
     },
-    [doc, pushToast, refreshRecentDocs],
+    [doc, pushToast, refreshDeckNames, refreshRecentDocs],
   );
 
   const handleToggleAllSelection = useCallback(
@@ -334,7 +348,9 @@ export const ReviewPage: React.FC = () => {
         onDeleteDraft={handleDeleteDraft}
         onAddManualDraft={handleAddManualDraft}
         onToggleAllSelection={handleToggleAllSelection}
-        onSaveToFolder={() => openSaveToFolder(doc, drafts.length)}
+        onSaveToFolder={() => openSaveToFolder(doc, drafts.length, () => void refreshDeckNames(doc.id))}
+        isExportOpen={isExportOpen}
+        onOpenExport={() => setIsExportOpen(true)}
         onJumpToPdfPage={(pageNumber) => {
           if (isManualDeckDoc(doc)) {
             pushToast(
@@ -355,11 +371,22 @@ export const ReviewPage: React.FC = () => {
         }}
       />
 
+      {isExportOpen && (
+        <button
+          type="button"
+          className="reader-sheet-backdrop"
+          aria-label="Đóng cấu hình xuất file"
+          onClick={closeExport}
+        />
+      )}
+
       <ExportConfigSidebar
         selectedDrafts={selectedDrafts}
         presets={presets}
         activePreset={activePreset}
         isExporting={isExporting}
+        isOpen={isExportOpen}
+        onClose={closeExport}
         onSelectPreset={handleSelectPreset}
         onUpdateActivePreset={handleUpdateActivePreset}
         onFlushPresetUpdate={() => debouncedPresetSync.flush(activePreset.id)}

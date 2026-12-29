@@ -64,6 +64,85 @@ def test_rescan_keeps_card_saved_in_a_deck(preserve_edited):
     assert (result["added_count"], result["skipped_edited_count"]) == (0, 1)
 
 
+def test_only_an_edit_after_the_scan_makes_a_note_look_changed():
+    s = ScannedDoc()
+
+    def note() -> dict:
+        return s.client.get(f"/api/v1/documents/{s.doc['id']}").json()["annotations"][0]
+
+    assert note()["updated_at"] <= note()["last_extracted_at"]
+    s.client.patch(f"/api/v1/annotations/{s.item['id']}", json={"user_input": "trái táo"}).raise_for_status()
+    assert note()["updated_at"] > note()["last_extracted_at"]
+
+
+def test_note_is_in_deck_only_while_its_card_is_in_one():
+    s = ScannedDoc()
+
+    def in_deck() -> bool:
+        return s.client.get(f"/api/v1/documents/{s.doc['id']}").json()["annotations"][0]["in_deck"]
+
+    assert in_deck() is False  # scanned, but its card is not saved yet
+    folder = s.client.post("/api/v1/vocab/folders", json={"name": "F"}).json()
+    deck = s.client.post(
+        f"/api/v1/vocab/folders/{folder['id']}/files", json={"name": "deck", "document_id": s.doc["id"]}
+    ).json()["file"]
+    assert in_deck() is True
+    edited = s.client.patch(f"/api/v1/annotations/{s.item['id']}", json={"user_input": "trái táo"}).json()
+    assert edited["in_deck"] is True
+
+    s.client.delete(f"/api/v1/vocab/files/{deck['id']}/cards/{s.card_id}").raise_for_status()
+    assert in_deck() is False
+
+    s.client.post(f"/api/v1/vocab/files/{deck['id']}/import-pdf/{s.doc['id']}").raise_for_status()
+    assert in_deck() is True
+    s.client.delete(f"/api/v1/vocab/files/{deck['id']}").raise_for_status()
+    assert in_deck() is False
+
+
+def test_review_names_the_decks_that_already_have_the_word():
+    s = ScannedDoc()
+    other = ScannedDoc()  # another user's decks must not show up
+
+    def deck_names() -> list[list[str]]:
+        return [d["deck_names"] for d in s.client.get(f"/api/v1/documents/{s.doc['id']}").json()["drafts"]]
+
+    def make_deck(owner: ScannedDoc, name: str, document_id: str | None) -> str:
+        folder = owner.client.post("/api/v1/vocab/folders", json={"name": "F"}).json()
+        return owner.client.post(
+            f"/api/v1/vocab/folders/{folder['id']}/files", json={"name": name, "document_id": document_id}
+        ).json()["file"]["id"]
+
+    make_deck(other, "not mine", other.doc["id"])
+    assert deck_names() == [[]]
+    make_deck(s, "Unit 1", s.doc["id"])
+    assert deck_names() == [["Unit 1"]]
+    # The same word typed by hand in a deck that has nothing to do with this PDF
+    by_hand = make_deck(s, "By hand", None)
+    s.client.post(
+        f"/api/v1/vocab/files/{by_hand}/cards", json={"term": " Apple ", "definition": "x"}
+    ).raise_for_status()
+    assert deck_names() == [["By hand", "Unit 1"]]
+    s.client.delete(f"/api/v1/vocab/files/{by_hand}").raise_for_status()
+    assert deck_names() == [["Unit 1"]]
+
+
+def test_saving_again_adds_only_the_new_cards_to_the_deck():
+    s = ScannedDoc()
+    folder = s.client.post("/api/v1/vocab/folders", json={"name": "F"}).json()
+    deck = s.client.post(
+        f"/api/v1/vocab/folders/{folder['id']}/files", json={"name": "deck", "document_id": s.doc["id"]}
+    ).json()["file"]
+    s.item = {**s.item, "id": s.client.post(
+        f"/api/v1/documents/{s.doc['id']}/annotations",
+        json={"page_number": 1, "item_type": "highlight", "selected_text": "pear", "anchor_json": {}, "is_flagged": True},
+    ).json()["id"], "selected_text": "pear"}
+    assert s.scan()["added_count"] == 1
+
+    again = [s.client.post(f"/api/v1/vocab/files/{deck['id']}/import-pdf/{s.doc['id']}").json() for _ in range(2)]
+
+    assert [(r["imported_count"], r["file"]["card_count"]) for r in again] == [(1, 2), (0, 2)]
+
+
 def test_rescan_keeps_card_with_study_progress():
     s = ScannedDoc()
     with SessionLocal() as db:

@@ -659,6 +659,11 @@
   color: var(--emerald);
 }
 
+.sync-badge.scanned {
+  background: var(--info-bg);
+  color: var(--info-text);
+}
+
 .sync-badge.stale {
   background: var(--stale-bg);
   color: var(--stale-text);

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Flag, Layers, Plus, Search, StickyNote, Trash2, X } from 'lucide-react';
 import type { AnnotationItem } from '../../../types/erd';
+import { isChangedSinceScan, needsScan } from '../needsScan';
 
 type FilterTab = 'all' | 'flagged' | 'highlight' | 'note';
 
@@ -8,6 +9,8 @@ interface AnnotationsSidebarProps {
   annotations: AnnotationItem[];
   focusedAnnId: string | null;
   isScanning: boolean;
+  /** Flashcards already made from this PDF */
+  cardCount: number;
   currentPageNumber?: number;
   totalPages?: number;
   onFocusAnnotation: (id: string, pageNumber: number) => void;
@@ -28,6 +31,7 @@ export const AnnotationsSidebar: React.FC<AnnotationsSidebarProps> = ({
   annotations,
   focusedAnnId,
   isScanning,
+  cardCount,
   currentPageNumber = 1,
   totalPages = 1,
   onFocusAnnotation,
@@ -87,6 +91,8 @@ export const AnnotationsSidebar: React.FC<AnnotationsSidebarProps> = ({
     [annotations],
   );
 
+  const toScanCount = useMemo(() => annotations.filter(needsScan).length, [annotations]);
+
   const filteredAnnotations = useMemo(() => {
     return annotations.filter((ann) => {
       if (filterTab === 'flagged' && !ann.is_flagged) return false;
@@ -108,17 +114,27 @@ export const AnnotationsSidebar: React.FC<AnnotationsSidebarProps> = ({
         <div>
           <h3>Mục đánh dấu ({annotations.length})</h3>
           <p className="sidebar-subtitle">
-            Bật cờ <Flag size={12} className="inline-icon" /> trên mục muốn AI chuẩn hóa thành thẻ
+            {flaggedCount > 0 && toScanCount === 0 ? (
+              'Không còn mục mới để quét. Mở bảng thẻ để xem, sửa hoặc lưu vào bộ flashcard'
+            ) : (
+              <>
+                Bật cờ <Flag size={12} className="inline-icon" /> trên mục muốn AI chuẩn hóa thành thẻ
+              </>
+            )}
           </p>
         </div>
         <button
           type="button"
           className="btn-ai-scan"
-          disabled={flaggedCount === 0 || isScanning}
+          disabled={isScanning}
           onClick={() => void onScanFlagged()}
         >
           <Layers size={15} />
-          {isScanning ? 'Đang quét AI...' : `Quét AI (${flaggedCount})`}
+          {isScanning
+            ? 'Đang quét AI...'
+            : toScanCount === 0 && cardCount > 0
+              ? `Xem thẻ (${cardCount})`
+              : `Quét AI (${toScanCount})`}
         </button>
         <button
           type="button"
@@ -263,8 +279,7 @@ export const AnnotationsSidebar: React.FC<AnnotationsSidebarProps> = ({
           </div>
         ) : (
           filteredAnnotations.map((ann) => {
-            const isModifiedAfterScan =
-              Boolean(ann.last_extracted_at) && ann.updated_at > (ann.last_extracted_at || '');
+            const isModifiedAfterScan = !ann.in_deck && isChangedSinceScan(ann);
             const isEditing = editingAnnId === ann.id;
 
             return (
@@ -284,9 +299,14 @@ export const AnnotationsSidebar: React.FC<AnnotationsSidebarProps> = ({
                         {ann.item_type === 'highlight' ? 'Highlight' : 'Note'}
                       </span>
                       <span className="page-pill">Tr. {ann.page_number}</span>
-                      {ann.last_extracted_at && !isModifiedAfterScan && (
-                        <span className="sync-badge done" title="Đã quét AI">
-                          <CheckCircle2 size={11} /> Đã quét
+                      {ann.in_deck && (
+                        <span className="sync-badge done" title="Đã có thẻ trong bộ flashcard">
+                          <CheckCircle2 size={11} /> Đã tạo thẻ
+                        </span>
+                      )}
+                      {!ann.in_deck && ann.last_extracted_at && !isModifiedAfterScan && (
+                        <span className="sync-badge scanned" title="Đã quét AI, chưa lưu vào bộ flashcard">
+                          Đã quét
                         </span>
                       )}
                       {isModifiedAfterScan && (

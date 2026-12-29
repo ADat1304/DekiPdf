@@ -70,6 +70,7 @@ async def extract_flagged(
             ),
         )
 
+    scan_started = utcnow()
     result = await extract_flagged_items(payload, settings)
 
     if doc is not None:
@@ -150,7 +151,12 @@ async def extract_flagged(
                 db.query(AnnotationItem).filter(
                     AnnotationItem.id.in_(scanned_ids)
                 ).update(
-                    {AnnotationItem.last_extracted_at: now},
+                    {
+                        # The start: a note edited while the AI was working still needs another scan
+                        AnnotationItem.last_extracted_at: scan_started,
+                        # Kept as is, or onupdate would make every scanned note look edited
+                        AnnotationItem.updated_at: AnnotationItem.updated_at,
+                    },
                     synchronize_session=False,
                 )
 

@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
+  CheckCircle2,
   CheckSquare,
   Cpu,
+  Download,
   FolderPlus,
   Plus,
   Search,
@@ -23,6 +25,8 @@ interface DraftsTableProps {
   onAddManualDraft: (term: string, definition: string, pageNumber: number | null) => Promise<void>;
   onToggleAllSelection: (selected: boolean) => Promise<void>;
   onSaveToFolder?: () => void;
+  isExportOpen: boolean;
+  onOpenExport: () => void;
   onJumpToPdfPage: (pageNumber: number) => void;
   onBackToPdf: () => void;
 }
@@ -38,6 +42,8 @@ export const DraftsTable: React.FC<DraftsTableProps> = ({
   onAddManualDraft,
   onToggleAllSelection,
   onSaveToFolder,
+  isExportOpen,
+  onOpenExport,
   onJumpToPdfPage,
   onBackToPdf,
 }) => {
@@ -119,6 +125,15 @@ export const DraftsTable: React.FC<DraftsTableProps> = ({
             onClick={() => setShowManualForm((v) => !v)}
           >
             <Plus size={14} /> Thêm thẻ thủ công
+          </button>
+          <button
+            type="button"
+            className="btn-secondary-sm review-export-btn"
+            aria-expanded={isExportOpen}
+            aria-controls="export-sidebar"
+            onClick={onOpenExport}
+          >
+            <Download size={14} /> Xuất file
           </button>
         </div>
       </div>
@@ -228,6 +243,7 @@ export const DraftsTable: React.FC<DraftsTableProps> = ({
                 <th style={{ width: '42px' }}>Xuất</th>
                 <th style={{ width: '32%' }}>Thuật ngữ / Cấu trúc (Term)</th>
                 <th>Định nghĩa / Giải thích (Definition)</th>
+                <th style={{ width: '150px' }}>Đã có trong bộ thẻ</th>
                 <th style={{ width: '110px' }}>Nguồn</th>
                 <th style={{ width: '54px' }}></th>
               </tr>
@@ -238,6 +254,7 @@ export const DraftsTable: React.FC<DraftsTableProps> = ({
                   <td className="td-center">
                     <input
                       type="checkbox"
+                      aria-label={`Xuất thẻ ${card.term}`}
                       checked={card.is_selected}
                       onChange={(e) => void onToggleDraftSelection(card.id, e.target.checked)}
                     />
@@ -269,6 +286,16 @@ export const DraftsTable: React.FC<DraftsTableProps> = ({
                       }
                       onBlur={() => onFlushDraft(card.id)}
                     />
+                  </td>
+                  <td>
+                    <div className="source-meta-cell">
+                      {card.deck_names.map((name) => (
+                        <span key={name} className="sync-badge done">
+                          <CheckCircle2 size={11} /> {name}
+                        </span>
+                      ))}
+                      {card.deck_names.length === 0 && <span className="review-badge">Chưa có</span>}
+                    </div>
                   </td>
                   <td>
                     <div className="source-meta-cell">
